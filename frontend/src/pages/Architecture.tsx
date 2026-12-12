@@ -53,7 +53,7 @@ export default function Architecture() {
     new Set(['SYSTEM', 'COMPONENT', 'SERVICE', 'TECHNOLOGY'])
   );
   const [isPhysicsPaused, setIsPhysicsPaused] = useState(false);
-  const [showParticles, setShowParticles] = useState(true);
+  const [showParticles, setShowParticles] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   // Hover & Selection State for Canvas
   const [hoveredNode, setHoveredNode] = useState<FGNode | null>(null);
@@ -74,19 +74,21 @@ export default function Architecture() {
   // Initial Load
   useEffect(() => {
     if (!projectId) return;
-    setLoading(true);
+    let active = true;
     Promise.all([
       api.getArchitecture(projectId),
       api.getComponents(projectId),
       api.getTechnologies(projectId),
     ])
       .then(([arch, comps, tech]) => {
+        if (!active) return;
         setArchData(arch);
         setComponents(comps);
         setTechStack(tech);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .catch((e) => { if (active) setError(e.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [projectId]);
 
   // Configure d3 force physics for spacious layout
@@ -591,7 +593,7 @@ export default function Architecture() {
             <span style={{ fontSize: 26 }}>🏛️</span>
             <h1 className="page-title">Architecture Intelligence Explorer</h1>
             <span style={{ fontSize: 11, fontWeight: 700, background: 'rgba(168, 85, 247, 0.15)', color: '#c084fc', padding: '2px 9px', borderRadius: 999, border: '1px solid rgba(168, 85, 247, 0.3)' }}>
-              Phase 4 System Topology
+              System Topology
             </span>
           </div>
           <p className="page-subtitle">
@@ -858,7 +860,7 @@ export default function Architecture() {
             onNodeHover={(node) => setHoveredNode(node as FGNode | null)}
             onLinkClick={(link) => handleInspectLink(link as GraphEdge)}
             onLinkHover={(link) => setHoveredLink(link as FGLink | null)}
-            cooldownTicks={140}
+            cooldownTicks={window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 140}
           />
 
           {/* Bottom HUD: Live Hover / Focus Inspector */}

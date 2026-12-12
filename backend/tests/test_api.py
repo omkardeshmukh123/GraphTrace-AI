@@ -76,6 +76,11 @@ def integrated(settings, monkeypatch):
             Node(id="req", type="REQUIREMENT", name="Login", properties={"reference": "REQ-001", "description": requirements_text}),
         ])
     monkeypatch.setattr("backend.app.analysis.load_plugin", lambda *args: parse)
+    def run_fixture(_parser, project_id, root, requirements, _workspace, _timeout, _check_cancel):
+        return ArtifactGraph.model_validate(
+            parse(project_id=project_id, repository_root=root, requirements_text=requirements)
+        )
+    monkeypatch.setattr("backend.app.analysis.run_parser", run_fixture)
     with TestClient(create_app(settings)) as active:
         yield active
 
@@ -233,11 +238,34 @@ def test_uploaded_sample_dependency_preserves_source_evidence(settings, store_mo
         nodes = {node["properties"].get("reference"): node for node in graph["nodes"]}
         login = nodes["src/auth_service.py::AuthService.login"]
         lookup = nodes["src/user_repository.py::UserRepository.find_by_username"]
+        preview = active.get(f"{project}/graph/preview", params={"focus": login["id"], "limit": 100})
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["nodes"][0]["id"] == login["id"]
+        assert any(edge["source"] == login["id"] and edge["target"] == lookup["id"]
+                   and edge["type"] == "CALLS" for edge in preview.json()["relationships"])
+        summaries = active.get("/projects").json()
+        assert next(summary for summary in summaries if summary["id"] == project.split("/")[-1]) == (
+            active.get(project).json()
+        )
         response = active.get(f"{project}/dependencies/{login['id']}", params={"max_depth": 1})
         trace = active.get(f"{project}/traceability/{nodes['REQ-001']['id']}").json()
         component = next(node for node in graph["nodes"] if node["type"] == "COMPONENT"
                          and node["properties"].get("folder") == "src")
         components = active.get(f"{project}/components").json()
+        review = {"requirement_id": nodes["REQ-001"]["id"], "implementation_id": login["id"],
+                  "version": 0, "decision": "remove", "note": "Acceptance fixture review"}
+        removed = active.post(f"{project}/mapping-reviews", json=review)
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["previous"] == "mapped"
+        assert active.post(f"{project}/mapping-reviews", json=review).status_code == 409
+        review.update(version=1, decision="map")
+        assert active.post(f"{project}/mapping-reviews", json=review).status_code == 200
+        assert active.get(f"{project}/mapping-reviews").json()["version"] == 2
+        backup = active.get(f"{project}/backup").json()
+        assert active.post("/projects/restore", json=backup).status_code == 409
+        assert active.delete(project).status_code == 200
+        assert active.post("/projects/restore", json=backup).status_code == 201
+        assert active.get(f"{project}/mapping-reviews").json()["version"] == 2
 
     assert response.status_code == 200, response.text
     dependency = response.json()
@@ -352,7 +380,9 @@ def test_unresolved_mapping_is_atomic(integrated, settings):
 
 
 def test_parser_failure_cleans_up(integrated, settings, monkeypatch):
-    monkeypatch.setattr("backend.app.analysis.load_plugin", lambda *args: lambda **kwargs: {"invalid": "graph"})
+    def fail(*args):
+        raise ValueError("invalid graph")
+    monkeypatch.setattr("backend.app.analysis.run_parser", fail)
     result = integrated.post("/projects/analyze", files={"repository": ("project.zip", zip_bytes([("auth.py", "pass")]))})
     assert result.status_code == 502
     assert integrated.get("/projects").json() == []

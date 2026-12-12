@@ -3,11 +3,17 @@ import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api';
 import type { RequirementSummary, TraceabilityView } from '../api';
 import { nodeColor } from '../nodeColors';
+import MappingReview from '../components/MappingReview';
 
 export default function Traceability() {
+  const { projectId } = useParams();
+  return <ProjectTraceability key={projectId} />;
+}
+
+function ProjectTraceability() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [requirements, setRequirements] = useState<RequirementSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -17,28 +23,33 @@ export default function Traceability() {
   const [selectedReqId, setSelectedReqId] = useState<string | null>(searchParams.get('reqId'));
   const [traceData, setTraceData] = useState<TraceabilityView | null>(null);
   const [traceLoading, setTraceLoading] = useState(false);
+  const [revision, setRevision] = useState(0);
 
   // Load requirements
   useEffect(() => {
     if (!projectId) return;
+    let active = true;
     api.getRequirements(projectId)
       .then((data) => {
+        if (!active) return;
         setRequirements(data);
         setSelectedReqId((prev) => prev || (data.length > 0 ? data[0].requirement.id : null));
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [projectId]);
+      .catch((e) => { if (active) setError(e.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [projectId, revision]);
 
   // Load traceability details for selected requirement
   useEffect(() => {
     if (!projectId || !selectedReqId) return;
-    setTraceLoading(true);
+    let active = true;
     api.getTraceability(projectId, selectedReqId)
-      .then(setTraceData)
-      .catch(() => setTraceData(null))
-      .finally(() => setTraceLoading(false));
-  }, [projectId, selectedReqId]);
+      .then(data => { if (active) setTraceData(data); })
+      .catch(() => { if (active) setTraceData(null); })
+      .finally(() => { if (active) setTraceLoading(false); });
+    return () => { active = false; };
+  }, [projectId, selectedReqId, revision]);
 
   const filteredReqs = requirements.filter((r) => {
     const matchesStatus = statusFilter === 'all' || r.mapping_status === statusFilter;
@@ -109,9 +120,11 @@ export default function Traceability() {
           <div className="stat-value" style={{ color: coveragePct >= 80 ? '#34d399' : 'var(--primary-light)' }}>
             {coveragePct}%
           </div>
-          <div className="stat-desc">Specification completion score</div>
+          <div className="stat-desc">Share of requirements with an implementation mapping</div>
         </div>
       </div>
+      {projectId && selectedReqId && <MappingReview key={selectedReqId} projectId={projectId}
+        requirementId={selectedReqId} onSaved={() => setRevision(previous => previous + 1)} />}
 
       {loading && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 12, color: 'var(--text-secondary)' }}>
@@ -179,7 +192,15 @@ export default function Traceability() {
                   return (
                     <div
                       key={r.requirement.id}
-                      onClick={() => setSelectedReqId(r.requirement.id)}
+                      onClick={() => {
+                        setTraceLoading(true);
+                        setSelectedReqId(r.requirement.id);
+                        setSearchParams(previous => {
+                          const next = new URLSearchParams(previous);
+                          next.set('reqId', r.requirement.id);
+                          return next;
+                        });
+                      }}
                       style={{
                         padding: '14px 16px',
                         borderRadius: 10,

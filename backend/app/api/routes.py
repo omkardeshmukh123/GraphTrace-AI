@@ -1,7 +1,8 @@
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, File, Query, Request, UploadFile
+from fastapi import APIRouter, File, Header, Query, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from backend.app.analysis import analyze
@@ -13,6 +14,7 @@ from backend.app.models import (
     NodeType, PathView, ProjectSummary, RelationshipType,
     RequirementSummary, TechStackView, TraceabilityView,
 )
+from backend.app.provider import ProviderBusy
 
 router = APIRouter()
 Types = Annotated[list[RelationshipType] | None, Query()]
@@ -20,14 +22,27 @@ Depth = Annotated[int, Query(ge=1, le=10)]
 
 
 class ProjectQuestion(BaseModel):
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
 class SemanticDocSearch(BaseModel):
-    search: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    search: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     entity_id: Identifier | None = None
     offset: int = Field(0, ge=0)
     limit: int = Field(200, ge=1, le=200)
+
+
+class GraphBackup(BaseModel):
+    version: Literal["1"]
+    graph: ArtifactGraph
+
+
+class MappingReview(BaseModel):
+    requirement_id: Identifier
+    implementation_id: Identifier
+    version: int = Field(ge=0)
+    decision: Literal["map", "remove"]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
 @router.get("/projects/{project_id}/documentation", tags=["Documentation"])
@@ -42,30 +57,38 @@ def documentation(project_id: Identifier, request: Request, entity_id: Identifie
 def semantic_documentation(project_id: Identifier, body: SemanticDocSearch, request: Request):
     from backend.app.graph.document_queries import documentation as query
 
-    graph = request.app.state.store.get(project_id)
     index = request.app.state.semantic_documents
-    try:
-        report = query(graph, body.entity_id, body.offset, body.limit,
-                       semantic_rank=lambda sections: index.rank(project_id, sections, body.search))
-    except (httpx.HTTPError, ValueError, TypeError, KeyError):
-        report = query(graph, body.entity_id, body.offset, body.limit, search=body.search)
-        return {**report, "search_mode": "keyword_fallback"}
+    with index.project_lock(project_id):
+        graph = request.app.state.store.get(project_id)
+        try:
+            report = query(graph, body.entity_id, body.offset, body.limit,
+                           semantic_rank=lambda sections: index.rank(project_id, sections, body.search))
+        except (ProviderBusy, httpx.HTTPError, ValueError, TypeError, KeyError) as error:
+            report = query(graph, body.entity_id, body.offset, body.limit, search=body.search)
+            reason = ("provider_busy" if isinstance(error, ProviderBusy) else
+                      "provider_timeout" if isinstance(error, httpx.TimeoutException) else "provider_unavailable")
+            return {**report, "search_mode": "keyword_fallback", "fallback_reason": reason}
     return {**report, "search_mode": "semantic"}
 
 
 @router.get("/projects/{project_id}/evidence", tags=["GraphRAG"])
 def project_evidence(project_id: Identifier, request: Request,
                      question: Annotated[str, Query(min_length=1, max_length=500)]):
-    from backend.app.graph.retrieval import retrieve_evidence
-    return retrieve_evidence(request.app.state.store.get(project_id), question)
+    from backend.app.graph.retrieval import bound_evidence, retrieve_evidence
+    settings = request.app.state.settings
+    return bound_evidence(retrieve_evidence(request.app.state.store.get(project_id), question),
+                          settings.evidence_items_per_type, settings.evidence_excerpt_chars)
 
 
 @router.post("/projects/{project_id}/ask", tags=["GraphRAG"])
 def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request):
     from backend.app.graph.answers import answer_question
-    from backend.app.graph.retrieval import retrieve_evidence
-    evidence = retrieve_evidence(request.app.state.store.get(project_id), body.question)
-    return {"evidence": evidence, "answer": answer_question(request.app.state.settings, body.question, evidence)}
+    from backend.app.graph.retrieval import bound_evidence, retrieve_evidence
+    settings = request.app.state.settings
+    evidence = bound_evidence(retrieve_evidence(request.app.state.store.get(project_id), body.question),
+                              settings.evidence_items_per_type, settings.evidence_excerpt_chars)
+    return {"evidence": evidence,
+            "answer": answer_question(settings, request.app.state.provider, body.question, evidence)}
 
 
 @router.get("/projects/{project_id}/tests", tags=["Tests"])
@@ -103,6 +126,24 @@ def analyze_project(request: Request, repository: Annotated[UploadFile, File()],
     return analyze(repository, requirements, mappings, request.app.state.settings, request.app.state.store)
 
 
+@router.post("/analysis-jobs", status_code=202, tags=["Projects"])
+def start_analysis_job(request: Request, repository: Annotated[UploadFile, File()],
+                       idempotency_key: Annotated[str, Header(min_length=1, max_length=160)],
+                       requirements: Annotated[UploadFile | None, File()] = None,
+                       mappings: Annotated[UploadFile | None, File()] = None):
+    return request.app.state.analysis_jobs.start(idempotency_key, repository, requirements, mappings)
+
+
+@router.get("/analysis-jobs/{job_id}", tags=["Projects"])
+def analysis_job(job_id: Identifier, request: Request):
+    return request.app.state.analysis_jobs.get(job_id)
+
+
+@router.delete("/analysis-jobs/{job_id}", tags=["Projects"])
+def cancel_analysis_job(job_id: Identifier, request: Request):
+    return request.app.state.analysis_jobs.cancel(job_id)
+
+
 @router.post("/projects/import", response_model=ProjectSummary, status_code=201, tags=["Projects"])
 def import_project(graph: ArtifactGraph, request: Request):
     """Import the shared JSON contract, including fixtures or externally parsed projects."""
@@ -110,6 +151,71 @@ def import_project(graph: ArtifactGraph, request: Request):
     store.check_writable()
     store.save(graph)
     return summarize(graph)
+
+
+@router.get("/projects/{project_id}/backup", response_model=GraphBackup, tags=["Projects"])
+def backup_project(project_id: Identifier, request: Request):
+    return {"version": "1", "graph": request.app.state.store.get(project_id)}
+
+
+@router.post("/projects/restore", response_model=ProjectSummary, status_code=201, tags=["Projects"])
+def restore_project(backup: GraphBackup, request: Request):
+    return import_project(backup.graph, request)
+
+
+@router.get("/projects/{project_id}/entities", tags=["Graph"])
+def entities(project_id: Identifier, request: Request, search: Annotated[str, Query(max_length=200)] = "",
+             offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=200)] = 50):
+    from backend.app.graph.project_evidence import entity_search
+
+    return entity_search(request.app.state.store.get(project_id), search, offset, limit)
+
+
+@router.get("/projects/{project_id}/source/{node_id}", tags=["Graph"])
+def source_excerpt(project_id: Identifier, node_id: Identifier, request: Request):
+    node = queries.find_node(request.app.state.store.get(project_id), node_id)
+    return node.properties.get("source_excerpt") or {"status": "unavailable"}
+
+
+@router.get("/projects/{project_id}/mapping-reviews", tags=["Requirements"])
+def mapping_reviews(project_id: Identifier, request: Request):
+    root = queries.find_node(request.app.state.store.get(project_id), project_id)
+    return {"version": root.properties.get("mapping_version", 0),
+            "reviews": root.properties.get("mapping_reviews", [])}
+
+
+@router.post("/projects/{project_id}/mapping-reviews", tags=["Requirements"])
+def review_mapping(project_id: Identifier, body: MappingReview, request: Request):
+    index = request.app.state.semantic_documents
+    with index.project_lock(project_id):
+        result = request.app.state.store.review_mapping(project_id, body)
+        index.discard(project_id)
+    return result
+
+
+@router.get("/projects/{project_id}/evidence-report", tags=["GraphRAG"])
+def evidence_report(project_id: Identifier, request: Request,
+                    question: Annotated[str, Query(min_length=1, max_length=500)],
+                    format: Literal["json", "markdown"] = "json"):
+    evidence = project_evidence(project_id, request, question)
+    if format == "json":
+        return evidence
+    lines = ["# Project evidence", "", f"Status: {evidence['status']}"]
+    if evidence.get("scope") == "project":
+        overview = evidence["overview"]
+        lines.extend(("", f"{overview['node_count']} graph entities and {overview['relationship_count']} relationships."))
+    groups = ("highlights", "documents") if evidence.get("scope") == "project" else (
+        "implementations", "tests", "documents"
+    )
+    for label in groups:
+        lines.extend(("", f"## {label.title()}"))
+        for item in evidence.get(label, []):
+            path = " → ".join(step["name"] for step in item["graph_path"])
+            lines.append(f"- {item['name']} ({item['path'] or 'source unavailable'}:{item['line_start'] or '?'}) · {path}")
+    if evidence.get("truncated"):
+        lines.extend(("", "Some evidence was omitted to fit the report budget."))
+    return Response("\n".join(lines), media_type="text/markdown",
+                    headers={"Content-Disposition": 'attachment; filename="graphtrace-evidence.md"'})
 
 
 @router.get("/projects/{project_id}", response_model=ProjectSummary, tags=["Projects"])
@@ -120,8 +226,10 @@ def project(project_id: Identifier, request: Request):
 @router.delete("/projects/{project_id}", tags=["Projects"])
 def delete_project(project_id: Identifier, request: Request):
     """Delete a project from the store so it can be re-analyzed or reset."""
-    request.app.state.store.delete(project_id)
-    request.app.state.semantic_documents.discard(project_id)
+    index = request.app.state.semantic_documents
+    with index.project_lock(project_id):
+        request.app.state.analysis_jobs.delete_project(project_id)
+        index.discard(project_id)
     return {"status": "deleted", "id": project_id}
 
 
@@ -131,6 +239,18 @@ def graph(project_id: Identifier, request: Request,
           relationship_type: Types = None, search: Annotated[str | None, Query(max_length=200)] = None):
     graph = queries.ensure_architecture(request.app.state.store.get(project_id))
     return queries.filter_graph(graph, node_type, relationship_type, search)
+
+
+@router.get("/projects/{project_id}/graph/preview", tags=["Graph"])
+def graph_preview(project_id: Identifier, request: Request, focus: Identifier | None = None,
+                  node_type: NodeType | None = None,
+                  offset: Annotated[int, Query(ge=0)] = 0,
+                  limit: Annotated[int, Query(ge=2, le=250)] = 150):
+    from backend.app.graph.project_evidence import without_excerpt
+
+    result = request.app.state.store.graph_slice(project_id, focus, node_type, offset, limit)
+    result["nodes"] = [without_excerpt(node) for node in result["nodes"]]
+    return result
 
 
 @router.get("/projects/{project_id}/dependencies/{node_id}", response_model=DependencyView, tags=["Dependencies"])

@@ -1,6 +1,6 @@
 # Phase 6 implementation progress
 
-Status is READY_FOR_REVIEW for the supported static documentation workflow.
+Human review status is **PASS** for the supported static documentation workflow.
 
 The implementation extracts UTF-8 Markdown and basic reStructuredText documents,
 ATX and Setext heading sections, and Python source docstrings with
@@ -47,7 +47,7 @@ replacement and stale-link review belong to the future update/change workflow.
 The current snapshot parser recomputes all links and excludes deleted references.
 Existing graph imports retain the create-only duplicate rejection contract.
 
-Human review is pending. The passing checks demonstrate the supported workflows.
+The passing checks demonstrate the supported workflows.
 They do not establish complete language coverage or arbitrary dynamic behavior.
 
 ## December 12 verification

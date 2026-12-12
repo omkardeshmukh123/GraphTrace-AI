@@ -124,7 +124,7 @@ are outside the discovery mode. The shared graph stores TEST_FILE, TEST_CLASS,
 and TEST_CASE nodes. Code points to tests through TESTED_BY edges with static
 reference provenance. The focused discovery suite passed four cases, including the
 checked-in sample, nesting, malformed source, and deterministic output.
-Human review is pending.
+Human review status is **PASS** for the [Phase 5 acceptance scope](PHASE_5_ACCEPTANCE.md).
 
 The primary parser integrates test records into each new project snapshot.
 `GET /projects/{id}/tests` lists files and definitions. The optional
@@ -240,7 +240,9 @@ validation, insufficient evidence, and provider failure without paid requests.
 The frontend build and lint passed with existing warnings. A live HTTP check
 through the frontend proxy returned three Docs results for `login` and two
 tests and two documentation sections for `REQ-001` when Ollama was unavailable.
-Browser interaction and live model generation are pending.
+The hosted OpenAI synthetic smoke test later verified generation, semantic
+ranking, and a live prompt cache hit. Browser interaction and live Ollama
+generation are pending. See the [hardening evidence](HARDENING_ACCEPTANCE.md#hosted-openai-smoke-test).
 
 ## 9. Phase 8 — Change Impact Analysis (main product workflow)
 

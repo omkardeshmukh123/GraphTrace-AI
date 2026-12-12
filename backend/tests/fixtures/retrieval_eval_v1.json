@@ -1,0 +1,7 @@
+[
+  {"question": "Which tests and docs support REQ-001?", "status": "resolved", "implementation": "src/auth_service.py"},
+  {"question": "Where is sign-in implemented?", "status": "resolved", "implementation": "src/auth_service.py"},
+  {"question": "REQ-001 and REQ-002", "status": "ambiguous"},
+  {"question": "Where is REQ-999 implemented?", "status": "no_entity"},
+  {"question": "What is the warehouse stock reserve implementation for REQ-004?", "status": "resolved", "implementation": "src/inventory_service.py"}
+]

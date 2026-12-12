@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { GraphEdge, GraphNode } from '../api';
 import './Tests.css';
@@ -29,15 +29,21 @@ export default function Tests() {
 }
 
 function ProjectTests({ projectId }: { projectId: string }) {
+  const [params, setParams] = useSearchParams();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
-  const [selection, setSelection] = useState('');
-  const [selectedTestId, setSelectedTestId] = useState('');
-  const [mapping, setMapping] = useState<Awaited<ReturnType<typeof api.getTestsForEntity>> | null>(null);
-  const [queryError, setQueryError] = useState('');
+  const search = params.get('q') ?? '';
+  const requestedFilter = params.get('filter');
+  const filter: Filter = requestedFilter === 'mapped' || requestedFilter === 'unmapped' ? requestedFilter : 'all';
+  const selection = params.get('entity') ?? '';
+  const selectedTestId = params.get('test') ?? '';
+  const [mappingResult, setMappingResult] = useState<{
+    entity: string; report: Awaited<ReturnType<typeof api.getTestsForEntity>>
+  } | null>(null);
+  const [mappingError, setMappingError] = useState<{ entity: string; message: string } | null>(null);
+  const mapping = mappingResult?.entity === selection ? mappingResult.report : null;
+  const queryError = mappingError?.entity === selection ? mappingError.message : '';
   const [queryAttempt, setQueryAttempt] = useState(0);
 
   useEffect(() => {
@@ -66,16 +72,25 @@ function ProjectTests({ projectId }: { projectId: string }) {
     if (!selection) return;
     let active = true;
     api.getTestsForEntity(projectId, selection).then(result => {
-      if (active) setMapping(result);
-    }).catch(error => { if (active) setQueryError(error.message); });
+      if (active) setMappingResult({ entity: selection, report: result });
+    }).catch(error => { if (active) setMappingError({ entity: selection, message: error.message }); });
     return () => { active = false; };
   }, [projectId, selection, queryAttempt]);
 
+  function updateParam(key: string, value: string, replace = false) {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      if (key === 'entity') { next.delete('filter'); next.delete('test'); }
+      return next;
+    }, { replace });
+  }
+
   function selectEntity(id: string) {
-    setSelection(id);
-    setMapping(null);
-    setQueryError('');
-    setFilter('all');
+    updateParam('entity', id);
+    setMappingResult(null);
+    setMappingError(null);
   }
 
   const graphLink = (id: string) => `/projects/${projectId}/graph?nodeId=${encodeURIComponent(id)}`;
@@ -132,7 +147,8 @@ function ProjectTests({ projectId }: { projectId: string }) {
         <section className="glass-card test-list-panel" aria-label="Test catalog">
           <div className="test-controls">
             <label htmlFor="test-search">Find a test
-              <input id="test-search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name or file path" />
+              <input id="test-search" type="search" maxLength={200} value={search}
+                onChange={event => updateParam('q', event.target.value, true)} placeholder="Name or file path" />
             </label>
             <label htmlFor="test-entity">Requirement or code entity
               <select id="test-entity" value={selection} onChange={event => selectEntity(event.target.value)}>
@@ -143,7 +159,8 @@ function ProjectTests({ projectId }: { projectId: string }) {
           </div>
           <div className="test-filters" role="group" aria-label="Mapping status">
             {filters.filter(item => !selection || item.value !== 'unmapped').map(item =>
-              <button key={item.value} aria-pressed={filter === item.value} onClick={() => setFilter(item.value)}>
+              <button key={item.value} aria-pressed={filter === item.value}
+                onClick={() => updateParam('filter', item.value === 'all' ? '' : item.value)}>
                 {item.label} <span>{item.count}</span>
               </button>)}
           </div>
@@ -151,7 +168,7 @@ function ProjectTests({ projectId }: { projectId: string }) {
             {visible.map(test => {
               const mapped = catalog.links.has(test.id);
               return <button className="test-list-item" key={test.id} type="button"
-                aria-pressed={selectedTest?.id === test.id} onClick={() => setSelectedTestId(test.id)}>
+                aria-pressed={selectedTest?.id === test.id} onClick={() => updateParam('test', test.id)}>
                 <span className={mapped ? 'badge-mapped' : 'badge-unmapped'}>{mapped ? '● Mapped' : '○ Unmapped'}</span>
                 <strong>{test.name}</strong>
                 <code>{sourceLocation(test)}</code>
@@ -165,7 +182,7 @@ function ProjectTests({ projectId }: { projectId: string }) {
           {pending && <p role="status" className="test-panel">Finding mapped tests…</p>}
           {queryError && <div role="alert" className="test-panel">
             <p>Could not find mapped tests. {queryError}</p>
-            <button className="btn btn-secondary" onClick={() => { setQueryError(''); setQueryAttempt(queryAttempt + 1); }}>Retry</button>
+            <button className="btn btn-secondary" onClick={() => { setMappingError(null); setQueryAttempt(queryAttempt + 1); }}>Retry</button>
           </div>}
           {!pending && !queryError && visible.length === 0 && <div className="test-panel test-empty">
             <h2>{mapping?.status === 'not_evaluated' || (!selection && !catalog.evaluated && !catalog.cases.length)

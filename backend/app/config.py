@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     store: Literal["local", "neo4j"] = "local"
     data_dir: Path = Path(".data")
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
+    cors_methods: list[Literal["GET", "POST", "DELETE", "OPTIONS"]] = ["GET", "POST", "DELETE"]
+    archive_excludes: list[str] = Field(default_factory=list)
+    max_parse_file_bytes: int = Field(default=4 * 1024 * 1024, gt=0)
+    parser_timeout_seconds: float = Field(default=60, gt=0)
+    analysis_workers: int = Field(default=1, ge=1)
+    analysis_queue_size: int = Field(default=3, ge=0)
     parser: str = ""
     graph_writer: str = ""
     ai_provider: Literal["ollama", "openai"] = "ollama"
@@ -22,6 +28,15 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:3b"
     ollama_embedding_model: str = "nomic-embed-text"
     openai_embedding_model: str = "text-embedding-3-small"
+    provider_concurrency: int = Field(2, ge=1)
+    provider_queue_size: int = Field(4, ge=0)
+    provider_queue_timeout_seconds: float = Field(3, gt=0)
+    provider_connect_timeout_seconds: float = Field(5, gt=0)
+    provider_generation_timeout_seconds: float = Field(120, gt=0)
+    provider_embedding_timeout_seconds: float = Field(60, gt=0)
+    evidence_items_per_type: int = Field(24, ge=1)
+    evidence_excerpt_chars: int = Field(2400, ge=1)
+    embedding_cache_bytes: int = Field(32 * 1024 * 1024, ge=0)
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_username: str = "neo4j"
     neo4j_password: SecretStr = SecretStr("")

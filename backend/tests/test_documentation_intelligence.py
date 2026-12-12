@@ -20,7 +20,7 @@ def test_semantic_document_search_ranks_paraphrases_and_reuses_vectors(tmp_path,
     calls = []
     offline = False
 
-    def embed(url, **kwargs):
+    def embed(_runtime, url, **kwargs):
         if offline:
             raise httpx.ConnectError("offline")
         inputs = kwargs["json"]["input"]
@@ -38,7 +38,7 @@ def test_semantic_document_search_ranks_paraphrases_and_reuses_vectors(tmp_path,
             ]))}
         return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr("httpx.post", embed)
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", embed)
     settings = Settings(_env_file=None, store="local", data_dir=tmp_path / "store",
                         ai_provider=provider, openai_api_key="test-key")
     with TestClient(create_app(settings)) as client:

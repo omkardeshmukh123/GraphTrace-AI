@@ -1,5 +1,7 @@
 # Phase 4 acceptance and Phase 5 handoff
 
+Human review status is **PASS** for the documented acceptance scope.
+
 The acceptance scope is the primary FastAPI and React application using the checked-in Python and JavaScript sample repository. The sample ZIP contains source from `sample_project/`. The requirements and manual mappings are supplied as sidecars. The tests and browser use the parser output rather than the hand-authored demo.
 
 ## Phase 4 behavior
@@ -56,4 +58,4 @@ From `frontend/`, run `npm.cmd run lint` and `npm.cmd run build`. The production
 - Agree on the test vocabulary and one canonical direction before changing the shared schema. The existing `TESTED_BY` value is reserved. Pytest is the proposed first framework because the fixture already contains relevant source examples.
 - Preserve source path, line range, and provenance. A statically resolved reference, a manual mapping, and measured execution coverage have distinct meanings.
 
-Phase 4 supports the demonstrated source patterns. Topology remains heuristic and the Python call resolver handles a limited set of typed receivers. Whole-graph limits and broader language support remain separate work. Human acceptance review is pending. Phase 5 has started with [static pytest discovery and extraction](GRAPHTRACE_CODEX_DEVELOPMENT_GUIDE.md#6-phase-5--test-intelligence).
+Phase 4 supports the demonstrated source patterns. Topology remains heuristic and the Python call resolver handles a limited set of typed receivers. Whole-graph limits and broader language support remain separate work. Phase 5 has started with [static pytest discovery and extraction](GRAPHTRACE_CODEX_DEVELOPMENT_GUIDE.md#6-phase-5--test-intelligence).

@@ -1,31 +1,56 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { Component, lazy, Suspense } from 'react';
+import type { ReactNode } from 'react';
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import AppShell from './components/AppShell';
 import Home from './pages/Home';
-import Dashboard from './pages/Dashboard';
-import Architecture from './pages/Architecture';
-import GraphExplorer from './pages/GraphExplorer';
-import Traceability from './pages/Traceability';
-import Dependencies from './pages/Dependencies';
-import AskAI from './pages/AskAI';
-import Tests from './pages/Tests';
-import Documentation from './pages/Documentation';
 import './index.css';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Architecture = lazy(() => import('./pages/Architecture'));
+const GraphExplorer = lazy(() => import('./pages/GraphExplorer'));
+const Traceability = lazy(() => import('./pages/Traceability'));
+const Dependencies = lazy(() => import('./pages/Dependencies'));
+const AskAI = lazy(() => import('./pages/AskAI'));
+const Tests = lazy(() => import('./pages/Tests'));
+const Documentation = lazy(() => import('./pages/Documentation'));
+
+class PageErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+
+  render() {
+    return this.state.failed ? <main className="page-container">
+      <h1 role="alert">This page could not load</h1>
+      <button className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
+    </main> : this.props.children;
+  }
+}
+
+function ProjectRoutes() {
+  const { pathname } = useLocation();
+  return <PageErrorBoundary key={pathname}>
+    <Suspense fallback={<main className="page-container"><p role="status">Loading page…</p></main>}>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/projects/:projectId" element={<Dashboard />} />
+        <Route path="/projects/:projectId/architecture" element={<Architecture />} />
+        <Route path="/projects/:projectId/graph" element={<GraphExplorer />} />
+        <Route path="/projects/:projectId/traceability" element={<Traceability />} />
+        <Route path="/projects/:projectId/dependencies" element={<Dependencies />} />
+        <Route path="/projects/:projectId/ask" element={<AskAI />} />
+        <Route path="/projects/:projectId/tests" element={<Tests />} />
+        <Route path="/projects/:projectId/documentation" element={<Documentation />} />
+        <Route path="*" element={<main className="page-container"><h1>Page not found</h1></main>} />
+      </Routes>
+    </Suspense>
+  </PageErrorBoundary>;
+}
 
 export default function App() {
   return (
     <BrowserRouter>
       <AppShell>
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/projects/:projectId" element={<Dashboard />} />
-          <Route path="/projects/:projectId/architecture" element={<Architecture />} />
-          <Route path="/projects/:projectId/graph" element={<GraphExplorer />} />
-          <Route path="/projects/:projectId/traceability" element={<Traceability />} />
-          <Route path="/projects/:projectId/dependencies" element={<Dependencies />} />
-          <Route path="/projects/:projectId/ask" element={<AskAI />} />
-          <Route path="/projects/:projectId/tests" element={<Tests />} />
-          <Route path="/projects/:projectId/documentation" element={<Documentation />} />
-        </Routes>
+        <ProjectRoutes />
       </AppShell>
     </BrowserRouter>
   );

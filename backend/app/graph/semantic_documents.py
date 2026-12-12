@@ -1,18 +1,20 @@
 """Project-scoped semantic ranking over stored documentation sections."""
 
-from hashlib import sha256
 from math import hypot, isfinite
 from threading import Lock
+from weakref import WeakValueDictionary
 
 import httpx
 
 from backend.app.config import Settings
+from backend.app.graph.embedding_cache import EmbeddingCache
 from backend.app.models import Node
+from backend.app.provider import ProviderRuntime
 
 
-def _embed(settings: Settings, inputs: list[str]) -> list[tuple[float, ...]]:
+def _embed(settings: Settings, runtime: ProviderRuntime, inputs: list[str]) -> list[tuple[float, ...]]:
     if settings.ai_provider == "ollama":
-        response = httpx.post("http://127.0.0.1:11434/api/embed", timeout=120, json={
+        response = runtime.post("http://127.0.0.1:11434/api/embed", stage="embedding", json={
             "model": settings.ollama_embedding_model, "input": inputs, "truncate": False,
         })
         response.raise_for_status()
@@ -21,7 +23,7 @@ def _embed(settings: Settings, inputs: list[str]) -> list[tuple[float, ...]]:
         key = settings.openai_api_key.get_secret_value().strip()
         if not key:
             raise ValueError("Missing OpenAI API key")
-        response = httpx.post("https://api.openai.com/v1/embeddings", timeout=120,
+        response = runtime.post("https://api.openai.com/v1/embeddings", stage="embedding",
                               headers={"Authorization": f"Bearer {key}"}, json={
                                   "model": settings.openai_embedding_model, "input": inputs,
                               })
@@ -42,52 +44,49 @@ def _embed(settings: Settings, inputs: list[str]) -> list[tuple[float, ...]]:
 
 
 class SemanticDocuments:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, runtime: ProviderRuntime):
         self.settings = settings
+        self.runtime = runtime
+        self.cache = EmbeddingCache(settings)
         self._lock = Lock()
-        self._sections = {}
-        self._queries = {}
+        self._projects = WeakValueDictionary()
 
-    def discard(self, project_id: str):
+    def project_lock(self, project_id):
         with self._lock:
-            self._sections.pop(project_id, None)
-            self._queries.pop(project_id, None)
+            return self._projects.setdefault(project_id, Lock())
+
+    def discard(self, project_id):
+        self.cache.discard(project_id)
 
     def rank(self, project_id: str, sections: list[Node], search: str) -> list[Node]:
         if not sections:
             return sections
-        with self._lock:
-            cached = self._sections.setdefault(project_id, {})
-            candidates = {}
-            pending = []
-            inputs = []
-            for section in sections:
-                text = f"{section.name}\n{section.properties.get('path', '')}\n{section.properties.get('text', '')}"
-                fingerprint = sha256(text.encode()).digest()
-                entry = cached.get(section.id)
-                if entry and entry[0] == fingerprint:
-                    candidates[section.id] = entry[1]
-                    continue
-                start = len(inputs)
-                # Chunk all text for provider context windows and batch requests.
-                inputs.extend(text[i:i + 1000] for i in range(0, len(text), 1000))
-                pending.append((section.id, fingerprint, start, len(inputs)))
-            vectors = [vector for i in range(0, len(inputs), 64)
-                       for vector in _embed(self.settings, inputs[i:i + 64])]
-            for section_id, fingerprint, start, end in pending:
-                candidates[section_id] = vectors[start:end]
-                cached[section_id] = fingerprint, candidates[section_id]
-
-            # Keep the current query across page requests without indexing query history.
-            search = search.strip()
-            query_entry = self._queries.get(project_id)
-            if not query_entry or query_entry[0] != search:
-                query_entry = search, _embed(self.settings, [search])[0]
-                self._queries[project_id] = query_entry
-            query = query_entry[1]
+        inputs = {}
+        section_keys = {}
+        for section in sections:
+            text = f"{section.name}\n{section.properties.get('path', '')}\n{section.properties.get('text', '')}"
+            chunks = [text[start:start + 1000] for start in range(0, len(text), 1000)]
+            keys = [self.cache.key(chunk) for chunk in chunks]
+            inputs.update(zip(keys, chunks))
+            section_keys[section.id] = keys
+        query_key = self.cache.key(search)
+        inputs[query_key] = search
+        vectors = self.cache.read(project_id, inputs)
+        missing = [key for key in inputs if key not in vectors]
+        generated = {}
+        for start in range(0, len(missing), 64):
+            keys = missing[start:start + 64]
+            output = _embed(self.settings, self.runtime, [inputs[key] for key in keys])
+            generated.update(zip(keys, output, strict=True))
+        vectors.update(generated)
+        query = vectors[query_key]
+        if any(len(vector) != len(query) for vector in vectors.values()):
+            self.cache.discard(project_id)
+            raise ValueError("Embedding dimensions changed")
+        self.cache.write(project_id, generated)
 
         def score(section):
-            return max(sum(left * right for left, right in zip(query, vector, strict=True))
-                       for vector in candidates[section.id])
+            return max(sum(left * right for left, right in zip(query, vectors[key], strict=True))
+                       for key in section_keys[section.id])
 
         return sorted(sections, key=score, reverse=True)

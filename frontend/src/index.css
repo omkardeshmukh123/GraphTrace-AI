@@ -1396,3 +1396,16 @@ a:hover {
   overflow-y: auto;
 }
 
+:focus-visible {
+  outline: 2px solid var(--primary-light);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-pulse,
+  .nav-link,
+  .modal-window {
+    animation: none;
+    transition: none;
+  }
+}

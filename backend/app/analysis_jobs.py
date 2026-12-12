@@ -1,0 +1,156 @@
+"""Durable local job records and bounded analysis workers."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from hashlib import sha256
+from io import BytesIO
+import sqlite3
+from threading import Lock
+from uuid import uuid4
+
+from fastapi import UploadFile
+
+from backend.app.analysis import analyze
+from backend.app.errors import AppError
+
+
+class AnalysisJobs:
+    def __init__(self, settings, store):
+        self.settings = settings
+        self.store = store
+        self.path = settings.data_dir.resolve() / "analysis_jobs.sqlite3"
+        self._lock = Lock()
+        self._workers = None
+
+    @contextmanager
+    def _db(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA secure_delete=ON")
+            yield db
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+              id TEXT PRIMARY KEY, request_key TEXT UNIQUE, fingerprint TEXT, project TEXT,
+              state TEXT, stage TEXT, error TEXT, repository BLOB, requirements BLOB, mappings BLOB,
+              requirements_name TEXT, mappings_name TEXT)""")
+            for row in db.execute("SELECT id, project FROM jobs WHERE stage='publishing' AND state='running'").fetchall():
+                try:
+                    self.store.get(row["project"])
+                except AppError:
+                    continue
+                db.execute("UPDATE jobs SET state='completed', stage='completed' WHERE id=?", (row["id"],))
+            db.execute("UPDATE jobs SET state='failed', stage='failed', error='interrupted' "
+                       "WHERE state IN ('queued', 'running')")
+            db.execute("UPDATE jobs SET repository=NULL, requirements=NULL, mappings=NULL")
+        self._workers = ThreadPoolExecutor(max_workers=self.settings.analysis_workers)
+        return self
+
+    def __exit__(self, *_):
+        self._workers.shutdown()
+
+    def start(self, key, repository, requirements, mappings):
+        if not (repository.filename or "").lower().endswith(".zip"):
+            raise AppError(422, "invalid_file_type", "Repository must be a .zip file.")
+        names = [upload.filename if upload else None for upload in (requirements, mappings)]
+        payloads = []
+        for upload, limit in zip((repository, requirements, mappings),
+                                 (self.settings.max_upload_bytes, self.settings.max_sidecar_bytes,
+                                  self.settings.max_sidecar_bytes), strict=True):
+            payload = upload.file.read(limit + 1) if upload else None
+            if payload is not None and len(payload) > limit:
+                raise AppError(413, "file_too_large", "Analysis input exceeds the configured limit.")
+            payloads.append(payload)
+        config = self.settings
+        fingerprint = sha256(repr(("parser-v1", config.parser, config.archive_excludes, config.max_parse_file_bytes,
+                                   config.max_files, config.max_extracted_bytes, names,
+                                   [sha256(value).hexdigest() if value is not None else None
+                                    for value in payloads])).encode()).hexdigest()
+        with self._lock, self._db() as db:
+            previous = db.execute("SELECT * FROM jobs WHERE request_key=?", (key,)).fetchone()
+            if previous:
+                if previous["fingerprint"] != fingerprint:
+                    raise AppError(409, "idempotency_conflict", "This key belongs to different analysis input.")
+                return self._view(previous)
+            active = db.execute("SELECT count(*) FROM jobs WHERE repository IS NOT NULL").fetchone()[0]
+            if active >= config.analysis_workers + config.analysis_queue_size:
+                raise AppError(503, "analysis_queue_full", "The analysis queue is full. Retry shortly.")
+            job_id, project = uuid4().hex, uuid4().hex
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, 'queued', 'queued', NULL, ?, ?, ?, ?, ?)",
+                       (job_id, key, fingerprint, project, *payloads, *names))
+        self._workers.submit(self._run, job_id)
+        return self.get(job_id)
+
+    def _get(self, db, job_id):
+        row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise AppError(404, "job_not_found", "Analysis job does not exist.")
+        return row
+
+    def _view(self, row):
+        return {"id": row["id"], "state": row["state"], "stage": row["stage"], "error": row["error"],
+                "project_id": row["project"] if row["state"] == "completed" else None}
+
+    def get(self, job_id):
+        with self._db() as db:
+            row = db.execute("SELECT id, state, stage, error, project FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                raise AppError(404, "job_not_found", "Analysis job does not exist.")
+            return self._view(row)
+
+    def cancel(self, job_id):
+        with self._lock, self._db() as db:
+            row = self._get(db, job_id)
+            if row["stage"] == "publishing" or row["state"] == "completed":
+                raise AppError(409, "job_publishing", "Analysis already reached publication.")
+            if row["state"] in {"queued", "running"}:
+                db.execute("UPDATE jobs SET state='cancelled', stage='cancelled', repository=NULL, "
+                           "requirements=NULL, mappings=NULL WHERE id=?", (job_id,))
+        return self.get(job_id)
+
+    def delete_project(self, project_id):
+        with self._lock, self._db() as db:
+            self.store.delete(project_id)
+            db.execute("DELETE FROM jobs WHERE project=? AND state='completed'", (project_id,))
+
+    def _run(self, job_id):
+        def check_cancel():
+            if self.get(job_id)["state"] == "cancelled":
+                raise AppError(409, "job_cancelled", "Analysis was cancelled.")
+
+        def stage(value):
+            with self._lock, self._db() as db:
+                state = db.execute("SELECT state FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
+                if state == "cancelled":
+                    raise AppError(409, "job_cancelled", "Analysis was cancelled.")
+                db.execute("UPDATE jobs SET state='running', stage=? WHERE id=?", (value, job_id))
+
+        def publish(graph):
+            stage("publishing")
+            with self._lock:
+                self.store.save(graph)
+                with self._db() as db:
+                    db.execute("UPDATE jobs SET state='completed', stage='completed' WHERE id=?", (job_id,))
+
+        try:
+            stage("validating")
+            with self._db() as db:
+                row = self._get(db, job_id)
+            check_cancel()
+            inputs = [UploadFile(BytesIO(row[key]), filename=name) if row[key] is not None else None
+                      for key, name in (("repository", "repository.zip"),
+                                        ("requirements", row["requirements_name"]),
+                                        ("mappings", row["mappings_name"]))]
+            analyze(*inputs, self.settings, self.store, project_id=row["project"], stage=stage,
+                    check_cancel=check_cancel, publish=publish)
+            state, error = "completed", None
+        except AppError as exc:
+            state, error = "failed", exc.code
+        except Exception:
+            state, error = "failed", "analysis_failed"
+        with self._lock, self._db() as db:
+            db.execute("UPDATE jobs SET state=?, stage=?, error=? WHERE id=? AND state<>'cancelled'",
+                       (state, state, error, job_id))
+            db.execute("UPDATE jobs SET repository=NULL, requirements=NULL, mappings=NULL WHERE id=?", (job_id,))

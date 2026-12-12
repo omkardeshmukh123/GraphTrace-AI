@@ -22,13 +22,15 @@ def find_node(graph: ArtifactGraph, node_id: str) -> Node:
 
 
 def filter_graph(graph: ArtifactGraph, node_types: list[str] | None, relationship_types: list[str] | None, search: str | None) -> GraphView:
+    from backend.app.graph.project_evidence import without_excerpt
+
     nodes = [node for node in graph.nodes if
              (not node_types or node.type in node_types) and
              (not search or search.casefold() in node.name.casefold() or search.casefold() in node.id.casefold())]
     ids = {node.id for node in nodes}
     edges = [edge for edge in graph.relationships if edge.source in ids and edge.target in ids
              and (not relationship_types or edge.type in relationship_types)]
-    return GraphView(project_id=graph.project_id, nodes=nodes, relationships=edges)
+    return GraphView(project_id=graph.project_id, nodes=[without_excerpt(node) for node in nodes], relationships=edges)
 
 
 def adjacency(edges: list[Relationship], types: set[str], reverse: bool = False, both: bool = False):
@@ -61,13 +63,15 @@ def traverse(root: str, adjacent: dict, max_depth: int):
 
 
 def dependencies(graph: ArtifactGraph, node_id: str, direction: str, max_depth: int, types: list[str] | None) -> DependencyView:
+    from backend.app.graph.project_evidence import without_excerpt
+
     find_node(graph, node_id)
     selected = set(types) if types else DEPENDENCY_TYPES
     adjacent = adjacency(graph.relationships, selected, reverse=direction == "upstream")
     distances, _, limited = traverse(node_id, adjacent, max_depth)
     return DependencyView(
         project_id=graph.project_id, root=node_id, direction=direction,
-        nodes=[node for node in graph.nodes if node.id in distances],
+        nodes=[without_excerpt(node) for node in graph.nodes if node.id in distances],
         relationships=[edge for edge in graph.relationships if edge.type in selected
                        and edge.source in distances and edge.target in distances],
         distances=distances, depth_limited=limited,
@@ -354,6 +358,9 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
                 new_rels.append(Relationship(source=k[0], type="USES", target=tech_id))
                 seen_rel_keys.add(k)
 
+    # Legacy projection is optional. Stored graphs at the contract limit remain readable.
+    if len(new_nodes) > 5000 or len(new_rels) > 20000:
+        return graph
     for edge in new_rels[len(graph.relationships):]:
         edge.properties.setdefault("provenance", "architecture_heuristic")
     for node in new_nodes[len(graph.nodes):]:

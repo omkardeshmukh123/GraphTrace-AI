@@ -16,7 +16,9 @@ export default function Dependencies() {
   const [direction, setDirection] = useState<'downstream' | 'upstream'>('downstream');
   const [maxDepth, setMaxDepth] = useState<number>(3);
   const [depData, setDepData] = useState<DependencyView | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [completedRequest, setCompletedRequest] = useState('');
+  const requestKey = JSON.stringify([projectId, selectedNodeId, direction, maxDepth]);
+  const loading = Boolean(selectedNodeId) && requestKey !== completedRequest;
   const [error, setError] = useState('');
 
   // Shortest Path State
@@ -48,12 +50,13 @@ export default function Dependencies() {
   // Fetch Dependencies when selected node, direction, or depth changes
   useEffect(() => {
     if (!projectId || !selectedNodeId) return;
-    setLoading(true);
+    let active = true;
     api.getDependencies(projectId, selectedNodeId, direction, maxDepth)
-      .then(setDepData)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [projectId, selectedNodeId, direction, maxDepth]);
+      .then(data => { if (active) { setDepData(data); setError(''); } })
+      .catch((e) => { if (active) setError(e.message); })
+      .finally(() => { if (active) setCompletedRequest(requestKey); });
+    return () => { active = false; };
+  }, [projectId, selectedNodeId, direction, maxDepth, requestKey]);
 
   // Calculate Shortest Path
   function calculatePath() {

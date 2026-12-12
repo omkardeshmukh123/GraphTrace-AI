@@ -9,10 +9,12 @@ from neo4j.exceptions import Neo4jError, ServiceUnavailable, SessionExpired
 from starlette.exceptions import HTTPException
 
 from backend.app.api.routes import router
+from backend.app.analysis_jobs import AnalysisJobs
 from backend.app.config import Settings
 from backend.app.errors import AppError
 from backend.app.graph.semantic_documents import SemanticDocuments
 from backend.app.graph.store import GraphStore, LocalGraphStore, Neo4jGraphStore
+from backend.app.provider import ProviderRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -47,17 +49,20 @@ def create_app(settings: Settings | None = None, store: GraphStore | None = None
     async def lifespan(application):
         application.state.store = store or (LocalGraphStore(settings.data_dir) if settings.store == "local" else Neo4jGraphStore(settings))
         try:
-            yield
+            with ProviderRuntime(settings) as runtime, AnalysisJobs(settings, application.state.store) as jobs:
+                application.state.provider = runtime
+                application.state.analysis_jobs = jobs
+                application.state.semantic_documents = SemanticDocuments(settings, runtime)
+                yield
         finally:
             application.state.store.close()
 
     application = FastAPI(title="GraphTrace AI Backend", version="0.1.0", lifespan=lifespan,
-                          description="Phase 1–3 graph, dependency, and manual requirement traceability APIs.")
+                          description="Repository analysis, project graphs, traceability, documentation, tests, and grounded answers.")
     application.state.settings = settings
-    application.state.semantic_documents = SemanticDocuments(settings)
     application.add_middleware(RequestSizeLimit, limit=settings.max_upload_bytes + 2 * settings.max_sidecar_bytes + 1024 * 1024)
     application.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
-                               allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+                               allow_methods=settings.cors_methods, allow_headers=["Content-Type", "Idempotency-Key"])
 
     @application.exception_handler(AppError)
     async def app_error(request: Request, exc: AppError):

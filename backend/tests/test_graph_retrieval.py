@@ -62,7 +62,7 @@ def test_requirement_evidence_uses_only_project_mappings(tmp_path, monkeypatch, 
         calls = []
         prompts = []
 
-        def provider_post(url, **kwargs):
+        def provider_post(_client, url, **kwargs):
             payload = kwargs["json"]
             calls.append(url)
             if failed:
@@ -101,7 +101,7 @@ def test_requirement_evidence_uses_only_project_mappings(tmp_path, monkeypatch, 
             }
             return httpx.Response(200, json=output, request=httpx.Request("POST", url))
 
-        monkeypatch.setattr("backend.app.graph.answers.httpx.post", provider_post)
+        monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", provider_post)
         ask = "/projects/retrieval/ask"
         assert client.post(ask, json={"question": "REQ-999"}).json()["answer"]["status"] == "insufficient_evidence"
         assert not calls

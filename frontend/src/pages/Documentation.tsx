@@ -102,7 +102,9 @@ function DocumentCatalog({ projectId }: { projectId: string }) {
             </button>)}
             {pending && <p role="status">Searching documentation…</p>}
             {!pending && !error && report.search_mode === 'keyword_fallback' &&
-              <p role="status">The embedding provider is unavailable. Showing keyword results.</p>}
+              <p role="status">{report.fallback_reason === 'provider_busy' ? 'The embedding provider queue is full.'
+                : report.fallback_reason === 'provider_timeout' ? 'The embedding provider timed out.'
+                  : 'The embedding provider is unavailable.'} Showing keyword results.</p>}
             {!pending && !sections.length && !error && <p>No matching sections found.</p>}
           </div>
           {(offset > 0 || report.has_more) && <div className="test-filters">

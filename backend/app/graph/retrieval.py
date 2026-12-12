@@ -1,15 +1,49 @@
-"""Retrieve bounded, project-scoped graph evidence for named entities."""
+"""Retrieve bounded graph evidence for project overviews and named entities."""
 
+from collections import Counter
 import re
 
 from backend.app.graph.document_queries import documentation
+from backend.app.graph.queries import adjacency, traverse
 from backend.app.graph.test_queries import related_tests
 from backend.app.models import CODE_TYPES, ArtifactGraph
 
 REQUIREMENT_REFERENCE = re.compile(r"(?<![\w-])req-[\w-]+", re.IGNORECASE)
+PROJECT_SUBJECT = r"(?:the |this |my )?(?:project|repository|repo|codebase|system)"
+OVERVIEW_QUESTION = re.compile(
+    rf"(?:"
+    rf"(?:please )?(?:(?:briefly )?(?:explain|describe|summarize|summarise)(?: me)?|"
+    rf"tell me about|give me (?:a brief |a short |an? )?(?:overview|summary) (?:of|for)) {PROJECT_SUBJECT}"
+    rf"|(?:overview|summary) (?:of|for) {PROJECT_SUBJECT}"
+    rf"|{PROJECT_SUBJECT} (?:overview|summary)"
+    rf"|what (?:does {PROJECT_SUBJECT} do|is {PROJECT_SUBJECT}(?: about)?)"
+    rf")(?: (?:in short|briefly|in a few words|at a high level))?[.?!]*"
+)
 QUESTION_WORDS = {"about", "could", "describe", "documentation", "explain", "implemented",
                   "implementation", "project", "requirement", "support", "tests", "their",
                   "these", "where", "which", "would"}
+
+
+def bound_evidence(evidence, max_items, max_excerpt):
+    truncated = False
+    if evidence["status"] == "resolved":
+        for group in ("implementations", "tests", "documents", "highlights"):
+            if group not in evidence:
+                continue
+            items = evidence[group]
+            evidence[group] = items[:max_items]
+            truncated |= len(items) > len(evidence[group])
+            for item in evidence[group]:
+                excerpt = item["excerpt"]
+                item["excerpt"] = excerpt[:max_excerpt]
+                truncated |= len(excerpt) > len(item["excerpt"])
+    else:
+        candidates = evidence["candidates"]
+        evidence["candidates"] = candidates[:max_items]
+        truncated = len(candidates) > len(evidence["candidates"])
+    if truncated:
+        evidence["truncated"] = True
+    return evidence
 
 
 def _search_terms(text: str) -> set[str]:
@@ -18,9 +52,53 @@ def _search_terms(text: str) -> set[str]:
             if len(word) >= 5 and word not in QUESTION_WORDS}
 
 
+def _cite(nodes, node, path):
+    properties = node.properties
+    return {
+        "id": node.id, "name": node.name, "path": properties.get("path"),
+        "line_start": properties.get("line_start"), "line_end": properties.get("line_end"),
+        "excerpt": str(properties.get("text") or ""),
+        "graph_path": [{"id": part, "name": nodes[part].name} for part in path],
+    }
+
+
+def _project_overview(graph):
+    nodes = {node.id: node for node in graph.nodes}
+    root = nodes[graph.project_id]
+    _, parents, _ = traverse(root.id, adjacency(graph.relationships, {"CONTAINS"}), 6)
+
+    def cite(node):
+        path = [node.id]
+        while path[-1] in parents:
+            path.append(parents[path[-1]][0])
+        item = _cite(nodes, node, reversed(path))
+        return {**item, "type": node.type,
+                "excerpt": item["excerpt"] or str(node.properties.get("description") or "")}
+
+    categories = {"SYSTEM": 0, "COMPONENT": 1, "REQUIREMENT": 2}
+    highlights = sorted((node for node in graph.nodes if node.type in categories),
+                        key=lambda node: (categories[node.type], node.name.casefold(), node.id))
+    documents = sorted((node for node in graph.nodes if node.type == "SECTION"),
+                       key=lambda node: (
+                           not str(node.properties.get("path", "")).casefold().startswith("readme."),
+                           str(node.properties.get("path", "")), node.properties.get("line_start") or 0, node.id,
+                       ))
+    return {
+        "status": "resolved", "scope": "project", "entity": root,
+        "overview": {"node_count": len(nodes), "relationship_count": len(graph.relationships),
+                     "counts": dict(Counter(node.type for node in graph.nodes))},
+        "highlights": [cite(node) for node in highlights],
+        "documents": [cite(node) for node in documents],
+        "implementations": [], "tests": [],
+        "test_status": None, "documentation_status": None,
+    }
+
+
 def retrieve_evidence(graph: ArtifactGraph, question: str):
     question = " ".join(question.casefold().split())
     references = set(REQUIREMENT_REFERENCE.findall(question))
+    if not references and OVERVIEW_QUESTION.fullmatch(question):
+        return _project_overview(graph)
     matches = []
     requirement_matches = []
     terms = _search_terms(question)
@@ -57,26 +135,17 @@ def retrieve_evidence(graph: ArtifactGraph, question: str):
     implementation_ids = sorted({edge.target for edge in graph.relationships
                                  if edge.source == entity.id and edge.type == "IMPLEMENTED_BY"})
 
-    def cite(node, paths):
-        properties = node.properties
-        return {
-            "id": node.id, "name": node.name, "path": properties.get("path"),
-            "line_start": properties.get("line_start"), "line_end": properties.get("line_end"),
-            "excerpt": str(properties.get("text") or ""),
-            "graph_path": [{"id": part, "name": nodes[part].name} for part in paths],
-        }
-
     def related(items, report):
         paths = {}
         for path in report["evidence_paths"]:
             previous = paths.get(path[-1])
             if previous is None or (len(path), path) < (len(previous), previous):
                 paths[path[-1]] = path
-        return [cite(node, paths[node.id]) for node in items]
+        return [_cite(nodes, node, paths[node.id]) for node in items]
 
     return {
         "status": "resolved", "entity": entity,
-        "implementations": [cite(nodes[target], [entity.id, target]) for target in implementation_ids],
+        "implementations": [_cite(nodes, nodes[target], [entity.id, target]) for target in implementation_ids],
         "tests": related(test_report["tests"], test_report),
         "documents": related(docs_report["sections"], docs_report),
         "test_status": test_report["status"], "documentation_status": docs_report["status"],

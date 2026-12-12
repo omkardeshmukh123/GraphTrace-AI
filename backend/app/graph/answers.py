@@ -1,11 +1,13 @@
 """Generate cited answers from retrieved evidence using the selected provider."""
 
 import json
+import re
 
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from backend.app.config import Settings
+from backend.app.provider import ProviderBusy, ProviderRuntime
 
 
 class Claim(BaseModel):
@@ -25,15 +27,34 @@ INSTRUCTIONS = (
     "must cite one or more supplied evidence IDs. Keep claims concise. If the evidence does not "
     "answer the question, return an empty claims list. Static mappings do not prove runtime coverage."
 )
+OVERVIEW_INSTRUCTIONS = (
+    " For a short project overview, write two or three short, connected sentences for someone new to "
+    "the project. Start with the project's purpose, then explain a concrete user journey or workflow "
+    "when supported. Mention how the parts work together if it helps explain that flow. Omit graph "
+    "counts, test counts, setup steps, and stack inventories unless asked. Distinguish documented "
+    "requirements from observed implementation and do not claim production readiness."
+)
 
 
-def _generate(settings: Settings, evidence: str, question: str) -> tuple[str, dict | None]:
+def _overview_document_rank(document):
+    title = set(re.findall(r"[a-z]+", document["name"].casefold()))
+    if title & {"overview", "introduction", "purpose"}:
+        return 0
+    if title & {"workflow", "journey", "flows", "architecture"}:
+        return 1
+    if title & {"setup", "execution", "installation", "requirements", "test", "technologies"}:
+        return 3
+    return 2
+
+
+def _generate(settings: Settings, runtime: ProviderRuntime, evidence: str, question: str,
+              instructions: str) -> tuple[str, dict | None]:
     schema = Answer.model_json_schema()
     if settings.ai_provider == "ollama":
-        response = httpx.post("http://127.0.0.1:11434/api/chat", timeout=120, json={
+        response = runtime.post("http://127.0.0.1:11434/api/chat", stage="generation", json={
             "model": settings.ollama_model,
             "messages": [
-                {"role": "system", "content": INSTRUCTIONS},
+                {"role": "system", "content": instructions},
                 {"role": "user", "content": evidence},
                 {"role": "user", "content": question},
             ],
@@ -46,7 +67,7 @@ def _generate(settings: Settings, evidence: str, question: str) -> tuple[str, di
     sources = {"role": "user", "content": evidence}
     payload = {
         "model": settings.openai_model,
-        "input": [{"role": "developer", "content": INSTRUCTIONS}, sources,
+        "input": [{"role": "developer", "content": instructions}, sources,
                   {"role": "user", "content": question}],
         "reasoning": {"effort": settings.openai_reasoning_effort},
         "store": False,
@@ -58,7 +79,7 @@ def _generate(settings: Settings, evidence: str, question: str) -> tuple[str, di
             "type": "input_text", "text": evidence, "prompt_cache_breakpoint": {"mode": "explicit"},
         }]
 
-    response = httpx.post("https://api.openai.com/v1/responses", timeout=120, json=payload, headers={
+    response = runtime.post("https://api.openai.com/v1/responses", stage="generation", json=payload, headers={
         "Authorization": f"Bearer {settings.openai_api_key.get_secret_value()}",
     })
     response.raise_for_status()
@@ -79,7 +100,7 @@ def _generate(settings: Settings, evidence: str, question: str) -> tuple[str, di
     return text, usage
 
 
-def answer_question(settings: Settings, question: str, evidence: dict) -> dict:
+def answer_question(settings: Settings, runtime: ProviderRuntime, question: str, evidence: dict) -> dict:
     if evidence["status"] != "resolved":
         return {"status": "insufficient_evidence"}
     context = {
@@ -87,8 +108,20 @@ def answer_question(settings: Settings, question: str, evidence: dict) -> dict:
         for group in ("implementations", "tests", "documents")
     }
     entity = evidence["entity"]
+    instructions = INSTRUCTIONS
     context["entity"] = [{"id": entity.id, "name": entity.name, "type": entity.type,
                           "reference": entity.properties.get("reference")}]
+    if evidence.get("scope") == "project":
+        instructions += OVERVIEW_INSTRUCTIONS
+        context["entity"][0]["overview"] = evidence["overview"]
+        context["highlights"] = [
+            {key: item[key] for key in ("id", "name", "type")} for item in evidence["highlights"]
+        ]
+        overview_sources = sorted(evidence["documents"], key=_overview_document_rank)[:3]
+        context["documents"] = [
+            {key: item[key] for key in ("id", "name", "path", "line_start", "line_end", "excerpt")}
+            for item in overview_sources
+        ]
     allowed_ids = {row["id"] for rows in context.values() for row in rows}
     if settings.ai_provider == "openai" and not settings.openai_api_key.get_secret_value().strip():
         return {"status": "missing_key"}
@@ -96,11 +129,20 @@ def answer_question(settings: Settings, question: str, evidence: dict) -> dict:
     metadata = {}
     try:
         sources = json.dumps({"evidence": context}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        content, usage = _generate(settings, sources, json.dumps({"question": question}, ensure_ascii=False))
+        content, usage = _generate(settings, runtime, sources, json.dumps({"question": question}, ensure_ascii=False),
+                                   instructions)
         if usage:
             metadata["usage"] = usage
         answer = Answer.model_validate_json(content)
-    except (httpx.HTTPError, ValidationError, ValueError, KeyError, TypeError):
+    except ProviderBusy:
+        return {"status": "provider_busy"}
+    except httpx.TimeoutException:
+        return {"status": "provider_timeout"}
+    except httpx.HTTPStatusError:
+        return {"status": "provider_rejected"}
+    except (ValidationError, ValueError, KeyError, TypeError):
+        return {"status": "invalid_output", **metadata}
+    except httpx.HTTPError:
         return {"status": "provider_unavailable", **metadata}
 
     if not answer.claims:

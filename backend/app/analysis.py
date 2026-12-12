@@ -1,4 +1,5 @@
 import logging
+from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -9,7 +10,9 @@ from pydantic import TypeAdapter, ValidationError
 from backend.app.config import Settings
 from backend.app.errors import AppError
 from backend.app.graph.store import GraphStore, summarize
+from backend.app.graph.project_evidence import retain_excerpts
 from backend.app.models import ArtifactGraph, CODE_TYPES, ManualMapping, Relationship
+from backend.app.parser_worker import run_parser
 from backend.app.plugins import load_plugin
 from backend.app.uploads import extract_repository, read_sidecar
 
@@ -43,8 +46,14 @@ def apply_mappings(graph: ArtifactGraph, mappings: list[ManualMapping]) -> Artif
 
 
 def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: UploadFile | None,
-            settings: Settings, store: GraphStore):
-    parser = load_plugin(settings.parser, "PARSER")
+            settings: Settings, store: GraphStore, *, project_id=None, stage=None, check_cancel=None,
+            publish=None):
+    def report(value):
+        if stage:
+            stage(value)
+
+    report("validating")
+    load_plugin(settings.parser, "PARSER")
     store.check_writable()
     requirements_text = read_sidecar(requirements, {".md", ".markdown"}, settings.max_sidecar_bytes)
     mappings_text = read_sidecar(mappings, {".json"}, settings.max_sidecar_bytes)
@@ -52,24 +61,54 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
         manual_mappings = TypeAdapter(list[ManualMapping]).validate_json(mappings_text) if mappings_text is not None else []
     except ValidationError as exc:
         raise AppError(422, "invalid_mappings", "Mappings must be a JSON array of requirement/implementation objects.") from exc
-    project_id = uuid4().hex
+    project_id = project_id or uuid4().hex
     uploads = settings.data_dir.resolve() / "uploads"
     uploads.mkdir(parents=True, exist_ok=True)
     # This directory is created by us underneath the configured data directory;
     # TemporaryDirectory removes only that request's files, even after failures.
     with TemporaryDirectory(prefix="analysis-", dir=uploads) as temporary:
-        root = extract_repository(repository, Path(temporary), settings)
+        inventory = Counter()
+        report("extracting")
+        root = extract_repository(repository, Path(temporary), settings, inventory)
         try:
-            result = parser(project_id=project_id, repository_root=root, requirements_text=requirements_text)
-            graph = ArtifactGraph.model_validate(result)
+            report("parsing")
+            graph = run_parser(settings.parser, project_id, root, requirements_text,
+                               Path(temporary), settings.parser_timeout_seconds, check_cancel)
             if graph.project_id != project_id:
                 raise ValueError("Parser returned another project ID")
+        except AppError:
+            raise
         except Exception as exc:
-            logger.exception("Parser failed for project %s", project_id)
+            logger.warning("Parser failed for project %s (%s)", project_id, type(exc).__name__)
             raise AppError(502, "parser_failed", "Parser failed or returned an invalid artifact graph. Check backend logs.") from exc
+        report("mapping")
         graph = apply_mappings(graph, manual_mappings)
+        graph = retain_excerpts(graph, root)
+        status_by_file = defaultdict(set)
+        for node in graph.nodes:
+            if node.type in {"DOCUMENT", "TEST_FILE"} and (path := node.properties.get("path")):
+                status_by_file[path].add(node.properties.get("status"))
+        states = Counter()
+        for file in root.rglob("*"):
+            if not file.is_file():
+                continue
+            statuses = status_by_file[file.relative_to(root).as_posix()]
+            failed = bool(statuses & {"parse_error", "unreadable"})
+            if "parsed" in statuses:
+                states["partial" if failed else "parsed"] += 1
+            elif failed:
+                states["failed"] += 1
+            elif file.suffix.lower() not in {".py", ".js", ".jsx", ".ts", ".tsx", ".md", ".markdown",
+                                             ".rst", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}:
+                states["unsupported"] += 1
+            else:
+                states["not_evaluated"] += 1
+        diagnostics = {
+            "files": dict(states),
+            "exclusions": {key: count for key, count in inventory.items() if key != "included"},
+        }
         updated_nodes = [
-            node.model_copy(update={"properties": {**node.properties, "source": "repository"}})
+            node.model_copy(update={"properties": {**node.properties, "source": "repository", "analysis": diagnostics}})
             if node.id == project_id else node
             for node in graph.nodes
         ]
@@ -79,5 +118,9 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
             nodes=updated_nodes,
             relationships=graph.relationships,
         )
-        store.save(graph)
+        if publish:
+            publish(graph)
+        else:
+            report("publishing")
+            store.save(graph)
     return summarize(graph)

@@ -17,9 +17,15 @@ interface FGLink extends GraphEdge {
 }
 
 export default function GraphExplorer() {
+  const { projectId } = useParams();
+  return <ProjectGraph key={projectId} />;
+}
+
+function ProjectGraph() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [fullGraph, setFullGraph] = useState(false);
 
   const [graphData, setGraphData] = useState<GraphView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -27,6 +33,8 @@ export default function GraphExplorer() {
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [hoverNode, setHoverNode] = useState<GraphNode | null>(null);
   const [search, setSearch] = useState('');
+  const [projectMatches, setProjectMatches] = useState<GraphNode[]>([]);
+  const [searchError, setSearchError] = useState('');
   const [activeTypes, setActiveTypes] = useState<Set<string>>(new Set());
   const [isPhysicsPaused, setIsPhysicsPaused] = useState(false);
   const [focusNeighborsMode, setFocusNeighborsMode] = useState(false);
@@ -35,20 +43,37 @@ export default function GraphExplorer() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const fgRef = useRef<any>(null);
 
+  useEffect(() => {
+    if (!projectId || !search.trim()) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      api.searchEntities(projectId, search, controller.signal)
+        .then(result => { if (!controller.signal.aborted) setProjectMatches(result.entities); })
+        .catch(() => { if (!controller.signal.aborted) setSearchError('Project search could not load.'); });
+    }, 200);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [projectId, search]);
+
   // Load Graph Data
   useEffect(() => {
     if (!projectId) return;
+    let active = true;
+    const controller = new AbortController();
     const nodeType = searchParams.get('nodeType');
     const focusedId = searchParams.get('nodeId');
-    api.getGraph(projectId, nodeType ? { nodeTypes: [nodeType] } : undefined)
+    const request = fullGraph ? api.getGraph(projectId, nodeType ? { nodeTypes: [nodeType] } : undefined) :
+      api.graphPreview(projectId, nodeType ?? undefined, focusedId ?? undefined, controller.signal);
+    request
       .then((data) => {
+        if (!active) return;
         setGraphData(data);
         setActiveTypes(new Set(data.nodes.map((n) => n.type)));
         setSelectedNode(data.nodes.find((node) => node.id === focusedId) ?? null);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [projectId, searchParams]);
+      .catch((e) => { if (active) setError(e.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; controller.abort(); };
+  }, [projectId, searchParams, fullGraph]);
 
   // Derived: Active filtered nodes and links
   const { nodes, links } = useMemo(() => {
@@ -68,7 +93,8 @@ export default function GraphExplorer() {
       (e) => filteredIds.has(e.source) && filteredIds.has(e.target)
     );
 
-    return { nodes: filtered as FGNode[], links: filteredLinks as FGLink[] };
+    return { nodes: filtered.map(node => ({ ...node })) as FGNode[],
+      links: filteredLinks.map(edge => ({ ...edge })) as FGLink[] };
   }, [graphData, activeTypes, search]);
 
   // Highlight neighborhood on selection
@@ -217,6 +243,7 @@ export default function GraphExplorer() {
             <span style={{ color: 'var(--border-card)' }}>|</span>
             <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
               Showing <strong style={{ color: '#fff' }}>{nodes.length}</strong> nodes, <strong style={{ color: '#fff' }}>{links.length}</strong> links
+              {graphData?.truncated && ' · Limited preview'}
             </span>
           </div>
 
@@ -228,6 +255,25 @@ export default function GraphExplorer() {
           >
             🎯 Neighbor Focus
           </button>
+          {selectedNode && !fullGraph && <button className="btn btn-sm btn-secondary" onClick={() => {
+            setError(''); setLoading(true);
+            setSearchParams(previous => {
+              const next = new URLSearchParams(previous);
+              next.set('nodeId', selectedNode.id);
+              return next;
+            });
+          }} disabled={searchParams.get('nodeId') === selectedNode.id}>Explore neighbors</button>}
+          {!fullGraph && searchParams.has('nodeId') && <button className="btn btn-sm btn-secondary" onClick={() => {
+            setError(''); setLoading(true);
+            setSearchParams(previous => {
+              const next = new URLSearchParams(previous);
+              next.delete('nodeId');
+              return next;
+            });
+          }}>Back to overview</button>}
+          <button className="btn btn-sm btn-secondary" onClick={() => {
+            setError(''); setLoading(true); setFullGraph(!fullGraph);
+          }}>{fullGraph ? 'Show preview' : 'Load full graph'}</button>
         </div>
 
         {/* Right: Search Bar */}
@@ -239,7 +285,8 @@ export default function GraphExplorer() {
               className="search-input"
               placeholder="Search graph entities…"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              maxLength={200}
+              onChange={(e) => { setSearch(e.target.value); setProjectMatches([]); setSearchError(''); }}
             />
             {search && (
               <button
@@ -250,6 +297,14 @@ export default function GraphExplorer() {
               </button>
             )}
           </div>
+          {!!search.trim() && <details>
+            <summary>Project matches ({projectMatches.length})</summary>
+            {searchError && <p role="alert">{searchError}</p>}
+            <ul>{projectMatches.map(node => <li key={node.id}><button type="button" onClick={() => {
+              setSearch(''); setError(''); setLoading(true);
+              setSearchParams(new URLSearchParams({ nodeId: node.id }));
+            }}>{node.type} · {String(node.properties.reference ?? node.name)}</button></li>)}</ul>
+          </details>}
         </div>
       </div>
 
@@ -302,7 +357,7 @@ export default function GraphExplorer() {
             return isHighlighted ? '#a855f7' : '#6366f1';
           }}
           backgroundColor="#080a0f"
-          cooldownTicks={120}
+          cooldownTicks={window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 120}
         />
       )}
 

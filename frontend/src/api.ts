@@ -4,8 +4,28 @@
    ─────────────────────────────────────────────── */
 
 const BASE = '/api';
+interface CachedRead {
+  promise: Promise<unknown>;
+  controller: AbortController;
+  expires: number;
+  consumers: number;
+}
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
+const reads = new Map<string, CachedRead>();
+const CACHE_TTL = 15_000;
+
+function receive(entry: CachedRead, signal?: AbortSignal | null) {
+  if (!signal) return entry.promise;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+    void entry.promise.then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json', ...init?.headers },
     ...init,
@@ -15,6 +35,45 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
   }
   return res.json();
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  if (init?.method || !path.startsWith('/projects')) {
+    const value = await fetchJson<T>(path, init);
+    if (init?.method === 'DELETE' || path === '/projects/import' || path === '/projects/restore'
+      || path.endsWith('/mapping-reviews')) reads.clear();
+    return value;
+  }
+  const signal = init?.signal;
+  signal?.throwIfAborted();
+  const now = Date.now();
+  let entry = reads.get(path);
+  if (!entry || entry.expires <= now) {
+    const controller = new AbortController();
+    const promise = fetchJson<T>(path, { signal: controller.signal });
+    entry = { promise, controller, expires: Infinity, consumers: 0 };
+    reads.set(path, entry);
+    const current = entry;
+    void promise.then(() => { current.expires = Date.now() + CACHE_TTL; }, () => {
+      if (reads.get(path) === current) reads.delete(path);
+    });
+    while (reads.size > 64) {
+      const oldest = reads.keys().next().value;
+      if (oldest === undefined) break;
+      reads.delete(oldest);
+    }
+  }
+  entry.consumers++;
+  try {
+    const value = await receive(entry, signal);
+    return structuredClone(value) as T;
+  } finally {
+    entry.consumers--;
+    if (signal?.aborted && !entry.consumers && entry.expires === Infinity) {
+      if (reads.get(path) === entry) reads.delete(path);
+      entry.controller.abort();
+    }
+  }
 }
 
 /* ── Shared types (mirrors backend/app/models.py) ── */
@@ -27,7 +86,20 @@ export interface ProjectSummary {
   counts: Record<string, number>;
   status?: string;
   source: string;
+  analysis?: { files: Record<string, number>; exclusions: Record<string, number> } | null;
 }
+
+export interface AnalysisJob {
+  id: string;
+  state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  stage: string;
+  project_id: string | null;
+  error: string | null;
+}
+
+export type SourceExcerpt =
+  | { status: 'available'; path: string; line_start: number; line_end: number; text: string; truncated: boolean }
+  | { status: 'unavailable' };
 
 export interface GraphNode {
   id: string;
@@ -39,6 +111,7 @@ export interface GraphNode {
 export interface EvidenceCitation {
   id: string;
   name: string;
+  type?: string;
   path: string | null;
   line_start: number | null;
   line_end: number | null;
@@ -49,12 +122,15 @@ export interface EvidenceCitation {
 export type ProjectEvidence =
   | { status: 'no_entity' | 'ambiguous'; candidates: GraphNode[] }
   | { status: 'resolved'; entity: GraphNode; implementations: EvidenceCitation[];
-      tests: EvidenceCitation[]; documents: EvidenceCitation[]; test_status: string;
-      documentation_status: string };
+      tests: EvidenceCitation[]; documents: EvidenceCitation[]; test_status: string | null;
+      documentation_status: string | null; truncated?: boolean; scope?: 'project';
+      overview?: { node_count: number; relationship_count: number; counts: Record<string, number> };
+      highlights?: EvidenceCitation[] };
 
 export type ProjectAnswer = (
   | { status: 'generated'; model: string; claims: { text: string; citations: string[] }[] }
-  | { status: 'insufficient_evidence' | 'provider_unavailable' | 'missing_key' | 'invalid_citations' }
+  | { status: 'insufficient_evidence' | 'provider_unavailable' | 'missing_key' | 'invalid_citations' |
+      'provider_busy' | 'provider_timeout' | 'provider_rejected' | 'invalid_output' }
 ) & { usage?: { input_tokens?: number; output_tokens?: number; cached_input_tokens?: number; cache_write_tokens?: number } };
 
 export interface GraphEdge {
@@ -66,6 +142,7 @@ export interface GraphEdge {
 
 export interface GraphView {
   project_id: string;
+  truncated?: boolean;
   nodes: GraphNode[];
   relationships: GraphEdge[];
 }
@@ -163,9 +240,41 @@ interface DocumentationReport {
   total: number;
   has_more: boolean;
   search_mode?: 'semantic' | 'keyword_fallback';
+  fallback_reason?: 'provider_busy' | 'provider_timeout' | 'provider_unavailable';
 }
 
 export const api = {
+  sourceExcerpt: (projectId: string, id: string, signal: AbortSignal) =>
+    req<SourceExcerpt>(`/projects/${projectId}/source/${encodeURIComponent(id)}`, { signal }),
+  searchEntities: (projectId: string, search: string, signal?: AbortSignal) =>
+    req<{ entities: GraphNode[]; total: number; has_more: boolean }>(
+      `/projects/${projectId}/entities?${new URLSearchParams({ search })}`, { signal }),
+  restoreProject: (backup: unknown) => req<ProjectSummary>('/projects/restore', {
+    method: 'POST', body: JSON.stringify(backup),
+  }),
+  mappingReviews: (projectId: string) =>
+    req<{ version: number; reviews: { version: number; requirement_id: string; note: string; decision: string }[] }>(
+      `/projects/${projectId}/mapping-reviews`),
+  saveMappingReview: (projectId: string, review: {
+    version: number; requirement_id: string; implementation_id: string; decision: 'map' | 'remove'; note: string;
+  }) => req(`/projects/${projectId}/mapping-reviews`, { method: 'POST', body: JSON.stringify(review) }),
+  startAnalysis: async (form: FormData, key: string) => {
+    const res = await fetch(`${BASE}/analysis-jobs`, {
+      method: 'POST', headers: { 'Idempotency-Key': key }, body: form,
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+    return body as AnalysisJob;
+  },
+  analysisJob: (id: string, signal?: AbortSignal) => fetchJson<AnalysisJob>(`/analysis-jobs/${id}`, { signal }),
+  cancelAnalysis: (id: string) => req<AnalysisJob>(`/analysis-jobs/${id}`, { method: 'DELETE' }),
+  invalidateProjectReads: () => reads.clear(),
+  graphPreview: (projectId: string, nodeType?: string, focus?: string, signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    if (nodeType) query.set('node_type', nodeType);
+    if (focus) query.set('focus', focus);
+    return req<GraphView>(`/projects/${projectId}/graph/preview?${query}`, { signal });
+  },
   askProject: (projectId: string, question: string, signal?: AbortSignal) =>
     req<{ evidence: ProjectEvidence; answer: ProjectAnswer }>(`/projects/${projectId}/ask`, {
       method: 'POST', body: JSON.stringify({ question }), signal,
@@ -195,6 +304,7 @@ export const api = {
           const body = await res.json().catch(() => ({}));
           throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
         }
+        reads.clear();
         return res.json() as Promise<ProjectSummary>;
       }),
 

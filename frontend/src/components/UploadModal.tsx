@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import type { ProjectSummary } from '../api';
 
@@ -13,10 +13,55 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
   const [tab, setTab] = useState<Tab>('zip');
   const [file, setFile] = useState<File | null>(null);
   const [reqFile, setReqFile] = useState<File | null>(null);
+  const [mappingsFile, setMappingsFile] = useState<File | null>(null);
   const [jsonText, setJsonText] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [dragOver, setDragOver] = useState(false);
+  const [jobId, setJobId] = useState(() => sessionStorage.getItem('graphtrace.analysisJob') ?? '');
+  const [jobStage, setJobStage] = useState('');
+  const [jobRetry, setJobRetry] = useState(0);
+  const uploadKey = useRef('');
+  const dialog = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialog.current?.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  }, []);
+
+  useEffect(() => {
+    if (!jobId) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const job = await api.analysisJob(jobId, controller.signal);
+        if (controller.signal.aborted) return;
+        setJobStage(job.stage);
+        if (job.state === 'completed' && job.project_id) {
+          api.invalidateProjectReads();
+          const project = await api.getProject(job.project_id);
+          if (!controller.signal.aborted) {
+            sessionStorage.removeItem('graphtrace.analysisJob');
+            setJobId('');
+            onSuccess(project);
+          }
+        } else if (job.state === 'failed' || job.state === 'cancelled') {
+          sessionStorage.removeItem('graphtrace.analysisJob');
+          setJobId('');
+          uploadKey.current = '';
+          if (job.state === 'failed') setError(`Analysis failed (${job.error ?? 'unknown error'}).`);
+        } else {
+          timer = window.setTimeout(poll, 600);
+        }
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not check analysis progress.');
+      }
+    };
+    void poll();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [jobId, jobRetry, onSuccess]);
 
   async function handleSubmit() {
     setError('');
@@ -31,8 +76,12 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
         const fd = new FormData();
         fd.append('repository', file);
         if (reqFile) fd.append('requirements', reqFile);
-        const project = await api.analyzeProject(fd);
-        onSuccess(project);
+        if (mappingsFile) fd.append('mappings', mappingsFile);
+        if (!uploadKey.current) uploadKey.current = crypto.randomUUID();
+        const job = await api.startAnalysis(fd, uploadKey.current);
+        sessionStorage.setItem('graphtrace.analysisJob', job.id);
+        setJobId(job.id);
+        setJobStage(job.stage);
       } else {
         if (!jsonText.trim()) {
           setError('Please paste a valid ArtifactGraph JSON.');
@@ -40,7 +89,8 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
           return;
         }
         const graph = JSON.parse(jsonText);
-        const project = await api.importProject(graph);
+        const project = graph?.version === '1' && graph.graph
+          ? await api.restoreProject(graph) : await api.importProject(graph);
         onSuccess(project);
       }
     } catch (e: unknown) {
@@ -56,22 +106,40 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
     const f = e.dataTransfer.files[0];
     if (f?.name.endsWith('.zip')) {
       setFile(f);
+      uploadKey.current = '';
     }
   }
 
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal-window">
+    <div className="modal-overlay" onClick={(e) => !loading && e.target === e.currentTarget && onClose()}>
+      <div className="modal-window" ref={dialog} role="dialog" aria-modal="true"
+        aria-labelledby="upload-dialog-title" tabIndex={-1} onKeyDown={event => {
+          if (event.key === 'Escape' && !loading) { event.preventDefault(); onClose(); }
+          if (event.key !== 'Tab') return;
+          const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]',
+          )].filter(element => element.getClientRects().length > 0);
+          const first = focusable[0];
+          const last = focusable.at(-1);
+          if (!first) { event.preventDefault(); return; }
+          if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) {
+            event.preventDefault(); last?.focus();
+          } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialog.current)) {
+            event.preventDefault(); first.focus();
+          }
+        }}>
         {/* Header */}
         <div style={{ padding: '24px 28px 18px', borderBottom: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
-            <h2 style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>Add Project</h2>
+            <h2 id="upload-dialog-title" style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>Add Project</h2>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
               Upload source repository or import artifact knowledge graph
             </p>
           </div>
           <button
             onClick={onClose}
+            disabled={loading}
+            aria-label="Close upload dialog"
             style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: 20, cursor: 'pointer', padding: 4 }}
           >
             ✕
@@ -95,7 +163,7 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
               <span>🚀</span> Explore CloudScale E-Commerce Sample
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
-              87 nodes, 8 requirements, controllers, services, repositories &amp; call paths.
+              Browse the sample project’s requirements, code, tests, and documentation.
             </div>
           </div>
           <button
@@ -178,6 +246,15 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
               {/* Dropzone */}
               <div
                 className={`dropzone ${dragOver ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
+                aria-label="Select repository ZIP"
+                onKeyDown={event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    document.getElementById('zip-input-dialog')?.click();
+                  }
+                }}
                 onClick={() => document.getElementById('zip-input-dialog')?.click()}
                 onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
                 onDragLeave={() => setDragOver(false)}
@@ -188,26 +265,27 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
                   {file ? file.name : 'Drop your repository .zip here'}
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                  {file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB archive selected` : 'or click to browse filesystem (max 20 MB)'}
+                  {file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB archive selected` : 'or browse your files'}
                 </div>
                 <input
                   id="zip-input-dialog"
                   type="file"
                   accept=".zip"
                   style={{ display: 'none' }}
-                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                  onChange={(e) => { uploadKey.current = ''; setFile(e.target.files?.[0] ?? null); }}
                 />
               </div>
 
               {/* Requirements File Upload */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                <label htmlFor="upload-requirements" style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
                   Requirements Document (Optional &mdash; .md SRS / Spec)
                 </label>
                 <input
                   type="file"
-                  accept=".md,.txt"
-                  onChange={(e) => setReqFile(e.target.files?.[0] ?? null)}
+                  id="upload-requirements"
+                  accept=".md,.markdown"
+                  onChange={(e) => { uploadKey.current = ''; setReqFile(e.target.files?.[0] ?? null); }}
                   style={{
                     background: 'var(--bg-raised)',
                     border: '1px solid var(--border-subtle)',
@@ -219,6 +297,9 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
                   }}
                 />
               </div>
+              <label htmlFor="upload-mappings">Manual mappings (optional JSON)</label>
+              <input id="upload-mappings" type="file" accept=".json"
+                onChange={event => { uploadKey.current = ''; setMappingsFile(event.target.files?.[0] ?? null); }} />
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -249,10 +330,23 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
 
         {/* Modal Footer */}
         <div style={{ padding: '16px 28px 24px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, background: 'rgba(0,0,0,0.1)' }}>
+          {jobId && <span role="status">Analysis {jobStage || 'status pending'}</span>}
+          {jobId && error && <button type="button" className="btn btn-secondary" onClick={() => {
+            setError(''); setJobRetry(previous => previous + 1);
+          }}>Retry status</button>}
+          {jobId && <button type="button" className="btn btn-secondary" disabled={jobStage === 'publishing'}
+            onClick={async () => {
+              try {
+                await api.cancelAnalysis(jobId);
+                setJobRetry(previous => previous + 1);
+              } catch (reason) {
+                setError(reason instanceof Error ? reason.message : 'Could not cancel analysis.');
+              }
+            }}>Cancel analysis</button>}
           <button className="btn btn-secondary" onClick={onClose} disabled={loading}>
-            Cancel
+            {jobId ? 'Close' : 'Cancel'}
           </button>
-          <button className="btn btn-primary" onClick={handleSubmit} disabled={loading}>
+          <button className="btn btn-primary" onClick={handleSubmit} disabled={loading || Boolean(jobId)}>
             {loading ? (
               <>
                 <span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />

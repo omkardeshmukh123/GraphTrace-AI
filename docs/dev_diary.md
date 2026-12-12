@@ -800,3 +800,31 @@ _Date_: 2026-12-13
 
 See the [Phase 7 development guide](GRAPHTRACE_CODEX_DEVELOPMENT_GUIDE.md#8-phase-7--graphrag-optional-llm-layer)
 for provider configuration and verification details.
+
+---
+
+## Session 13 — Pre–Phase 8 hardening and Ask AI redesign
+
+_Date_: 2026-12-13
+
+- Established the H0 baseline with the pinned CloudScale fixture. Added
+  pre-parser path exclusions, a killable parser worker, analysis diagnostics,
+  and durable background jobs with cancellation and idempotent submission.
+- Added pooled provider requests, persistent embeddings, bounded graph
+  previews, cheaper project summaries, source excerpts, scoped search,
+  mapping review, backup and restore, and evidence reports.
+- Verified hosted OpenAI with synthetic data. GPT-6 Luna answered both
+  versions of the test question and reused 4,208 input tokens on the second
+  request. OpenAI embeddings ranked the expected documentation first.
+- Added project overview questions to Ask AI, reduced the overview evidence
+  sent to the model, and moved the detailed evidence behind a disclosure.
+  Reworked the screen into a chat layout with a bottom composer and visible
+  earlier turns.
+- The disposable Neo4j regression passed 172 tests with zero skips during
+  hardening. Later focused overview checks and frontend tests, lint, and
+  build passed. The running Vite route served the chat assets. Browser
+  interaction and live Ollama verification remain open.
+
+The [implementation report](HARDENING_IMPLEMENTATION_REPORT.md) records all
+51 items. The [acceptance record](HARDENING_ACCEPTANCE.md) has the commands,
+measurements, and remaining gates. Phase 8 remains deferred.

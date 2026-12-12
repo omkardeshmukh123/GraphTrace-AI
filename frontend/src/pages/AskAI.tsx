@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { EvidenceCitation, ProjectAnswer, ProjectEvidence } from '../api';
+import './AskAI.css';
+
+type Reply = { evidence: ProjectEvidence; answer: ProjectAnswer };
+type Turn = { id: number; question: string; reply?: Reply; error?: string; stopped?: boolean };
+
+const STARTERS = [
+  { label: 'Project overview', question: 'Summarize this project.' },
+  { label: 'Trace a requirement', question: 'Which tests and docs support REQ-001?' },
+];
 
 export default function AskAI() {
   const { projectId } = useParams();
@@ -13,84 +22,206 @@ export default function AskAI() {
 
 function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; initialQuestion: string }) {
   const [input, setInput] = useState(initialQuestion);
-  const [result, setResult] = useState<ProjectEvidence | null>(null);
-  const [answer, setAnswer] = useState<ProjectAnswer | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [turns, setTurns] = useState<Turn[]>([]);
   const activeRequest = useRef<AbortController | null>(null);
-  const ask = useCallback(async (question: string) => {
-    activeRequest.current?.abort();
+  const sequence = useRef(0);
+  const transcript = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const followLatest = useRef(true);
+  const latest = turns.at(-1);
+  const loading = Boolean(latest && !latest.reply && !latest.error && !latest.stopped);
+
+  function updateTurn(id: number, change: Partial<Turn>) {
+    setTurns(previous => previous.map(turn => turn.id === id ? { ...turn, ...change } : turn));
+  }
+
+  async function ask(question: string, retryId?: number) {
+    question = question.trim();
+    if (!question || question.length > 2000 || activeRequest.current) return;
     const controller = new AbortController();
     activeRequest.current = controller;
-    setLoading(true);
-    setError('');
-    setResult(null);
-    setAnswer(null);
-    try {
-      const response = await api.askProject(projectId, question, controller.signal);
-      if (!controller.signal.aborted) {
-        setResult(response.evidence);
-        setAnswer(response.answer);
-      }
-    } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load evidence.');
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
+    followLatest.current = true;
+    const id = retryId ?? ++sequence.current;
+    if (retryId !== undefined) updateTurn(id, { error: undefined, stopped: false });
+    else {
+      setInput('');
+      setTurns(previous => [...previous, { id, question }]);
     }
-  }, [projectId]);
+    try {
+      const reply = await api.askProject(projectId, question, controller.signal);
+      if (!controller.signal.aborted) updateTurn(id, { reply });
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        updateTurn(id, { error: reason instanceof Error ? reason.message : 'Could not load evidence.' });
+      }
+    } finally {
+      if (activeRequest.current === controller) activeRequest.current = null;
+    }
+  }
+
+  function stop() {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    if (latest && loading) updateTurn(latest.id, { stopped: true });
+  }
 
   useEffect(() => () => activeRequest.current?.abort(), []);
+  useEffect(() => {
+    if (transcript.current && followLatest.current) {
+      transcript.current.scrollTop = transcript.current.scrollHeight;
+    }
+  }, [turns]);
 
+  return <section className="ask-workspace" aria-labelledby="ask-title">
+    <header className="ask-toolbar">
+      <h1 id="ask-title">Ask AI</h1>
+      {turns.length > 0 && <button type="button" className="ask-new" onClick={() => {
+        stop();
+        setTurns([]);
+        setInput('');
+        editor.current?.focus();
+      }}>New conversation</button>}
+    </header>
+    <div className="ask-transcript" ref={transcript} onScroll={event => {
+      const pane = event.currentTarget;
+      followLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 100;
+    }}>
+      {turns.length === 0 ? <div className="ask-welcome">
+        <div className="ask-mark" aria-hidden="true"><SparkIcon /></div>
+        <h2>What would you like to know?</h2>
+        <p>Explore this project’s architecture, requirements, tests, and documentation.</p>
+        <div className="ask-starters">
+          {STARTERS.map(starter => <button type="button" key={starter.label} onClick={() => {
+            setInput(starter.question);
+            editor.current?.focus();
+          }}>{starter.label}<span aria-hidden="true">↗</span></button>)}
+        </div>
+      </div> : <ol className="ask-turns" aria-label="Questions and answers">
+        {turns.map(turn => <li className="ask-turn" key={turn.id}>
+          <div className="ask-question"><span className="ask-sr-only">You</span>{turn.question}</div>
+          <div className="ask-reply">
+            <span className="ask-mark ask-mark-small" aria-hidden="true"><SparkIcon /></span>
+            <div className="ask-reply-body">
+              <div className="ask-reply-label">GraphTrace AI</div>
+              {turn.reply ? <EvidenceReply projectId={projectId} submitted={turn.question} {...turn.reply} />
+                : turn.error ? <p role="alert" className="ask-status">{turn.error}</p>
+                  : turn.stopped ? <p className="ask-status">Stopped waiting for this answer.</p>
+                    : <p role="status" className="ask-status">Looking for project evidence…</p>}
+              {turn.id === latest?.id && (turn.error || turn.stopped) && <button
+                className="ask-new" type="button" onClick={() => void ask(turn.question, turn.id)}>Retry</button>}
+            </div>
+          </div>
+        </li>)}
+      </ol>}
+    </div>
+    <footer className="ask-footer">
+      <form className="ask-composer" onSubmit={event => {
+        event.preventDefault();
+        void ask(input);
+      }}>
+        <label className="ask-sr-only" htmlFor="evidence-question">Ask about this project</label>
+        <textarea id="evidence-question" ref={editor} rows={2} maxLength={2000}
+          placeholder="Ask about this project…" value={input} onChange={event => setInput(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void ask(input);
+            }
+          }} />
+        {loading ? <button className="ask-send" type="button" aria-label="Stop waiting" title="Stop waiting" onClick={stop}>
+          <svg aria-hidden="true" viewBox="0 0 20 20"><rect x="6" y="6" width="8" height="8" rx="1" fill="currentColor" /></svg>
+        </button> : <button className="ask-send" type="submit" aria-label="Send question" title="Send question" disabled={!input.trim()}>
+          <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7"
+            strokeLinecap="round" strokeLinejoin="round"><path d="M10 15V5m-4 4 4-4 4 4" /></svg>
+        </button>}
+      </form>
+      <p className="ask-composer-note">Ask a complete question each time. Answers use the current project’s evidence.</p>
+    </footer>
+  </section>;
+}
+
+function SparkIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 2.5 14.2 9.8 21.5 12l-7.3 2.2L12 21.5l-2.2-7.3L2.5 12l7.3-2.2L12 2.5Z" />
+    <path d="M19 3v4m-2-2h4" />
+  </svg>;
+}
+
+function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply & {
+  projectId: string; submitted: string;
+}) {
   const graphLink = (id: string) => `/projects/${projectId}/graph?nodeId=${encodeURIComponent(id)}`;
+  const overview = result?.status === 'resolved' ? result.overview : undefined;
+  const sources = result?.status === 'resolved' ? [
+    result.entity, ...result.implementations, ...result.tests, ...result.documents, ...(result.highlights ?? []),
+  ] : [];
+  const citationNumbers = new Map(
+    [...new Set(answer?.status === 'generated' ? answer.claims.flatMap(claim => claim.citations) : [])]
+      .map((id, index) => [id, index + 1]),
+  );
+  const overviewStats = overview ? [
+    ['Components', overview.counts.COMPONENT ?? 0],
+    ['Requirements', overview.counts.REQUIREMENT ?? 0],
+    ['Static test definitions', overview.counts.TEST_CASE ?? 0],
+    ['Documents', overview.counts.DOCUMENT ?? 0],
+  ].filter(([, count]) => Number(count) > 0) : [];
   const evidenceGroup = (title: string, evidence: EvidenceCitation[], empty: string) =>
-    <section className="test-case">
+    <section className="ask-evidence-group">
       <h3>{title}</h3>
       {evidence.length === 0 && <p>{empty}</p>}
       {evidence.map(item => <article key={item.id}>
         <Link to={graphLink(item.id)}>{item.name}</Link>
         {item.path && <p><code>{item.path}{item.line_start ? `:${item.line_start}` : ''}
           {item.line_end && item.line_end !== item.line_start ? `–${item.line_end}` : ''}</code></p>}
-        <p>{item.graph_path.map(step => step.name).join(' → ')}</p>
+        {item.graph_path.length > 1 && <p>{item.graph_path.map(step => step.name).join(' → ')}</p>}
         {item.excerpt && <pre style={{ whiteSpace: 'pre-wrap' }}>{item.excerpt}</pre>}
       </article>)}
     </section>;
 
-  return <main className="page-container test-page">
-    <header className="page-header"><div>
-      <h1 className="page-title">Ask AI</h1>
-      <p className="page-subtitle">Find implementation, test, and documentation evidence for a requirement or code entity.</p>
-    </div></header>
-    <form className="chat-input-bar" onSubmit={event => { event.preventDefault(); void ask(input.trim()); }}>
-      <label htmlFor="evidence-question">Question</label>
-      <input id="evidence-question" className="chat-input" placeholder="Which tests and docs support REQ-001?"
-        value={input} onChange={event => setInput(event.target.value)} />
-      <button className="btn btn-primary" type="submit" disabled={loading || !input.trim()}>Ask</button>
-    </form>
-    {loading && <p role="status">Retrieving evidence and generating an answer…</p>}
-    {error && <p role="alert">{error}</p>}
+  return <>
     {result?.status === 'no_entity' && <p role="status">No matching entity. Try a requirement ID or a code symbol.</p>}
-    {result?.status === 'ambiguous' && <section className="test-case">
+    {result?.status === 'ambiguous' && <section className="ask-evidence-group">
       <h2>Multiple matching entities</h2>
       <p>Try a requirement ID or the full code reference.</p>
       <ul>{result.candidates.map(node => <li key={node.id}><Link to={graphLink(node.id)}>
         {String(node.properties.reference ?? node.name)}
       </Link></li>)}</ul>
     </section>}
-    {result?.status === 'resolved' && <section className="glass-card test-detail" aria-label="Graph evidence">
-      <h2><Link to={graphLink(result.entity.id)}>{result.entity.name}</Link></h2>
-      {answer?.status === 'generated' && <section className="test-case" aria-label="AI answer">
-        <h3>Answer from {answer.model}</h3>
-        <ul>{answer.claims.map((claim, index) => <li key={index}>
-          {claim.text} {claim.citations.map(id => <Link key={id} to={graphLink(id)}>
-            [{[...result.implementations, ...result.tests, ...result.documents, result.entity]
-              .find(item => item.id === id)?.name ?? 'Evidence'}]
-          </Link>)}
-        </li>)}</ul>
+    {result?.status === 'resolved' && <section className="ask-evidence" aria-label="Graph evidence">
+      {answer?.status !== 'generated' && <h2><Link to={graphLink(result.entity.id)}>{result.entity.name}</Link></h2>}
+      {answer?.status === 'generated' && <section aria-label="AI answer">
+        <p className="ask-answer">
+          {answer.claims.map((claim, index) => <span key={index}>
+            {index > 0 && ' '}{claim.text}
+            {' '}{[...new Set(claim.citations)].map(id => {
+              const title = sources.find(item => item.id === id)?.name ?? 'Evidence';
+              return <Link key={id} className="ask-citation" to={graphLink(id)} title={title}
+                aria-label={`Source ${citationNumbers.get(id)} · ${title}`}>{citationNumbers.get(id)}</Link>;
+            })}
+          </span>)}
+        </p>
       </section>}
       {answer?.status === 'missing_key' && <p role="status">Set GRAPHTRACE_OPENAI_API_KEY on the backend to use OpenAI.</p>}
-      {answer?.status === 'provider_unavailable' && <p role="status">The selected AI provider could not return an answer. Retrieved evidence is shown below.</p>}
-      {answer?.status === 'invalid_citations' && <p role="status">The answer cited evidence outside these results. Review the retrieved evidence below.</p>}
+      {answer?.status === 'provider_unavailable' && <p role="status">The selected AI provider could not return an answer. You can still open the project evidence.</p>}
+      {answer?.status === 'provider_busy' && <p role="status">The AI provider queue is full. Try again shortly.</p>}
+      {answer?.status === 'provider_timeout' && <p role="status">The AI provider timed out. You can still open the project evidence.</p>}
+      {answer?.status === 'provider_rejected' && <p role="status">The AI provider rejected the request. Check the configured model and credentials.</p>}
+      {answer?.status === 'invalid_output' && <p role="status">The AI provider returned an invalid answer. You can still open the project evidence.</p>}
+      {answer?.status === 'invalid_citations' && <p role="status">The answer cited evidence outside these results. Open Sources and graph details to review the retrieved evidence.</p>}
       {answer?.status === 'insufficient_evidence' && <p role="status">The retrieved evidence was insufficient to answer this question.</p>}
+      <details className="ask-source-panel" open={answer?.status !== 'generated'}>
+        <summary>Sources and graph details</summary>
+        {citationNumbers.size > 0 && <ol>{[...citationNumbers.keys()].map(id => <li key={id}>
+          <Link to={graphLink(id)}>{sources.find(item => item.id === id)?.name ?? 'Evidence'}</Link>
+        </li>)}</ol>}
+        {submitted.length <= 500 && <div className="ask-exports">
+          {(['markdown', 'json'] as const).map(format => <a key={format}
+            href={`/api/projects/${projectId}/evidence-report?${new URLSearchParams({ question: submitted, format })}`}
+            download={`graphtrace-evidence.${format === 'markdown' ? 'md' : 'json'}`}>
+            Download {format === 'markdown' ? 'Markdown' : 'JSON'}
+          </a>)}
+        </div>}
+        {result.truncated && <p>Some evidence or excerpt text was omitted to fit the request budget.</p>}
       {answer?.usage && <details>
         <summary>OpenAI token usage</summary>
         <ul>
@@ -100,11 +231,23 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
           {answer.usage.output_tokens !== undefined && <li>Output tokens {answer.usage.output_tokens.toLocaleString()}</li>}
         </ul>
       </details>}
-      {result.entity.type === 'REQUIREMENT' && evidenceGroup('Implementations', result.implementations, 'No implementation mapping found.')}
-      {evidenceGroup('Mapped tests', result.tests, result.test_status === 'not_evaluated'
-        ? 'Test mapping has not been evaluated for this snapshot.' : 'No mapped tests found.')}
-      {evidenceGroup('Mapped documentation', result.documents, result.documentation_status === 'not_evaluated'
-        ? 'Documentation mapping has not been evaluated for this snapshot.' : 'No mapped documentation found.')}
+      {overview ? <>
+        <section className="ask-evidence-group">
+          <h3>Project overview</h3>
+          <p>{overview.node_count.toLocaleString()} entities and {overview.relationship_count.toLocaleString()} relationships in this snapshot.</p>
+          {overviewStats.length > 0 && <ul>{overviewStats.map(([label, count]) =>
+            <li key={label}>{label} {count.toLocaleString()}</li>)}</ul>}
+        </section>
+        {evidenceGroup('Architecture and requirements', result.highlights ?? [], 'No architecture or requirements in this snapshot.')}
+        {evidenceGroup('Project documentation', result.documents, 'No document sections in this snapshot.')}
+      </> : <>
+        {result.entity.type === 'REQUIREMENT' && evidenceGroup('Implementations', result.implementations, 'No implementation mapping found.')}
+        {evidenceGroup('Mapped tests', result.tests, result.test_status === 'not_evaluated'
+          ? 'Test mapping has not been evaluated for this snapshot.' : 'No mapped tests found.')}
+        {evidenceGroup('Mapped documentation', result.documents, result.documentation_status === 'not_evaluated'
+          ? 'Documentation mapping has not been evaluated for this snapshot.' : 'No mapped documentation found.')}
+      </>}
+      </details>
     </section>}
-  </main>;
+  </>;
 }

@@ -190,6 +190,35 @@ live Neo4j command, the browser workflow, and the current acceptance status.
 
 ---
 
+## Hardening verification
+
+From the repository root, use the existing backend environment and Node 24.
+The commands below run GraphTrace's trusted tests. An uploaded repository is
+read for analysis and its scripts and tests are never launched.
+
+```powershell
+backend/venv/Scripts/python -m pytest backend/tests --ignore=backend/tests/test_m2_graph.py -q -rs -p no:cacheprovider
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend run build
+backend/venv/Scripts/python -m scripts.hardening_baseline
+```
+
+For full storage verification, use the
+[disposable Neo4j runner](scripts/run_disposable_neo4j_tests.ps1) and an existing
+disposable Community 5.26 installation with the loopback configuration
+documented in the [hardening evidence](docs/HARDENING_ACCEPTANCE.md).
+Never point its tests at a database you use for other work.
+
+The upload dialog supports optional Markdown requirements and JSON manual
+mappings. The background job status can be reopened in the same tab session.
+Before publication, Cancel analysis asks the backend to stop the job.
+Project backups include graph evidence, retained source excerpts, and mapping
+review notes. Keep backups private and use the JSON import panel to restore one.
+
+This app is configured for trusted local use. Shared deployment remains a
+separate decision.
+
 ## Development Team
 
 | Member | Layer | Responsibility |

@@ -44,7 +44,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </svg>
           </div>
           <span>GraphTrace <span style={{ color: 'var(--primary-light)' }}>AI</span></span>
-          <span className="brand-title-badge">Phase 6</span>
         </Link>
 
         {/* Project Switcher Selector */}
@@ -144,7 +143,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         {health && (
           <div className="engine-status" title={`Active Store: ${health.store}`}>
             <span className="status-pulse" />
-            <span>{health.store === 'neo4j' ? 'Neo4j' : 'Local Engine'}</span>
+            <span>{health.status === 'offline' ? 'Backend offline' : health.store === 'neo4j' ? 'Neo4j storage' : 'Local storage'}</span>
           </div>
         )}
 

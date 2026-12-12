@@ -112,6 +112,20 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {project.analysis && <section className="glass-card chart-card" aria-label="Analysis diagnostics">
+        <h2>Analysis diagnostics</h2>
+        <p>File outcomes recorded during static analysis</p>
+        <ul>
+          {Object.entries(project.analysis.files).map(([status, count]) => <li key={status}>
+            {status.replaceAll('_', ' ')} {count.toLocaleString()}
+          </li>)}
+          {Object.entries(project.analysis.exclusions).map(([reason, count]) => <li key={reason}>
+            Excluded for {reason.replaceAll('_', ' ')} {count.toLocaleString()}
+          </li>)}
+        </ul>
+      </section>}
+      <a className="btn btn-secondary" href={`/api/projects/${project.id}/backup`}
+        download={`${project.id}-graphtrace.json`}>Download graph backup</a>
       {/* Top Stat Grid */}
       <div className="stat-grid">
         <div className="stat-card">

@@ -1,5 +1,40 @@
 # Backend / parser / graph-builder handoff
 
+## Hardening interfaces
+
+- `POST /analysis-jobs` accepts the same multipart inputs as synchronous
+  analysis plus an `Idempotency-Key` header. Poll `GET /analysis-jobs/{id}`.
+  `DELETE /analysis-jobs/{id}` cancels queued/running work before publication.
+  The same key and input identify one job. A different input with the same key
+  returns 409. Restart marks interrupted work failed, or recovers a saved graph
+  when publication was already recorded.
+- `GET /projects/{id}/graph/preview` returns a bounded induced view with
+  `focus`, `node_type`, `offset`, `limit`, and `truncated`. A focus
+  returns only the root and direct stored neighbors. The full graph remains
+  available and keeps the existing node and edge limits.
+- `GET /projects/{id}/entities` searches one project. The source endpoint
+  `GET /projects/{id}/source/{node_id}` retrieves stored excerpts only.
+  Legacy imports can return `unavailable`.
+- `GET/POST /projects/{id}/mapping-reviews` retrieves or records a manual
+  requirement-to-code mapping decision. Posts require the observed mapping
+  version and a note. A version conflict returns 409. Audit records use the
+  local profile and never imply verified test or documentation mappings.
+- `GET /projects/{id}/backup` exports a version 1 graph envelope.
+  `POST /projects/restore` validates the graph and uses the existing
+  create-only import path. The envelope contains graph records and any retained
+  excerpts and review notes. Runtime queues and vectors can be rebuilt.
+
+The primary backend keeps job metadata and cached vectors in SQLite beneath
+`GRAPHTRACE_DATA_DIR`. Inputs are scrubbed from terminal job records.
+The embedding cache retains vectors by project, model and content hash.
+Project deletion removes the completed job reference and that project's
+vector rows. The configured vector budget applies to payload bytes rather
+than SQLite file headers or reserved pages. With the backend stopped, an
+operator can reset the cache by moving `embeddings.sqlite3` aside and restarting.
+Path exclusions and per-file limits run before parsing and do not provide
+complete secret detection. See the [hardening evidence](HARDENING_ACCEPTANCE.md)
+for measured results and outstanding gates.
+
 This document describes the primary FastAPI handoff through Phase 4.
 
 | Owner | Responsibility |

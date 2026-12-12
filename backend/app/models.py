@@ -79,6 +79,11 @@ class ManualMapping(Contract):
     implementation: str = Field(min_length=1, max_length=1000)
 
 
+class AnalysisDiagnostics(Contract):
+    files: dict[str, int]
+    exclusions: dict[str, int]
+
+
 class ProjectSummary(Contract):
     id: Identifier
     name: str
@@ -87,6 +92,7 @@ class ProjectSummary(Contract):
     counts: dict[str, int]
     status: Literal["ready"] = "ready"
     source: str
+    analysis: AnalysisDiagnostics | None = None
 
 
 class GraphView(Contract):

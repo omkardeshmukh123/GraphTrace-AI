@@ -2,6 +2,9 @@
 
 import re
 import stat
+from collections import Counter
+from contextlib import nullcontext
+from fnmatch import fnmatchcase
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -12,6 +15,26 @@ from backend.app.errors import AppError
 
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 IGNORED = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "__MACOSX"}
+GENERATED = {"dist", "build", ".next", ".cache", "coverage"}
+PRIVATE_NAMES = {"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".netrc", ".npmrc", ".aws", ".ssh"}
+PRIVATE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".jks", ".kdbx"}
+
+
+def exclusion_reason(parts: list[str], size: int, settings: Settings) -> str | None:
+    name = parts[-1]
+    if any(part in PRIVATE_NAMES or part == ".env" or part.startswith(".env.") for part in parts):
+        return "private_path"
+    if Path(name).suffix in PRIVATE_SUFFIXES:
+        return "private_path"
+    for pattern in settings.archive_excludes:
+        pattern = pattern.replace("\\", "/").strip("/").casefold()
+        candidates = ("/".join(parts[start:end]) for start in range(len(parts))
+                      for end in range(start + 1, len(parts) + 1))
+        if any(fnmatchcase(candidate, pattern) for candidate in candidates):
+            return "private_path"
+    if any(part in IGNORED | GENERATED for part in parts):
+        return "generated_path"
+    return "file_size" if size > settings.max_parse_file_bytes else None
 
 
 def read_sidecar(upload: UploadFile | None, suffixes: set[str], limit: int) -> str | None:
@@ -28,7 +51,8 @@ def read_sidecar(upload: UploadFile | None, suffixes: set[str], limit: int) -> s
         raise AppError(422, "invalid_encoding", "Requirements and mappings must use UTF-8.") from exc
 
 
-def extract_repository(upload: UploadFile, workspace: Path, settings: Settings) -> Path:
+def extract_repository(upload: UploadFile, workspace: Path, settings: Settings,
+                       diagnostics: Counter | None = None) -> Path:
     if not (upload.filename or "").lower().endswith(".zip"):
         raise AppError(422, "invalid_file_type", "Repository must be a .zip file.")
     archive = workspace / "upload.zip"
@@ -44,6 +68,7 @@ def extract_repository(upload: UploadFile, workspace: Path, settings: Settings) 
     actual_size = 0
     names = set()
     spellings = {}
+    files, parents = set(), set()
     try:
         with ZipFile(archive) as zipped:
             members = zipped.infolist()
@@ -73,22 +98,28 @@ def extract_repository(upload: UploadFile, workspace: Path, settings: Settings) 
                     previous = spellings.setdefault(prefix.casefold(), prefix)
                     if previous != prefix:
                         raise AppError(422, "unsafe_archive", "ZIP contains case-colliding paths.")
-                # Check ignored paths for safety too, but do not send them to parsers.
-                if any(part in IGNORED for part in parts):
-                    continue
+                ancestors = {"/".join(parts[:length]).casefold() for length in range(1, len(parts))}
+                if ancestors & files or (not member.is_dir() and normalized in parents):
+                    raise AppError(422, "invalid_archive", "ZIP contains conflicting file and directory paths.")
+                parents.update(ancestors)
                 destination = root.joinpath(*parts).resolve()
                 if not destination.is_relative_to(root):
                     raise AppError(422, "unsafe_archive", "ZIP entry escapes the extraction directory.")
                 if member.is_dir():
-                    destination.mkdir(parents=True, exist_ok=True)
                     continue
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with zipped.open(member) as source, destination.open("xb") as output:
+                files.add(normalized)
+                reason = exclusion_reason([part.casefold() for part in parts], member.file_size, settings)
+                if diagnostics is not None:
+                    diagnostics[reason or "included"] += 1
+                if not reason:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                with zipped.open(member) as source, (nullcontext() if reason else destination.open("xb")) as output:
                     while chunk := source.read(1024 * 1024):
                         actual_size += len(chunk)
                         if actual_size > settings.max_extracted_bytes:
                             raise AppError(413, "archive_too_large", "Uncompressed repository exceeds the configured limit.")
-                        output.write(chunk)
+                        if output is not None:
+                            output.write(chunk)
     except (BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, FileExistsError, NotADirectoryError) as exc:
         raise AppError(422, "invalid_archive", "ZIP is invalid, contains conflicting paths, or uses unsupported compression.") from exc
     supported_exts = {".py", ".js", ".jsx", ".ts", ".tsx"}

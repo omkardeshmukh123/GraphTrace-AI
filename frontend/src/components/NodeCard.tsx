@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import type { GraphNode, GraphEdge } from '../api';
+import { api } from '../api';
+import type { GraphNode, GraphEdge, SourceExcerpt } from '../api';
 import { nodeColor, nodeIcon } from '../nodeColors';
 
 interface Props {
@@ -11,17 +12,29 @@ interface Props {
   onClose: () => void;
 }
 
-type DrawerTab = 'overview' | 'properties' | 'relationships';
+type DrawerTab = 'overview' | 'properties' | 'relationships' | 'source';
 
 export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClose }: Props) {
   const [tab, setTab] = useState<DrawerTab>('overview');
+  const [source, setSource] = useState<{ id: string; excerpt: SourceExcerpt } | null>(null);
+  const [sourceError, setSourceError] = useState('');
   const navigate = useNavigate();
   const { projectId } = useParams();
+  const nodeId = node?.id;
+  useEffect(() => {
+    if (tab !== 'source' || !projectId || !nodeId) return;
+    const controller = new AbortController();
+    api.sourceExcerpt(projectId, nodeId, controller.signal)
+      .then(excerpt => { if (!controller.signal.aborted) setSource({ id: nodeId, excerpt }); })
+      .catch(() => { if (!controller.signal.aborted) setSourceError(nodeId); });
+    return () => controller.abort();
+  }, [projectId, nodeId, tab]);
 
   if (!node) return null;
 
   const color = nodeColor(node.type);
   const icon = nodeIcon(node.type);
+  const excerpt = source?.id === node.id ? source.excerpt : undefined;
 
   // Categorize relationships
   const outgoing = allEdges.filter((e) => e.source === node.id);
@@ -69,6 +82,8 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
 
       {/* Tabs */}
       <div className="drawer-tabs">
+        <button className={`drawer-tab-btn ${tab === 'source' ? 'active' : ''}`}
+          onClick={() => { setSourceError(''); setTab('source'); }}>Source</button>
         <button
           className={`drawer-tab-btn ${tab === 'overview' ? 'active' : ''}`}
           onClick={() => setTab('overview')}
@@ -91,6 +106,13 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
 
       {/* Body */}
       <div className="drawer-body">
+        {tab === 'source' && (excerpt?.status === 'available' ? <section aria-label="Retained source">
+          <code>{excerpt.path}:{excerpt.line_start}–{excerpt.line_end}</code>
+          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{excerpt.text}</pre>
+          {excerpt.truncated && <p>This source excerpt is truncated.</p>}
+        </section> : sourceError === node.id ? <p role="alert">Could not load source.</p>
+          : excerpt ? <p>Source is unavailable for this entity in the stored snapshot.</p>
+            : <p role="status">Loading source…</p>)}
         {tab === 'overview' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* Quick Actions */}
