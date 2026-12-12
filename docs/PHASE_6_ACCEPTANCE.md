@@ -49,3 +49,16 @@ Existing graph imports retain the create-only duplicate rejection contract.
 
 Human review is pending. The passing checks demonstrate the supported workflows.
 They do not establish complete language coverage or arbitrary dynamic behavior.
+
+## December 12 verification
+
+The backend regression ran against disposable Neo4j Community 5.26.0 with
+149 tests passing and zero skips. A new parser regression reproduces a
+malformed Markdown URL alongside a valid source link. The import now succeeds
+and records the valid reference. The bundled sample suite passed all ten cases.
+
+Frontend lint and the production build passed with four React warnings and a
+bundle-size warning. A headless Chrome smoke check opened the CloudScale Tests,
+Documentation, Traceability, Architecture, Graph and Dependencies routes and
+verified the corrected Phase 6 header on each. The Tests route displayed a
+sample authentication test and its mapping evidence.

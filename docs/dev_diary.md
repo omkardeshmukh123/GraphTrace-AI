@@ -687,24 +687,81 @@ _Scope_: Complete overhaul of visual aesthetics, topology canvas rendering, clic
   - Interactive Topology Radar canvas renders with live particle traffic and orbital nodes.
   - Component Catalog, Services Directory, and Inter-Service Traffic tabs render correctly.
 
-## Phase 6 closeout — 2026-12-12
+---
 
-Checkpoint e39df39 was pushed to origin/main before closeout work.
+## Session 10 — Phase 5 Test Intelligence
 
-Implemented Markdown ATX and Setext headings, relative source-file links, basic
-reStructuredText sections, and Python docstrings. Documentation records retain
-source paths, ranges, and content hashes. Duplicate anchor collisions are
-resolved deterministically. Unmapped and ambiguous references remain visible.
+_Date_: 2026-12-12
 
-Class and file documentation queries follow bounded ownership. Requirement
-queries use explicit implementation mappings. The Docs screen provides search,
-entity filters, paginated results, source previews, and graph navigation.
-CloudScale demo documentation was refreshed in place.
+_Scope_: M1 extraction, M2 persistence, M3 queries, M4 presentation, and sample project integration.
 
-Observed validation passed all 148 backend tests with zero skips on disposable
-Neo4j Community 5.26.0. Frontend build and lint passed with existing warnings.
-Headless Chrome verified the running CloudScale Docs and Tests views, requirement
-filters, source evidence, graph links, and mobile layout. Diff checks passed.
+### Implementation
 
-Supported-format limits and pending human review are recorded in
-PHASE_6_ACCEPTANCE.md. Semantic retrieval remains Phase 7 work.
+- M1 discovers default pytest filenames and extracts test classes, test definitions,
+  source ranges, assertion locations, and file content hashes through static parsing.
+- Explicit imports and calls resolve test references to production entities.
+  Unknown receivers and fixture-provided calls can remain unmapped.
+- M2 stores TEST_FILE, TEST_CLASS, and TEST_CASE nodes with directed
+  code → TESTED_BY → test relationships and source provenance.
+- M3 exposes project test catalogs and entity queries through
+  GET /projects/{project_id}/tests. Requirement queries follow explicit code mappings.
+- M4 provides the Tests page using the Requirement Traceability layout, with
+  search, mapping filters, a selectable list, source evidence, and graph navigation.
+- Expanded the sample to nine test definitions across four files, with seven mapped
+  and two unmapped definitions. Parametrization produces ten executable pytest cases.
+- Fixed sample authentication dictionary access and password hashing so the sample
+  test suite passes.
+- Refreshed the existing CloudScale snapshot and demo generator. Architecture
+  component file counts now follow owned folders and deduplicate file representations.
+
+### Observed verification
+
+- The sample pytest suite passed all ten executable cases.
+- Live Neo4j checks verified evidence persistence, rollback, duplicate rejection,
+  and retry after a failed write.
+- Chrome verified the running CloudScale catalog, mapped and unmapped filters,
+  requirement lookup, source evidence, graph navigation, and responsive layout.
+- Frontend build, TypeScript checking, lint, and diff checks passed with existing warnings.
+
+See [Phase 5 acceptance](PHASE_5_ACCEPTANCE.md) for supported analysis patterns,
+commands, limitations, and review status.
+
+---
+
+## Session 11 — Phase 6 Documentation Intelligence
+
+_Date_: 2026-12-13
+
+_Scope_: M1 document extraction, M2 graph records, M3 documentation queries, and M4 documentation navigation.
+
+_Record note_: This session date follows the requested diary schedule. The implementation and verification described below were observed on 2026-12-12.
+
+### Implementation
+
+- Added Markdown ATX and Setext headings, relative source-file links, basic
+  reStructuredText sections, and Python docstrings.
+- Documents and sections retain source paths, ranges, content hashes, and previews.
+  Duplicate anchor collisions are resolved deterministically.
+- Exact references generate REFERENCES and DOCUMENTED_BY edges. Source docstrings
+  produce DESCRIBES edges. Ambiguous and unresolved references are recorded.
+- Class and file documentation queries follow bounded ownership. Requirement queries
+  follow explicit implementation mappings. The API includes entity filters and pagination.
+- Added the Docs page using the shared list-and-detail layout, with search,
+  entity filters, source previews, error feedback, and graph navigation.
+- Refreshed CloudScale documentation in place and added an authentication guide
+  with explicit source references.
+
+### Observed verification and Git
+
+- The complete backend regression passed all 148 tests with zero skips against
+  disposable Neo4j Community 5.26.0.
+- Live storage checks verified documentation rollback, duplicate import rejection,
+  and evidence retrieval after restarting the application.
+- Chrome verified the running CloudScale Docs and Tests views, requirement filters,
+  source previews, graph navigation, and mobile layout.
+- Frontend build, TypeScript checking, lint, and diff checks passed with existing warnings.
+- Pushed checkpoint e39df39 before closeout, implementation commit 4efe7b2, and
+  diary formatting commit 61b09ba to origin/main.
+
+See [Phase 6 acceptance](PHASE_6_ACCEPTANCE.md) for supported formats and review
+status. Semantic retrieval remains Phase 7 work.

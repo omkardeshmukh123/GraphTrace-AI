@@ -92,7 +92,10 @@ def document_artifacts(project_id: str, root: Path, existing: list[Node]):
                     continue
                 references = re.findall(r"(?<!`)`([^`\n]+)`(?!`)", line)
                 for href in re.findall(r"(?<!!)\[[^\]]+\]\(([^\s)]+)\)", line):
-                    url = urlsplit(href)
+                    try:
+                        url = urlsplit(href)
+                    except ValueError:
+                        continue
                     if not url.scheme and not url.netloc and url.path and not url.path.startswith("/"):
                         normalized = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(url.path)))
                         if normalized != ".." and not normalized.startswith("../"):

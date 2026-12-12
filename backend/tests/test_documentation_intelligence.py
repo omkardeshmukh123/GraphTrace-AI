@@ -3,6 +3,16 @@
 from backend.artifact_intelligence.pipeline import parse_project
 
 
+def test_malformed_url_preserves_other_links_in_section(tmp_path):
+    (tmp_path / "app.py").write_text("def login(): pass\n", encoding="utf-8")
+    (tmp_path / "guide.md").write_text(
+        "# Guide\n[broken](https://[invalid) and [source](app.py)\n", encoding="utf-8",
+    )
+    graph = parse_project(project_id="docs", repository_root=tmp_path, requirements_text=None)
+    references = [edge.properties["reference"] for edge in graph.relationships if edge.type == "REFERENCES"]
+    assert references == ["app.py"]
+
+
 def test_markdown_sections_keep_source_ranges_and_exact_links(tmp_path):
     (tmp_path / "app.py").write_text("def login(): pass\n", encoding="utf-8")
     (tmp_path / "guide.md").write_text(

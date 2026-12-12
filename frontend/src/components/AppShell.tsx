@@ -44,7 +44,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </svg>
           </div>
           <span>GraphTrace <span style={{ color: 'var(--primary-light)' }}>AI</span></span>
-          <span className="brand-title-badge">Phase 4</span>
+          <span className="brand-title-badge">Phase 6</span>
         </Link>
 
         {/* Project Switcher Selector */}
