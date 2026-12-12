@@ -1,6 +1,80 @@
 """Phase 6 source extraction and explicit reference acceptance."""
 
+import pytest
+
 from backend.artifact_intelligence.pipeline import parse_project
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai"])
+def test_semantic_document_search_ranks_paraphrases_and_reuses_vectors(tmp_path, monkeypatch, provider):
+    import httpx
+    from fastapi.testclient import TestClient
+    from backend.app.config import Settings
+    from backend.app.main import create_app
+
+    (tmp_path / "guide.md").write_text(
+        "# Inventory\nCheck warehouse stock.\n# Authentication\nCreate an account session.\n",
+        encoding="utf-8",
+    )
+    graph = parse_project(project_id="semantic-docs", repository_root=tmp_path, requirements_text=None)
+    calls = []
+    offline = False
+
+    def embed(url, **kwargs):
+        if offline:
+            raise httpx.ConnectError("offline")
+        inputs = kwargs["json"]["input"]
+        calls.extend(inputs)
+        vectors = [[1, 0] if "Inventory" in item else [0, 1] for item in inputs]
+        if provider == "ollama":
+            assert url == "http://127.0.0.1:11434/api/embed"
+            payload = {"embeddings": vectors}
+        else:
+            assert url == "https://api.openai.com/v1/embeddings"
+            assert kwargs["headers"]["Authorization"] == "Bearer test-key"
+            # The provider uses explicit indexes to identify each vector.
+            payload = {"data": list(reversed([
+                {"index": index, "embedding": vector} for index, vector in enumerate(vectors)
+            ]))}
+        return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("httpx.post", embed)
+    settings = Settings(_env_file=None, store="local", data_dir=tmp_path / "store",
+                        ai_provider=provider, openai_api_key="test-key")
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/projects/import", json=graph.model_dump()).status_code == 201
+        url = "/projects/semantic-docs/documentation"
+        assert client.get(url, params={"search": "sign in"}).json()["sections"] == []
+        assert not calls
+        result = client.post(url + "/search", json={"search": "sign in", "limit": 1})
+        assert result.status_code == 200
+        assert result.json()["search_mode"] == "semantic"
+        assert result.json()["sections"][0]["name"] == "Authentication"
+        following = client.post(url + "/search", json={"search": "sign in", "offset": 1, "limit": 1})
+        assert following.json()["sections"][0]["name"] == "Inventory"
+        assert len(calls) == 3
+        offline = True
+        fallback = client.post(url + "/search", json={"search": "warehouse"})
+        assert fallback.json()["search_mode"] == "keyword_fallback"
+        assert [node["name"] for node in fallback.json()["sections"]] == ["Inventory"]
+
+
+def test_document_search_ranks_all_sections_before_pagination(tmp_path):
+    from backend.app.graph.document_queries import documentation
+
+    (tmp_path / "a-guide.md").write_text(
+        "".join(f"# Section {index}\nGeneral setup.\n" for index in range(205))
+        + "# Troubleshooting\nThe session expiry may be configured.\n"
+        + "# Session expiry\nThe default is thirty minutes.\n",
+        encoding="utf-8",
+    )
+    graph = parse_project(project_id="docs-search", repository_root=tmp_path, requirements_text=None)
+    assert documentation(graph)["total"] == 207
+    ranked = documentation(graph, search="  SESSION   expiry ", limit=1)
+    assert ranked["total"] == 2
+    assert ranked["has_more"]
+    assert [node.name for node in ranked["sections"]] == ["Session expiry"]
+    assert documentation(graph, search="unknown setting")["sections"] == []
 
 
 def test_malformed_url_preserves_other_links_in_section(tmp_path):
@@ -77,6 +151,10 @@ def test_documentation_api_round_trip_and_unknown_entity(tmp_path):
         result = response.json()
         assert result["status"] == "mapped"
         assert [section["name"] for section in result["sections"]] == ["Authentication"]
+        matching = client.get("/projects/docs-api/documentation", params={"search": "authentication", "limit": 1})
+        assert matching.status_code == 200
+        assert [section["name"] for section in matching.json()["sections"]] == ["Authentication"]
+        assert client.get("/projects/docs-api/documentation", params={"search": "inventory"}).json()["total"] == 0
         assert client.get("/projects/docs-api/documentation?entity_id=missing").status_code == 404
     with TestClient(create_app(settings)) as client:
         assert client.get("/projects/docs-api/documentation", params={"entity_id": target.id}).json() == result

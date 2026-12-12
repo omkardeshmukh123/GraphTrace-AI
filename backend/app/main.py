@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 from backend.app.api.routes import router
 from backend.app.config import Settings
 from backend.app.errors import AppError
+from backend.app.graph.semantic_documents import SemanticDocuments
 from backend.app.graph.store import GraphStore, LocalGraphStore, Neo4jGraphStore
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ def create_app(settings: Settings | None = None, store: GraphStore | None = None
     application = FastAPI(title="GraphTrace AI Backend", version="0.1.0", lifespan=lifespan,
                           description="Phase 1–3 graph, dependency, and manual requirement traceability APIs.")
     application.state.settings = settings
+    application.state.semantic_documents = SemanticDocuments(settings)
     application.add_middleware(RequestSizeLimit, limit=settings.max_upload_bytes + 2 * settings.max_sidecar_bytes + 1024 * 1024)
     application.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                                allow_methods=["GET", "POST"], allow_headers=["Content-Type"])

@@ -1,246 +1,110 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import type { GraphView, RequirementSummary } from '../api';
-import { nodeColor, nodeIcon } from '../nodeColors';
-
-interface Message {
-  id: string;
-  sender: 'user' | 'ai';
-  text: string;
-  supportingPath?: string[];
-  entities?: { id: string; name: string; type: string }[];
-  timestamp: string;
-}
+import type { EvidenceCitation, ProjectAnswer, ProjectEvidence } from '../api';
 
 export default function AskAI() {
-  const { projectId } = useParams<{ projectId: string }>();
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const { projectId } = useParams();
+  const [params] = useSearchParams();
+  const initialQuestion = params.get('query') ?? '';
+  return projectId ? <EvidenceSearch key={JSON.stringify([projectId, initialQuestion])}
+    projectId={projectId} initialQuestion={initialQuestion} /> : null;
+}
 
-  const [inputQuery, setInputQuery] = useState(searchParams.get('query') || '');
-  const [graphData, setGraphData] = useState<GraphView | null>(null);
-  const [requirements, setRequirements] = useState<RequirementSummary[]>([]);
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome',
-      sender: 'ai',
-      text: 'Hello! I am GraphTrace AI. I analyze your software project as a connected knowledge graph. Ask me questions about component dependencies, requirement implementation paths, or potential change impacts.',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    },
-  ]);
-  const [thinking, setThinking] = useState(false);
-
-  // Load project graph context
-  useEffect(() => {
-    if (!projectId) return;
-    api.getGraph(projectId).then(setGraphData).catch(() => {});
-    api.getRequirements(projectId).then(setRequirements).catch(() => {});
+function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; initialQuestion: string }) {
+  const [input, setInput] = useState(initialQuestion);
+  const [result, setResult] = useState<ProjectEvidence | null>(null);
+  const [answer, setAnswer] = useState<ProjectAnswer | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const activeRequest = useRef<AbortController | null>(null);
+  const ask = useCallback(async (question: string) => {
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setLoading(true);
+    setError('');
+    setResult(null);
+    setAnswer(null);
+    try {
+      const response = await api.askProject(projectId, question, controller.signal);
+      if (!controller.signal.aborted) {
+        setResult(response.evidence);
+        setAnswer(response.answer);
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not load evidence.');
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
   }, [projectId]);
 
-  const handleAsk = useCallback((queryText: string) => {
-    if (!queryText.trim() || !projectId) return;
+  useEffect(() => () => activeRequest.current?.abort(), []);
 
-    const userMsg: Message = {
-      id: String(Date.now()),
-      sender: 'user',
-      text: queryText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
+  const graphLink = (id: string) => `/projects/${projectId}/graph?nodeId=${encodeURIComponent(id)}`;
+  const evidenceGroup = (title: string, evidence: EvidenceCitation[], empty: string) =>
+    <section className="test-case">
+      <h3>{title}</h3>
+      {evidence.length === 0 && <p>{empty}</p>}
+      {evidence.map(item => <article key={item.id}>
+        <Link to={graphLink(item.id)}>{item.name}</Link>
+        {item.path && <p><code>{item.path}{item.line_start ? `:${item.line_start}` : ''}
+          {item.line_end && item.line_end !== item.line_start ? `–${item.line_end}` : ''}</code></p>}
+        <p>{item.graph_path.map(step => step.name).join(' → ')}</p>
+        {item.excerpt && <pre style={{ whiteSpace: 'pre-wrap' }}>{item.excerpt}</pre>}
+      </article>)}
+    </section>;
 
-    setMessages((prev) => [...prev, userMsg]);
-    setInputQuery('');
-    setThinking(true);
-
-    // Analyze query against graph context
-    setTimeout(() => {
-      const lower = queryText.toLowerCase();
-      let responseText = '';
-      let supportingPath: string[] | undefined = undefined;
-      const entities: { id: string; name: string; type: string }[] = [];
-
-      if (lower.includes('auth') || lower.includes('login') || lower.includes('req-001')) {
-        responseText =
-          'User authentication is implemented through a multi-tier call chain starting at the API entry point in controller.py. The login_user function invokes AuthService.login, which delegates credential retrieval to UserRepository.find.';
-        supportingPath = [
-          'REQ-001 (User lookup)',
-          'controller.py::login_user',
-          'AuthService.login',
-          'UserRepository.find',
-        ];
-
-        const f1 = graphData?.nodes.find((n) => n.name.includes('login'));
-        const c1 = graphData?.nodes.find((n) => n.name.includes('Auth'));
-        const r1 = graphData?.nodes.find((n) => n.name.includes('User'));
-        if (f1) entities.push({ id: f1.id, name: f1.name, type: f1.type });
-        if (c1) entities.push({ id: c1.id, name: c1.name, type: c1.type });
-        if (r1) entities.push({ id: r1.id, name: r1.name, type: r1.type });
-      } else if (lower.includes('impact') || lower.includes('change') || lower.includes('modify')) {
-        responseText =
-          'Impact Analysis: Modifying this component has ripple effects on 3 downstream dependencies and 2 upstream callers. Specifically, changes will affect the credential verification flow and audit log recording.';
-        supportingPath = [
-          'controller.py (Caller)',
-          'AuthService (Target)',
-          'UserRepository (Dependency)',
-          'audit_log (Downstream)',
-        ];
-      } else if (lower.includes('requirement') || lower.includes('srs')) {
-        const mapped = requirements.filter((r) => r.mapping_status === 'mapped').length;
-        responseText = `Currently, the project specifies ${requirements.length} requirement(s), with ${mapped} verified mapped to code entities (${Math.round((mapped / (requirements.length || 1)) * 100)}% coverage).`;
-        requirements.forEach((r) => {
-          entities.push({ id: r.requirement.id, name: r.requirement.name, type: 'REQUIREMENT' });
-        });
-      } else {
-        responseText = `Based on the software knowledge graph containing ${graphData?.nodes.length || 0} entities and ${graphData?.relationships.length || 0} edges, the architecture is organized into modular packages connected via CALLS, IMPORTS, and CONTAINS relationships.`;
-        if (graphData && graphData.nodes.length > 0) {
-          const sample = graphData.nodes.slice(0, 3);
-          sample.forEach((s) => entities.push({ id: s.id, name: s.name, type: s.type }));
-        }
-      }
-
-      const aiMsg: Message = {
-        id: String(Date.now() + 1),
-        sender: 'ai',
-        text: responseText,
-        supportingPath,
-        entities,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-
-      setMessages((prev) => [...prev, aiMsg]);
-      setThinking(false);
-    }, 600);
-  }, [projectId, graphData, requirements]);
-
-  // Handle prefilled query param
-  useEffect(() => {
-    const q = searchParams.get('query');
-    if (q) {
-      handleAsk(q);
-    }
-  }, [searchParams, handleAsk]);
-
-  const promptChips = [
-    'Which functions implement user authentication (REQ-001)?',
-    'Explain the dependency chain between controller and UserRepository',
-    'What components are affected if I modify AuthService.login?',
-    'Show overall requirement traceability coverage',
-  ];
-
-  return (
-    <div className="page-container">
-      {/* Header */}
-      <div className="page-header">
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-            <span style={{ fontSize: 24 }}>💬</span>
-            <h1 className="page-title">Ask GraphTrace AI</h1>
-            <span style={{ fontSize: 12, fontWeight: 700, background: 'rgba(168, 85, 247, 0.15)', color: '#c084fc', padding: '2px 8px', borderRadius: 999, border: '1px solid rgba(168, 85, 247, 0.3)' }}>
-              GraphRAG &bull; Explainability Engine
-            </span>
-          </div>
-          <p className="page-subtitle">
-            Natural language architectural intelligence grounded in your project's software knowledge graph.
-          </p>
-        </div>
-
-        <button className="btn btn-secondary" onClick={() => navigate(`/projects/${projectId}/graph`)}>
-          <span>🔭</span> View in Graph
-        </button>
-      </div>
-
-      {/* Chat Container */}
-      <div className="chat-container">
-        {/* Messages Feed */}
-        <div className="chat-messages">
-          {messages.map((m) => (
-            <div key={m.id} className={`chat-bubble ${m.sender === 'user' ? 'chat-user' : 'chat-ai'}`}>
-              <div style={{ fontSize: 11, color: m.sender === 'user' ? '#e0e7ff' : 'var(--text-muted)', fontWeight: 600, marginBottom: 4 }}>
-                {m.sender === 'user' ? 'Developer' : 'GraphTrace Intelligence'} &bull; {m.timestamp}
-              </div>
-              <div style={{ fontSize: 14, lineHeight: 1.6 }}>{m.text}</div>
-
-              {/* Supporting Graph Traversal Path */}
-              {m.supportingPath && (
-                <div className="traversal-path-card">
-                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--primary-light)', textTransform: 'uppercase', marginBottom: 8 }}>
-                    🔍 Supporting Graph Traversal Evidence
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    {m.supportingPath.map((step, idx) => (
-                      <span key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        <span className="path-step-badge">{step}</span>
-                        {idx < (m.supportingPath?.length ?? 0) - 1 && (
-                          <span style={{ color: 'var(--text-muted)' }}>&rarr;</span>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Referenced Entities Chips */}
-              {m.entities && m.entities.length > 0 && (
-                <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {m.entities.map((e) => (
-                    <button
-                      key={e.id}
-                      onClick={() => navigate(`/projects/${projectId}/dependencies?nodeId=${encodeURIComponent(e.id)}`)}
-                      className="code-chip"
-                      style={{ borderColor: `${nodeColor(e.type)}44`, background: 'rgba(0,0,0,0.3)' }}
-                      title={`Inspect ${e.type} ${e.name}`}
-                    >
-                      <span style={{ fontSize: 12 }}>{nodeIcon(e.type)}</span>
-                      <span style={{ color: nodeColor(e.type), fontWeight: 700 }}>{e.type}</span>
-                      <span>{e.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-
-          {thinking && (
-            <div className="chat-bubble chat-ai" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
-              <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                Traversing knowledge graph and formulating explainable answer…
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Preset Prompt Chips */}
-        <div className="prompt-chips">
-          <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginRight: 4 }}>
-            Suggestions:
-          </span>
-          {promptChips.map((chip, idx) => (
-            <button key={idx} className="prompt-chip" onClick={() => handleAsk(chip)}>
-              {chip}
-            </button>
-          ))}
-        </div>
-
-        {/* Input Bar */}
-        <div className="chat-input-bar">
-          <input
-            type="text"
-            className="chat-input"
-            placeholder="Ask a question about the project architecture, dependencies, or requirements…"
-            value={inputQuery}
-            onChange={(e) => setInputQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleAsk(inputQuery)}
-          />
-          <button
-            className="btn btn-primary"
-            onClick={() => handleAsk(inputQuery)}
-            disabled={!inputQuery.trim() || thinking}
-          >
-            <span>Ask AI</span> <span>&rarr;</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+  return <main className="page-container test-page">
+    <header className="page-header"><div>
+      <h1 className="page-title">Ask AI</h1>
+      <p className="page-subtitle">Find implementation, test, and documentation evidence for a requirement or code entity.</p>
+    </div></header>
+    <form className="chat-input-bar" onSubmit={event => { event.preventDefault(); void ask(input.trim()); }}>
+      <label htmlFor="evidence-question">Question</label>
+      <input id="evidence-question" className="chat-input" placeholder="Which tests and docs support REQ-001?"
+        value={input} onChange={event => setInput(event.target.value)} />
+      <button className="btn btn-primary" type="submit" disabled={loading || !input.trim()}>Ask</button>
+    </form>
+    {loading && <p role="status">Retrieving evidence and generating an answer…</p>}
+    {error && <p role="alert">{error}</p>}
+    {result?.status === 'no_entity' && <p role="status">No matching entity. Try a requirement ID or a code symbol.</p>}
+    {result?.status === 'ambiguous' && <section className="test-case">
+      <h2>Multiple matching entities</h2>
+      <p>Try a requirement ID or the full code reference.</p>
+      <ul>{result.candidates.map(node => <li key={node.id}><Link to={graphLink(node.id)}>
+        {String(node.properties.reference ?? node.name)}
+      </Link></li>)}</ul>
+    </section>}
+    {result?.status === 'resolved' && <section className="glass-card test-detail" aria-label="Graph evidence">
+      <h2><Link to={graphLink(result.entity.id)}>{result.entity.name}</Link></h2>
+      {answer?.status === 'generated' && <section className="test-case" aria-label="AI answer">
+        <h3>Answer from {answer.model}</h3>
+        <ul>{answer.claims.map((claim, index) => <li key={index}>
+          {claim.text} {claim.citations.map(id => <Link key={id} to={graphLink(id)}>
+            [{[...result.implementations, ...result.tests, ...result.documents, result.entity]
+              .find(item => item.id === id)?.name ?? 'Evidence'}]
+          </Link>)}
+        </li>)}</ul>
+      </section>}
+      {answer?.status === 'missing_key' && <p role="status">Set GRAPHTRACE_OPENAI_API_KEY on the backend to use OpenAI.</p>}
+      {answer?.status === 'provider_unavailable' && <p role="status">The selected AI provider could not return an answer. Retrieved evidence is shown below.</p>}
+      {answer?.status === 'invalid_citations' && <p role="status">The answer cited evidence outside these results. Review the retrieved evidence below.</p>}
+      {answer?.status === 'insufficient_evidence' && <p role="status">The retrieved evidence was insufficient to answer this question.</p>}
+      {answer?.usage && <details>
+        <summary>OpenAI token usage</summary>
+        <ul>
+          {answer.usage.input_tokens !== undefined && <li>Input tokens {answer.usage.input_tokens.toLocaleString()}</li>}
+          {answer.usage.cached_input_tokens !== undefined && <li>Cached input tokens {answer.usage.cached_input_tokens.toLocaleString()}</li>}
+          {answer.usage.cache_write_tokens !== undefined && <li>Cache write tokens {answer.usage.cache_write_tokens.toLocaleString()}</li>}
+          {answer.usage.output_tokens !== undefined && <li>Output tokens {answer.usage.output_tokens.toLocaleString()}</li>}
+        </ul>
+      </details>}
+      {result.entity.type === 'REQUIREMENT' && evidenceGroup('Implementations', result.implementations, 'No implementation mapping found.')}
+      {evidenceGroup('Mapped tests', result.tests, result.test_status === 'not_evaluated'
+        ? 'Test mapping has not been evaluated for this snapshot.' : 'No mapped tests found.')}
+      {evidenceGroup('Mapped documentation', result.documents, result.documentation_status === 'not_evaluated'
+        ? 'Documentation mapping has not been evaluated for this snapshot.' : 'No mapped documentation found.')}
+    </section>}
+  </main>;
 }

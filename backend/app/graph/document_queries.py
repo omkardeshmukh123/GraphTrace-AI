@@ -4,7 +4,22 @@ from backend.app.graph.queries import find_node, adjacency, traverse
 from backend.app.models import CODE_TYPES
 
 
-def documentation(graph, entity_id=None, offset=0, limit=200):
+def _rank_document_sections(sections, search: str):
+    """Rank literal matches across the supplied sections, preserving ties."""
+    query = " ".join(search.casefold().split())
+    if not query:
+        return list(sections)
+    ranked = []
+    for section in sections:
+        fields = (section.name, section.properties.get("path"), section.properties.get("text"))
+        for rank, field in enumerate(fields):
+            if query in " ".join(str(field or "").casefold().split()):
+                ranked.append((rank, section))
+                break
+    return [section for _, section in sorted(ranked, key=lambda match: match[0])]
+
+
+def documentation(graph, entity_id=None, offset=0, limit=200, *, search="", semantic_rank=None):
     entity = find_node(graph, entity_id) if entity_id else None
     targets = {entity_id}
     prefixes = {entity_id: [entity_id]}
@@ -30,7 +45,11 @@ def documentation(graph, entity_id=None, offset=0, limit=200):
         (node for node in graph.nodes if node.type == "SECTION" and (not entity or node.id in section_ids)),
         key=lambda node: (str(node.properties.get("path", "")), node.properties.get("line_start", 0)),
     )
-    sections = available[offset:offset + limit]
+    if semantic_rank:
+        available = semantic_rank(available)
+    elif search.strip():
+        available = _rank_document_sections(available, search)
+    sections = available[offset:] if limit is None else available[offset:offset + limit]
     selected_ids = {section.id for section in sections}
     edges = [edge for edge in edges if edge.target in selected_ids]
     document_ids = {edge.source for edge in graph.relationships

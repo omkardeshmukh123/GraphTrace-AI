@@ -1,6 +1,8 @@
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import APIRouter, File, Query, Request, UploadFile
+from pydantic import BaseModel, Field, StringConstraints
 
 from backend.app.analysis import analyze
 from backend.app.graph import queries
@@ -17,11 +19,53 @@ Types = Annotated[list[RelationshipType] | None, Query()]
 Depth = Annotated[int, Query(ge=1, le=10)]
 
 
+class ProjectQuestion(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class SemanticDocSearch(BaseModel):
+    search: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    entity_id: Identifier | None = None
+    offset: int = Field(0, ge=0)
+    limit: int = Field(200, ge=1, le=200)
+
+
 @router.get("/projects/{project_id}/documentation", tags=["Documentation"])
 def documentation(project_id: Identifier, request: Request, entity_id: Identifier | None = None,
-                  offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=200)] = 200):
+                  offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=200)] = 200,
+                  search: Annotated[str, Query(max_length=200)] = ""):
     from backend.app.graph.document_queries import documentation as query
-    return query(request.app.state.store.get(project_id), entity_id, offset, limit)
+    return query(request.app.state.store.get(project_id), entity_id, offset, limit, search=search)
+
+
+@router.post("/projects/{project_id}/documentation/search", tags=["Documentation"])
+def semantic_documentation(project_id: Identifier, body: SemanticDocSearch, request: Request):
+    from backend.app.graph.document_queries import documentation as query
+
+    graph = request.app.state.store.get(project_id)
+    index = request.app.state.semantic_documents
+    try:
+        report = query(graph, body.entity_id, body.offset, body.limit,
+                       semantic_rank=lambda sections: index.rank(project_id, sections, body.search))
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        report = query(graph, body.entity_id, body.offset, body.limit, search=body.search)
+        return {**report, "search_mode": "keyword_fallback"}
+    return {**report, "search_mode": "semantic"}
+
+
+@router.get("/projects/{project_id}/evidence", tags=["GraphRAG"])
+def project_evidence(project_id: Identifier, request: Request,
+                     question: Annotated[str, Query(min_length=1, max_length=500)]):
+    from backend.app.graph.retrieval import retrieve_evidence
+    return retrieve_evidence(request.app.state.store.get(project_id), question)
+
+
+@router.post("/projects/{project_id}/ask", tags=["GraphRAG"])
+def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request):
+    from backend.app.graph.answers import answer_question
+    from backend.app.graph.retrieval import retrieve_evidence
+    evidence = retrieve_evidence(request.app.state.store.get(project_id), body.question)
+    return {"evidence": evidence, "answer": answer_question(request.app.state.settings, body.question, evidence)}
 
 
 @router.get("/projects/{project_id}/tests", tags=["Tests"])
@@ -77,6 +121,7 @@ def project(project_id: Identifier, request: Request):
 def delete_project(project_id: Identifier, request: Request):
     """Delete a project from the store so it can be re-analyzed or reset."""
     request.app.state.store.delete(project_id)
+    request.app.state.semantic_documents.discard(project_id)
     return {"status": "deleted", "id": project_id}
 
 

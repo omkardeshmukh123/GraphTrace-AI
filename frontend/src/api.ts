@@ -36,6 +36,27 @@ export interface GraphNode {
   properties: Record<string, unknown>;
 }
 
+export interface EvidenceCitation {
+  id: string;
+  name: string;
+  path: string | null;
+  line_start: number | null;
+  line_end: number | null;
+  excerpt: string;
+  graph_path: { id: string; name: string }[];
+}
+
+export type ProjectEvidence =
+  | { status: 'no_entity' | 'ambiguous'; candidates: GraphNode[] }
+  | { status: 'resolved'; entity: GraphNode; implementations: EvidenceCitation[];
+      tests: EvidenceCitation[]; documents: EvidenceCitation[]; test_status: string;
+      documentation_status: string };
+
+export type ProjectAnswer = (
+  | { status: 'generated'; model: string; claims: { text: string; citations: string[] }[] }
+  | { status: 'insufficient_evidence' | 'provider_unavailable' | 'missing_key' | 'invalid_citations' }
+) & { usage?: { input_tokens?: number; output_tokens?: number; cached_input_tokens?: number; cache_write_tokens?: number } };
+
 export interface GraphEdge {
   source: string;
   target: string;
@@ -133,11 +154,30 @@ export interface TechStackView {
 
 /* ── Endpoints ── */
 
+interface DocumentationReport {
+  documents: GraphNode[];
+  sections: GraphNode[];
+  relationships: GraphEdge[];
+  evidence_paths: string[][];
+  status: string;
+  total: number;
+  has_more: boolean;
+  search_mode?: 'semantic' | 'keyword_fallback';
+}
+
 export const api = {
-  getDocumentation: (projectId: string, entityId = '', offset = 0) =>
-    req<{ documents: GraphNode[]; sections: GraphNode[]; relationships: GraphEdge[];
-      evidence_paths: string[][]; status: string; total: number; has_more: boolean }>(
-      `/projects/${projectId}/documentation?offset=${offset}${entityId ? `&entity_id=${encodeURIComponent(entityId)}` : ''}`),
+  askProject: (projectId: string, question: string, signal?: AbortSignal) =>
+    req<{ evidence: ProjectEvidence; answer: ProjectAnswer }>(`/projects/${projectId}/ask`, {
+      method: 'POST', body: JSON.stringify({ question }), signal,
+    }),
+  getDocumentation: (projectId: string, entityId = '', offset = 0, search = '', signal?: AbortSignal) =>
+    req<DocumentationReport>(
+      `/projects/${projectId}/documentation?offset=${offset}&search=${encodeURIComponent(search)}${entityId ? `&entity_id=${encodeURIComponent(entityId)}` : ''}`,
+      { signal }),
+  searchDocumentationSemantically: (projectId: string, entityId: string, offset: number, search: string, signal: AbortSignal) =>
+    req<DocumentationReport>(`/projects/${projectId}/documentation/search`, {
+      method: 'POST', body: JSON.stringify({ search, entity_id: entityId || null, offset }), signal,
+    }),
   getTests: (projectId: string) => req<{ files: GraphNode[]; cases: GraphNode[] }>(`/projects/${projectId}/tests`),
   getTestsForEntity: (projectId: string, entityId: string) =>
     req<{ status: string; tests: GraphNode[]; relationships: GraphEdge[]; evidence_paths: string[][]; note: string }>(

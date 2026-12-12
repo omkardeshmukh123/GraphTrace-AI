@@ -765,3 +765,38 @@ _Record note_: This session date follows the requested diary schedule. The imple
 
 See [Phase 6 acceptance](PHASE_6_ACCEPTANCE.md) for supported formats and review
 status. Semantic retrieval remains Phase 7 work.
+
+---
+
+## Session 12 — Phase 7 GraphRAG and AI Search
+
+_Date_: 2026-12-13
+
+### Implementation
+
+- Replaced predefined Ask AI responses with project-scoped retrieval of
+  requirement mappings, implementation paths, tests, and documentation.
+  Answers cite stored graph evidence and source locations.
+- Added local Ollama and hosted OpenAI generation. The default local model is
+  `qwen2.5:3b`. The default hosted model is `gpt-6-luna` with reasoning effort
+  set to `none`. Added configuration to the example environment file.
+- Added Keyword search and AI search to Docs. Both rank the selected scope
+  before pagination. AI search uses embeddings from the configured provider,
+  reuses section vectors by content during the backend session, and falls back
+  to keyword results when the provider is unavailable.
+- Put stable instructions and evidence before each OpenAI question. For GPT-6
+  Luna, the evidence ends with an explicit cache breakpoint. The answer panel
+  shows the token usage and cache counts returned by OpenAI.
+
+### Observed verification
+
+- After adding semantic Docs search, the full backend suite passed 154 tests
+  with zero skips against disposable Neo4j Community 5.26.0.
+- After adding prompt caching, the backend suite passed 138 tests with 17
+  Neo4j checks skipped. Provider contract tests verified request formats,
+  stable prompt prefixes, and cache usage reporting without paid requests.
+- Frontend build, lint, and diff checks passed. Live browser interaction,
+  model generation, embedding quality, and measured cache savings are pending.
+
+See the [Phase 7 development guide](GRAPHTRACE_CODEX_DEVELOPMENT_GUIDE.md#8-phase-7--graphrag-optional-llm-layer)
+for provider configuration and verification details.

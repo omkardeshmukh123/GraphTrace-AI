@@ -186,6 +186,62 @@ The Tests navigation tab opens the query UI. See
 
 **Phase 7 gate:** On a pinned fixture, ask where authentication is implemented and inspect corresponding real graph path/source files. Disable LLM and verify useful deterministic output still works. Any optional model should never be necessary for impact computation.
 
+The first P7.1 slice adds a project evidence endpoint and connects Ask AI to
+requirement implementations, mapped tests, and mapped documentation. It accepts
+explicit requirement IDs and code names or references, reports ambiguous matches,
+and returns stored source locations and graph paths. Docs search ranks matching
+titles, paths, and section text on the server before pagination. This slice uses
+literal matching and a requirement keyword fallback for questions without
+explicit references.
+
+The Documentation screen offers Keyword search and AI search. AI search
+embeds the submitted query and the stored sections in the current graph scope,
+ranks by cosine similarity before pagination, and keeps source locations and
+graph mappings attached to each result. Semantic ranking does not create graph
+links. Sections are cached by project and content during the backend session.
+An unavailable embedding provider falls back to keyword search with a visible
+status. The first semantic search may embed the complete selected scope.
+
+AI search uses the same provider setting as Ask AI with a separate embedding
+model. For Ollama, run `ollama pull nomic-embed-text` or set
+`GRAPHTRACE_OLLAMA_EMBEDDING_MODEL` to an installed embedding model. OpenAI
+defaults to `text-embedding-3-small`, configurable with
+`GRAPHTRACE_OPENAI_EMBEDDING_MODEL`. Hosted embeddings receive the search text
+and the selected documentation scope.
+
+Ask AI generates cited answers through the selected provider. With
+`GRAPHTRACE_AI_PROVIDER=ollama`, start Ollama locally with a model matching
+`GRAPHTRACE_OLLAMA_MODEL` (default `qwen2.5:3b`). With
+`GRAPHTRACE_AI_PROVIDER=openai`, set `GRAPHTRACE_OPENAI_API_KEY` in the root
+`.env` and restart the backend. The hosted model defaults to `gpt-6-luna`
+with reasoning effort `none`. Both settings are configurable. OpenAI receives
+the question and retrieved project evidence only when selected. GraphTrace
+sends one generation request per submitted question with sufficient evidence.
+The app does not set a generation token cap. Provider context limits still apply.
+
+Ask AI sends stable instructions and deterministically ordered evidence before
+the current question. For GPT-6 Luna, GraphTrace marks the end of the evidence
+as an explicit cache breakpoint and uses OpenAI's default cache lifetime.
+Other configured OpenAI models use their provider defaults. GraphTrace adds
+no padding to short prompts. OpenAI token usage in the answer panel reports
+input, output, cache reads, and cache writes when returned by OpenAI.
+Cache hits depend on provider eligibility and matching evidence.
+
+Each generated claim must reference supplied evidence. The API checks those
+references and returns graph evidence even if generation fails. Reference
+validation checks that cited evidence exists, while human review is needed to
+judge whether it supports the generated claim.
+
+The backend suite `python -m pytest backend/tests -q -rs -p no:cacheprovider`
+passed 152 tests with zero skips against disposable Neo4j 5.26.0. The focused
+retrieval and documentation tests passed again after the requirement keyword
+fallback was added. Provider contract tests cover both request formats, cite
+validation, insufficient evidence, and provider failure without paid requests.
+The frontend build and lint passed with existing warnings. A live HTTP check
+through the frontend proxy returned three Docs results for `login` and two
+tests and two documentation sections for `REQ-001` when Ollama was unavailable.
+Browser interaction and live model generation are pending.
+
 ## 9. Phase 8 — Change Impact Analysis (main product workflow)
 
 **Goal:** start from changed entity/revision, return *potentially affected* code, requirements, tests and documentation with paths and actionable review list. Don't claim certainty about runtime behavior from static relationships alone.
