@@ -172,6 +172,7 @@ def parse_project(
         if entity.type == EntityType.REPOSITORY:
             props["source"] = "repository"
             props["test_analysis"] = "pytest_static"
+            props["documentation_analysis"] = "static"
 
         m3_nodes.append(Node(
             id=m3_id,

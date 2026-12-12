@@ -13,6 +13,9 @@ The acceptance scope is the primary FastAPI and React application using the chec
 
 The live sample upload returned **198 nodes and 295 relationships**. The architecture view contained **1 system, 4 components, 13 services, 11 technologies, and 43 heuristic communication links**. The browser verified `REQ-001 → Application Core → auth_service.py → AuthService → login` and showed `src/auth_service.py:17` for the linked implementation. The dependency response also preserved the static call site for `login → find_by_username`.
 
+The subsequent Phase 6 closeout passed all 148 backend tests on a disposable
+Neo4j instance. The counts above record the original Phase 4 checkpoint.
+
 ## Observed results
 
 | Check | Result |

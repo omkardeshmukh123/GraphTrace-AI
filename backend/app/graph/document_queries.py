@@ -1,14 +1,28 @@
 """Retrieve explicit document references with their stored source evidence."""
 
-from backend.app.graph.queries import find_node
+from backend.app.graph.queries import find_node, adjacency, traverse
+from backend.app.models import CODE_TYPES
 
 
 def documentation(graph, entity_id=None, offset=0, limit=200):
     entity = find_node(graph, entity_id) if entity_id else None
     targets = {entity_id}
+    prefixes = {entity_id: [entity_id]}
     if entity and entity.type == "REQUIREMENT":
         targets.update(edge.target for edge in graph.relationships
                        if edge.source == entity_id and edge.type == "IMPLEMENTED_BY")
+        prefixes.update({target: [entity_id, target] for target in targets if target != entity_id})
+    code_ids = {node.id for node in graph.nodes if node.type in CODE_TYPES}
+    containment = adjacency([edge for edge in graph.relationships
+                             if edge.source in code_ids and edge.target in code_ids], {"CONTAINS"})
+    for root in list(targets & code_ids):
+        distances, parents, _ = traverse(root, containment, 10)
+        for descendant in distances:
+            path = [descendant]
+            while path[-1] != root:
+                path.append(parents[path[-1]][0])
+            prefixes.setdefault(descendant, prefixes[root] + list(reversed(path))[1:])
+            targets.add(descendant)
     edges = [edge for edge in graph.relationships if edge.type == "DOCUMENTED_BY"
              and (not entity or edge.source in targets)]
     section_ids = {edge.target for edge in edges}
@@ -23,15 +37,18 @@ def documentation(graph, entity_id=None, offset=0, limit=200):
                     if edge.type == "CONTAINS" and edge.target in selected_ids}
     paths = []
     for edge in edges:
-        paths.append([edge.source, edge.target] if not entity or edge.source == entity_id
-                     else [entity_id, edge.source, edge.target])
+        paths.append((prefixes[edge.source] if entity else [edge.source]) + [edge.target])
+    pairs = {pair for path in paths for pair in zip(path, path[1:])}
+    edges = [edge for edge in graph.relationships if (edge.source, edge.target) in pairs]
+    analyzed = any(node.type == "PROJECT" and node.properties.get("documentation_analysis") == "static"
+                   for node in graph.nodes)
     return {
         "project_id": graph.project_id,
         "documents": [node for node in graph.nodes if node.type == "DOCUMENT"
                       and (not entity or node.id in document_ids)],
         "sections": sections,
         "relationships": edges,
-        "status": "mapped" if edges else "unmapped",
+        "status": "mapped" if edges else ("unmapped" if analyzed else "not_evaluated"),
         "evidence_paths": paths,
         "total": len(available), "offset": offset, "limit": limit,
         "has_more": offset + len(sections) < len(available),

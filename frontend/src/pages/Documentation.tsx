@@ -22,7 +22,7 @@ function DocumentCatalog({ projectId }: { projectId: string }) {
     let active = true;
     api.getGraph(projectId).then(graph => {
       if (active) setEntities(graph.nodes.filter(node => ['REQUIREMENT', 'FUNCTION', 'METHOD', 'CLASS', 'FILE'].includes(node.type)));
-    }).catch(() => {});
+    }).catch(reason => { if (active) setError(reason.message); });
     return () => { active = false; };
   }, [projectId]);
   useEffect(() => {
@@ -84,9 +84,12 @@ function DocumentCatalog({ projectId }: { projectId: string }) {
             {Array.isArray(selected.properties.unresolved_references) && selected.properties.unresolved_references.length > 0 &&
               <p>Some explicit references in this section could not be resolved uniquely.</p>}
             {report.relationships.filter(edge => edge.target === selected.id).map(edge =>
-              <p key={edge.source}><Link to={link(edge.source)}>View referenced entity</Link> · {String(edge.properties?.provenance)}</p>)}
+              <p key={edge.source}><Link to={link(edge.source)}>
+                {String(entities.find(entity => entity.id === edge.source)?.properties.reference ?? 'View referenced entity')}
+              </Link> · {String(edge.properties?.provenance)}</p>)}
           </article>
-            : <p>{entityId ? 'No documentation mapped to this entity.' : 'Select a section to inspect its source.'}</p>}
+            : <p>{report.status === 'not_evaluated' ? 'Documentation has not been evaluated for this snapshot.'
+              : entityId ? 'No documentation mapped to this entity.' : 'Select a section to inspect its source.'}</p>}
         </section>
       </div>
     </>}

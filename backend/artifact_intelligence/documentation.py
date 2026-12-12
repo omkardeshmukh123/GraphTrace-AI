@@ -3,6 +3,9 @@
 from collections import Counter, defaultdict
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+import posixpath
+import ast
 import re
 
 from backend.app.models import CODE_TYPES, Node, Relationship, make_node_id
@@ -20,12 +23,12 @@ def document_artifacts(project_id: str, root: Path, existing: list[Node]):
             symbols[reference].append(node.id)
 
     for file in sorted(inventory.doc_files):
-        if file.suffix.lower() not in {".md", ".markdown"} or file.is_symlink():
+        if file.suffix.lower() not in {".md", ".markdown", ".rst"} or file.is_symlink():
             continue
         path = file.relative_to(root).as_posix()
         document = documents.get(path)
         document_id = document.id if document else make_node_id(project_id, "DOCUMENT", path)
-        properties = {"path": path, "format": "markdown"}
+        properties = {"path": path, "format": "rst" if file.suffix.lower() == ".rst" else "markdown"}
         try:
             content = file.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError):
@@ -59,6 +62,10 @@ def document_artifacts(project_id: str, root: Path, existing: list[Node]):
             match = re.match(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$", line)
             if match:
                 headings.append((number, match[2]))
+            elif number > 1 and re.fullmatch(r" {0,3}(?:=+|-+)\s*", line):
+                previous = lines[number - 2].strip()
+                if previous and reference_lines and reference_lines[-1][0] == number - 1:
+                    headings.append((number - 1, previous))
             reference_lines.append((number, line))
         if not headings or headings[0][0] > 1:
             headings.insert(0, (1, file.name))
@@ -83,7 +90,14 @@ def document_artifacts(project_id: str, root: Path, existing: list[Node]):
             for number, line in reference_lines:
                 if not start <= number <= end:
                     continue
-                for reference in re.findall(r"(?<!`)`([^`\n]+)`(?!`)", line):
+                references = re.findall(r"(?<!`)`([^`\n]+)`(?!`)", line)
+                for href in re.findall(r"(?<!!)\[[^\]]+\]\(([^\s)]+)\)", line):
+                    url = urlsplit(href)
+                    if not url.scheme and not url.netloc and url.path and not url.path.startswith("/"):
+                        normalized = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(url.path)))
+                        if normalized != ".." and not normalized.startswith("../"):
+                            references.append(normalized)
+                for reference in references:
                     matches = symbols.get(reference, [])
                     if len(matches) != 1:
                         if "::" in reference or reference.startswith("REQ-"):
@@ -102,4 +116,38 @@ def document_artifacts(project_id: str, root: Path, existing: list[Node]):
                         Relationship(source=target, target=section_id, type="DOCUMENTED_BY", properties=evidence),
                     ])
             nodes[-1].properties["unresolved_references"] = unresolved
+    for file in sorted(inventory.code_files):
+        if file.suffix.lower() != ".py" or file.is_symlink():
+            continue
+        try:
+            content = file.read_text(encoding="utf-8-sig")
+            tree = ast.parse(content)
+        except (OSError, UnicodeError, SyntaxError, ValueError, RecursionError):
+            continue
+        path = file.relative_to(root).as_posix()
+        by_line = {node.properties.get("line_start"): node for node in existing
+                   if node.type in CODE_TYPES and node.properties.get("path") == path
+                   and node.properties.get("line_start")}
+        definitions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+        documented = [node for node in definitions if ast.get_docstring(node, clean=False) and node.lineno in by_line]
+        if not documented:
+            continue
+        document_id = make_node_id(project_id, "DOCUMENT", path + "::docstrings")
+        nodes.append(Node(id=document_id, type="DOCUMENT", name=file.name + " docstrings",
+                          properties={"path": path, "format": "python_docstring", "status": "parsed"}))
+        edges.append(Relationship(source=project_id, target=document_id, type="CONTAINS"))
+        for definition in documented:
+            target = by_line[definition.lineno]
+            literal = definition.body[0]
+            section_id = make_node_id(project_id, "SECTION", target.id + "::docstring")
+            evidence = {"path": path, "line_start": literal.lineno, "line_end": literal.end_lineno,
+                        "provenance": "source_docstring", "content_sha256": sha256(content.encode("utf-8")).hexdigest()}
+            nodes.append(Node(id=section_id, type="SECTION", name=target.name, properties={
+                **evidence, "text": ast.get_docstring(definition, clean=False), "format": "python_docstring",
+            }))
+            edges.extend([
+                Relationship(source=document_id, target=section_id, type="CONTAINS"),
+                Relationship(source=target.id, target=section_id, type="DOCUMENTED_BY", properties=evidence),
+                Relationship(source=section_id, target=target.id, type="DESCRIBES", properties=evidence),
+            ])
     return nodes, edges

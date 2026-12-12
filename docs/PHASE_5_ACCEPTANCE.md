@@ -2,7 +2,8 @@
 
 Phase 5 is implemented for a bounded Python/pytest static analysis slice.
 Phase 5 technical acceptance passed for this slice. Human review is pending.
-Earlier phase regression was NOT_RUN at the user's request.
+The subsequent full backend acceptance run passed all 148 tests on the
+disposable Neo4j instance, including earlier-phase regression.
 
 M1 discovers default pytest filenames and parses definitions without importing
 repository modules. File content hashes and source ranges accompany the records.

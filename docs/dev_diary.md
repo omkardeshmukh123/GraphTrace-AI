@@ -686,3 +686,26 @@ _Scope_: Complete overhaul of visual aesthetics, topology canvas rendering, clic
   - KPI counters show 1 SYSTEM, 5 COMPONENTS, 4 SERVICES, 10 TECHNOLOGIES, 8 INTER-SERVICE CALLS.
   - Interactive Topology Radar canvas renders with live particle traffic and orbital nodes.
   - Component Catalog, Services Directory, and Inter-Service Traffic tabs render correctly.
+
+## Phase 6 closeout — 2026-12-12
+
+Checkpoint e39df39 was pushed to origin/main before closeout work.
+
+Implemented Markdown ATX and Setext headings, relative source-file links, basic
+reStructuredText sections, and Python docstrings. Documentation records retain
+source paths, ranges, and content hashes. Duplicate anchor collisions are
+resolved deterministically. Unmapped and ambiguous references remain visible.
+
+Class and file documentation queries follow bounded ownership. Requirement
+queries use explicit implementation mappings. The Docs screen provides search,
+entity filters, paginated results, source previews, and graph navigation.
+CloudScale demo documentation was refreshed in place.
+
+Observed validation passed all 148 backend tests with zero skips on disposable
+Neo4j Community 5.26.0. Frontend build and lint passed with existing warnings.
+Headless Chrome verified the running CloudScale Docs and Tests views, requirement
+filters, source evidence, graph links, and mobile layout. Diff checks passed.
+
+Supported-format limits and pending human review are recorded in
+PHASE_6_ACCEPTANCE.md. Semantic retrieval remains Phase 7 work.
+

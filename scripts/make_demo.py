@@ -449,6 +449,9 @@ def sample_ecommerce_graph() -> ArtifactGraph:
 def with_sample_documents(graph: ArtifactGraph) -> ArtifactGraph:
     sample = Path(__file__).resolve().parents[1] / "sample_project"
     nodes = [node.model_copy(deep=True) for node in graph.nodes if node.type != "SECTION"]
+    for node in nodes:
+        if node.id == graph.project_id:
+            node.properties["documentation_analysis"] = "static"
     retained_ids = {node.id for node in nodes}
     edges = [edge for edge in graph.relationships if edge.source in retained_ids and edge.target in retained_ids]
     doc_nodes, doc_edges = document_artifacts(graph.project_id, sample, nodes)

@@ -99,6 +99,39 @@ def test_requirement_documents_exclude_unrelated_sections(tmp_path):
     assert len(result["documents"]) == 1
 
 
+def test_setext_and_relative_source_links(tmp_path):
+    (tmp_path / "app.py").write_text("def login(): pass\n", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text(
+        "Login\n=====\nSee [implementation](../app.py).\n\nNotes\n-----\nText\n", encoding="utf-8")
+    graph = parse_project(project_id="relative", repository_root=tmp_path, requirements_text=None)
+    sections = [node for node in graph.nodes if node.type == "SECTION"]
+    assert [node.name for node in sections] == ["Login", "Notes"]
+    source = next(node for node in graph.nodes if node.properties.get("reference") == "app.py")
+    assert any(edge.source == source.id and edge.type == "DOCUMENTED_BY" for edge in graph.relationships)
+
+
+def test_class_document_lookup_traverses_only_owned_code(tmp_path):
+    from backend.app.graph.document_queries import documentation
+    (tmp_path / "app.py").write_text("class Service:\n    def login(self): pass\n", encoding="utf-8")
+    (tmp_path / "guide.md").write_text("# Login\n`app.py::Service.login`\n", encoding="utf-8")
+    graph = parse_project(project_id="class-docs", repository_root=tmp_path, requirements_text=None)
+    owner = next(node for node in graph.nodes if node.properties.get("reference") == "app.py::Service")
+    assert documentation(graph, owner.id)["status"] == "mapped"
+
+
+def test_python_docstrings_and_rst_sections(tmp_path):
+    (tmp_path / "app.py").write_text('def login():\n    """Authenticate a user."""\n    pass\n', encoding="utf-8")
+    (tmp_path / "guide.rst").write_text("Authentication\n==============\nSee `app.py::login`.\n", encoding="utf-8")
+    graph = parse_project(project_id="source-docs", repository_root=tmp_path, requirements_text=None)
+    sections = [node for node in graph.nodes if node.type == "SECTION"]
+    assert {node.name for node in sections} == {"Authentication", "login"}
+    docstring = next(node for node in sections if node.name == "login")
+    assert docstring.properties["line_start"] == 2
+    assert docstring.properties["text"] == "Authenticate a user."
+    assert any(edge.type == "DESCRIBES" and edge.source == docstring.id for edge in graph.relationships)
+
+
 def test_live_document_sections_and_evidence_round_trip(tmp_path, monkeypatch):
     import os
     from uuid import uuid4
