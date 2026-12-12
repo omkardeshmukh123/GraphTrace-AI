@@ -39,10 +39,12 @@ export default function GraphExplorer() {
   useEffect(() => {
     if (!projectId) return;
     const nodeType = searchParams.get('nodeType');
+    const focusedId = searchParams.get('nodeId');
     api.getGraph(projectId, nodeType ? { nodeTypes: [nodeType] } : undefined)
       .then((data) => {
         setGraphData(data);
         setActiveTypes(new Set(data.nodes.map((n) => n.type)));
+        setSelectedNode(data.nodes.find((node) => node.id === focusedId) ?? null);
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));

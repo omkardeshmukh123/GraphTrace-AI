@@ -78,13 +78,13 @@ Upload project.zip + optional SRS.md + mappings.json
               ↓ POST /projects/analyze
 M3 FastAPI (backend/app/main.py)
               ↓ calls plugin
-M1 Parser Plugin (backend/app/parsers/pipeline.py)
+M1 Parser Plugin (backend/artifact_intelligence/pipeline.py)
               ↓ uses
 M1 ArtifactAnalyzer (backend/artifact_intelligence/)
               ↓ produces
 ArtifactGraph (backend/app/models.py)  ← shared contract
               ↓
-M2 Graph Writer Plugin (backend/app/graph/builder.py)
+M2 Graph Writer Plugin (backend/knowledge_graph/graph_writer.py)
               ↓ writes to
 Neo4j AuraDB
               ↓ queried by
@@ -95,8 +95,8 @@ REST API → M4 Frontend (Phase 1+)
 
 **Key integration points:**
 - `backend/app/models.py` → single source of truth for the `ArtifactGraph` contract
-- `backend/app/parsers/pipeline.py` → M1 implements M3's parser plugin interface
-- `backend/app/graph/builder.py` → M2 implements M3's Neo4j writer plugin interface
+- `backend/artifact_intelligence/pipeline.py` → M1 parser plugin
+- `backend/knowledge_graph/graph_writer.py` → M2 primary Neo4j writer plugin
 - `docs/INTEGRATION.md` → detailed interface contract and checklist
 
 ---
@@ -163,14 +163,12 @@ cd frontend && npm run dev
 # M1→M3 integration tests (no Neo4j required)
 .\backend\venv\Scripts\python -m pytest backend/tests/test_parser_plugin.py -v
 
-# All tests without Neo4j
-.\backend\venv\Scripts\python -m pytest backend/tests/test_m1_parsers.py backend/tests/test_parser_plugin.py -v
-
-# All tests (needs Neo4j .env for M2/M3 tests)
-.\backend\venv\Scripts\python -m pytest -v
+# Offline regression (live primary tests skip when no disposable database is configured)
+.\backend\venv\Scripts\python.exe -m pytest backend/tests --ignore=backend/tests/test_m2_graph.py -v -p no:cacheprovider
 ```
 
-**Current status: 45/45 tests passing ✅** (M1 unit + M1→M3 integration)
+See [Phase 4 acceptance and Phase 5 handoff](docs/PHASE_4_ACCEPTANCE.md) for the
+live Neo4j command, the browser workflow, and the current acceptance status.
 
 ---
 
@@ -196,7 +194,7 @@ cd frontend && npm run dev
 
 | Member | Layer | Responsibility |
 |--------|-------|---------------|
-| **M1** | Artifact Intelligence | `backend/artifact_intelligence/` + `backend/app/parsers/pipeline.py` |
-| **M2** | Knowledge Graph Engine | `backend/knowledge_graph/` + `backend/app/graph/builder.py` |
+| **M1** | Artifact Intelligence | `backend/artifact_intelligence/` |
+| **M2** | Knowledge Graph Engine | `backend/knowledge_graph/` |
 | **M3** | FastAPI Backend | `backend/app/` (main, routes, queries, store, models) |
 | **M4** | Frontend & Visualization | React dashboard (Phase 1+) |

@@ -134,6 +134,14 @@ export interface TechStackView {
 /* ── Endpoints ── */
 
 export const api = {
+  getDocumentation: (projectId: string, entityId = '', offset = 0) =>
+    req<{ documents: GraphNode[]; sections: GraphNode[]; relationships: GraphEdge[];
+      evidence_paths: string[][]; status: string; total: number; has_more: boolean }>(
+      `/projects/${projectId}/documentation?offset=${offset}${entityId ? `&entity_id=${encodeURIComponent(entityId)}` : ''}`),
+  getTests: (projectId: string) => req<{ files: GraphNode[]; cases: GraphNode[] }>(`/projects/${projectId}/tests`),
+  getTestsForEntity: (projectId: string, entityId: string) =>
+    req<{ status: string; tests: GraphNode[]; relationships: GraphEdge[]; evidence_paths: string[][]; note: string }>(
+      `/projects/${projectId}/tests?entity_id=${encodeURIComponent(entityId)}`),
   health: () => req<{ status: string; store: string; parser_configured: boolean }>('/health'),
 
   listProjects: () => req<ProjectSummary[]>('/projects'),

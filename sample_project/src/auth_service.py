@@ -1,20 +1,24 @@
 """Auth service — handles JWT-based authentication."""
 
 import hashlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.user_repository import UserRepository
 
 
 class AuthService:
     """Manages user login, logout, and token verification."""
 
-    def __init__(self, user_repository, jwt_service):
+    def __init__(self, user_repository: "UserRepository", jwt_service):
         self.user_repository = user_repository
         self.jwt_service = jwt_service
 
     def login(self, username: str, password: str) -> str:
         user = self.user_repository.find_by_username(username)
-        if not user or not self.verify_password(password, user.password_hash):
+        if not user or not self.verify_password(password, user["password_hash"]):
             raise ValueError("Invalid credentials")
-        return self.jwt_service.generate_token(user.id)
+        return self.jwt_service.generate_token(user["id"])
 
     def logout(self, token: str) -> None:
         self.jwt_service.invalidate_token(token)

@@ -29,7 +29,10 @@ CloudScale E-Commerce is structured as a modular tiered service architecture:
   - `CheckoutFlow` (`frontend/checkout_flow.js`) — Multi-step checkout state machine.
   - `AuthContext` (`frontend/auth_context.js`) — Session persistence and authentication context.
 - **Test Suite** (`tests/`):
-  - `test_auth.py`, `test_orders.py`, `test_inventory.py` covering core business flows.
+  - Authentication, orders, inventory, and user repository tests.
+  - GraphTrace maps direct references in `test_user_repository.py`, such as
+    `test_email_validation`. Its fixture-injected lookup and creation tests run
+    in pytest and appear as unmapped in GraphTrace's static analysis.
 
 ## Traceability & Requirements (SRS)
 
@@ -51,7 +54,7 @@ All functional modules are explicitly linked to requirements specified in `requi
    ```
 2. Run test suite:
    ```bash
-   pytest tests/
+   python -m pytest tests/
    ```
 3. Start backend service:
    ```bash

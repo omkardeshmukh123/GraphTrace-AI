@@ -245,6 +245,8 @@ class ArchitectureParser:
             key = (r.source, r.type, r.target)
             if key not in seen_rels and r.source != r.target:
                 seen_rels.add(key)
+                if r.type == ArchRelType.COMMUNICATES_WITH:
+                    r.properties.setdefault("provenance", "architecture_heuristic")
                 unique_rels.append(r)
 
         print(

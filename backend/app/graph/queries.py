@@ -1,6 +1,7 @@
 """Bounded graph traversals shared by the local and Neo4j adapters."""
 
 from collections import deque
+from pathlib import PurePosixPath
 import re
 
 from backend.app.errors import AppError
@@ -8,7 +9,7 @@ from backend.app.models import (
     ARCH_TYPES, CODE_TYPES, DEPENDENCY_TYPES,
     ArchitectureStats, ArchitectureView, ArtifactGraph,
     ComponentDependencyView, ComponentSummary, DependencyView, GraphView,
-    Node, PathView, Relationship, RequirementSummary, TechItem,
+    Node, PathView, Relationship, RequirementSummary, TechItem, make_node_id,
     TechStackView, TraceabilityView,
 )
 
@@ -120,12 +121,39 @@ def traceability(graph: ArtifactGraph, requirement_id: str, max_depth: int) -> T
         while path[-1] != requirement_id:
             path.append(parents[path[-1]][0])
         paths.append(list(reversed(path)))
+    evidence_ids = set(distances)
+    evidence_edges = {(edge.source, edge.type, edge.target): edge for edge in mappings + context
+                      if edge.source in distances and edge.target in distances}
+    if mappings:
+        nodes = {node.id: node.type for node in graph.nodes}
+        ownership = adjacency([
+            edge for edge in context
+            if edge.type == "CONTAINS" and nodes[edge.source] in CODE_TYPES | {"COMPONENT", "SERVICE"}
+            and nodes[edge.target] in CODE_TYPES | {"SERVICE"}
+        ], {"CONTAINS"}, reverse=True)
+        for mapping in mappings:
+            ancestors, chain, ownership_limited = traverse(mapping.target, ownership, max_depth - 1)
+            limited = limited or ownership_limited
+            for component in ancestors:
+                if nodes[component] != "COMPONENT":
+                    continue
+                path = [requirement_id, component]
+                derived = Relationship(source=requirement_id, target=component, type="DEPENDS_ON",
+                                       properties={"provenance": "derived_from_code_mapping"})
+                evidence_edges.setdefault((derived.source, derived.type, derived.target), derived)
+                current = component
+                while current != mapping.target:
+                    current, edge = chain[current]
+                    path.append(current)
+                    evidence_edges.setdefault((edge.source, edge.type, edge.target), edge)
+                paths.append(path)
+                evidence_ids.update(path)
     return TraceabilityView(
         project_id=graph.project_id, requirement=requirement,
         mapping_status="mapped" if mappings else "unmapped",
         implementation_ids=[edge.target for edge in mappings], evidence_paths=paths,
-        nodes=[node for node in graph.nodes if node.id in distances],
-        relationships=[edge for edge in mappings + context if edge.source in distances and edge.target in distances],
+        nodes=[node for node in graph.nodes if node.id in evidence_ids],
+        relationships=list(evidence_edges.values()),
         depth_limited=limited,
     )
 
@@ -139,8 +167,9 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
     dynamically synthesizes architectural entities and relationships from code files, packages,
     and documentation.
     """
-    has_components = any(n.type == "COMPONENT" for n in graph.nodes)
-    if has_components:
+    file_nodes = [node for node in graph.nodes if node.type == "FILE"]
+    pkg_nodes = [node for node in graph.nodes if node.type == "PACKAGE"]
+    if any(node.type == "COMPONENT" for node in graph.nodes) or not (file_nodes or pkg_nodes):
         return graph
 
     project_id = graph.project_id
@@ -156,14 +185,12 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
     seen_rel_keys = {(r.source, r.type, r.target) for r in new_rels}
 
     # 1. System entity
-    system_id = f"system:{project_id}"
+    system_id = make_node_id(project_id, "SYSTEM", "legacy")
     if system_id not in seen_ids:
         new_nodes.append(Node(id=system_id, type="SYSTEM", name=project_name, properties={"project_id": project_id, "description": system_desc}))
         seen_ids.add(system_id)
 
     # 2. Gather paths
-    file_nodes = [n for n in graph.nodes if n.type == "FILE"]
-    pkg_nodes = [n for n in graph.nodes if n.type == "PACKAGE"]
     all_paths = [str(f.properties.get("path") or f.properties.get("file_path") or f.name).replace("\\", "/") for f in file_nodes]
     pkg_paths = [str(p.properties.get("path") or p.name).replace("\\", "/") for p in pkg_nodes]
     combined_paths = all_paths + pkg_paths
@@ -206,7 +233,7 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
 
     comp_ids: dict[str, str] = {}
     for c_key, c_name, c_cat, c_folder in components_def:
-        comp_id = f"component:{project_id}:{c_key}"
+        comp_id = make_node_id(project_id, "COMPONENT", f"legacy:{c_key}")
         comp_ids[c_key] = comp_id
         if comp_id not in seen_ids:
             new_nodes.append(Node(id=comp_id, type="COMPONENT", name=c_name, properties={"folder": c_folder, "category": c_cat, "path": c_folder}))
@@ -216,6 +243,15 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
                 new_rels.append(Relationship(source=r_src, type=r_type, target=r_tgt))
                 seen_rel_keys.add((r_src, r_type, r_tgt))
 
+    for file, path in zip(file_nodes, all_paths):
+        parents = PurePosixPath(path).parents
+        candidates = [(len(PurePosixPath(folder).parts), comp_ids[key]) for key, _, _, folder in components_def
+                      if PurePosixPath(folder) in parents]
+        if candidates:
+            _, owner = max(candidates)
+            new_rels.append(Relationship(source=owner, target=file.id, type="CONTAINS",
+                                         properties={"path": path, "provenance": "directory_membership"}))
+
     # 4. Detect services
     service_ids: dict[str, str] = {}
     for p in all_paths:
@@ -224,7 +260,7 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
             fn_name = m.group(1)
             svc_key = fn_name.lower().replace("-", "_")
             if svc_key not in service_ids:
-                svc_id = f"service:{project_id}:{svc_key}"
+                svc_id = make_node_id(project_id, "SERVICE", f"legacy:{svc_key}")
                 service_ids[svc_key] = svc_id
                 svc_clean = fn_name.replace("-", " ").replace("_", " ").title() + " Service"
                 if svc_id not in seen_ids:
@@ -238,7 +274,7 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
         elif "client.ts" in p or "client.js" in p or "client.py" in p:
             svc_key = "supabase_client" if "supabase" in p else "api_client"
             if svc_key not in service_ids:
-                svc_id = f"service:{project_id}:{svc_key}"
+                svc_id = make_node_id(project_id, "SERVICE", f"legacy:{svc_key}")
                 service_ids[svc_key] = svc_id
                 svc_clean = "Supabase Client Gateway" if "supabase" in p else "API Client Gateway"
                 if svc_id not in seen_ids:
@@ -257,12 +293,6 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
             if s_key != c_k and (c_id, "COMMUNICATES_WITH", s_id) not in seen_rel_keys:
                 new_rels.append(Relationship(source=c_id, type="COMMUNICATES_WITH", target=s_id))
                 seen_rel_keys.add((c_id, "COMMUNICATES_WITH", s_id))
-
-    if "validate_key" in service_ids and "vault" in service_ids:
-        k = (service_ids["validate_key"], "COMMUNICATES_WITH", service_ids["vault"])
-        if k not in seen_rel_keys:
-            new_rels.append(Relationship(source=k[0], type="COMMUNICATES_WITH", target=k[2]))
-            seen_rel_keys.add(k)
 
     # Inter-component communications
     c_pairs = [
@@ -301,12 +331,12 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
         "openai": ("llm-api", ["integrations", "supabase"]),
         "go": ("language", ["supabase"]),
     }
-    for t in techs:
+    for t in sorted(techs):
         t_clean = t.strip()
         t_key = t_clean.lower()
         cat, aff = TECH_MAP.get(t_key, ("tool", []))
         safe_tech_name = re.sub(r"[^a-zA-Z0-9_]", "_", t_key)
-        tech_id = f"technology:{project_id}:{safe_tech_name}"
+        tech_id = make_node_id(project_id, "TECHNOLOGY", f"legacy:{safe_tech_name}")
         if tech_id not in seen_ids:
             new_nodes.append(Node(id=tech_id, type="TECHNOLOGY", name=t_clean, properties={"tech_name": t_key, "category": cat}))
             seen_ids.add(tech_id)
@@ -324,6 +354,10 @@ def ensure_architecture(graph: ArtifactGraph) -> ArtifactGraph:
                 new_rels.append(Relationship(source=k[0], type="USES", target=tech_id))
                 seen_rel_keys.add(k)
 
+    for edge in new_rels[len(graph.relationships):]:
+        edge.properties.setdefault("provenance", "architecture_heuristic")
+    for node in new_nodes[len(graph.nodes):]:
+        node.properties.setdefault("provenance", "architecture_heuristic")
     return ArtifactGraph(project_id=project_id, nodes=new_nodes, relationships=new_rels)
 
 
@@ -364,6 +398,12 @@ def components(graph: ArtifactGraph) -> list[ComponentSummary]:
     graph = ensure_architecture(graph)
     node_map = {n.id: n for n in graph.nodes}
     comp_nodes = [n for n in graph.nodes if n.type == "COMPONENT"]
+    members: dict[str, set[str]] = {}
+    for edge in graph.relationships:
+        if edge.type == "CONTAINS":
+            members.setdefault(edge.source, set()).add(edge.target)
+        elif edge.type == "PART_OF":
+            members.setdefault(edge.target, set()).add(edge.source)
 
     summaries = []
     for comp in comp_nodes:
@@ -386,11 +426,20 @@ def components(graph: ArtifactGraph) -> list[ComponentSummary]:
             if (r.source == comp.id and r.type == "CONTAINS" and node_map.get(r.target) and node_map[r.target].type == "SERVICE")
             or (r.target == comp.id and r.type == "PART_OF" and node_map.get(r.source) and node_map[r.source].type == "SERVICE")
         )
-        file_count = sum(
-            1 for r in graph.relationships
-            if (r.source == comp.id and r.type == "CONTAINS" and node_map.get(r.target) and node_map[r.target].type in CODE_TYPES)
-            or (r.target == comp.id and r.type == "PART_OF" and node_map.get(r.source) and node_map[r.source].type in CODE_TYPES)
-        )
+        files = set()
+        visited = {comp.id}
+        pending = list(members.get(comp.id, ()))
+        while pending:
+            member_id = pending.pop()
+            if member_id in visited:
+                continue
+            visited.add(member_id)
+            member = node_map[member_id]
+            if member.type in {"FILE", "TEST_FILE"}:
+                path = member.properties.get("path") or member.properties.get("reference")
+                files.add(("path", path.replace("\\", "/")) if isinstance(path, str) else ("id", member_id))
+            elif member.type in {"PACKAGE", "MODULE", "SERVICE"}:
+                pending.extend(members.get(member_id, ()))
 
         category = str(comp.properties.get("category", "component"))
         folder = comp.properties.get("folder") or comp.properties.get("path")
@@ -404,7 +453,7 @@ def components(graph: ArtifactGraph) -> list[ComponentSummary]:
                 technologies=sorted(list(set(techs))),
                 exposes=sorted(list(set(exposes))),
                 service_count=service_count,
-                file_count=file_count,
+                file_count=len(files),
             )
         )
 

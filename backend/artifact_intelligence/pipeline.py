@@ -23,7 +23,9 @@ Called by M3's plugin system via backend/app/config.py:
 """
 
 import re
-from pathlib import Path
+from .documentation import document_artifacts
+from .test_intelligence import test_artifacts
+from pathlib import Path, PurePosixPath
 
 from backend.app.models import ArtifactGraph, Node, Relationship, make_node_id
 
@@ -52,6 +54,7 @@ _ENTITY_TYPE_MAP: dict[str, str] = {
 _REL_TYPE_MAP: dict[str, str] = {
     M1RelType.CONTAINS:   "CONTAINS",
     M1RelType.DEFINES:    "CONTAINS",    # FILE defines CLASS → CONTAINS in M3
+    M1RelType.CALLS:      "CALLS",
     M1RelType.HAS_README: "DOCUMENTED_BY",
     # Phase 4 — Architecture Intelligence
     ArchRelType.CONTAINS:          "CONTAINS",
@@ -113,10 +116,9 @@ def parse_project(
         if entity.type == EntityType.REPOSITORY:
             m3_id = project_id
         elif entity.type in ARCH_ENTITY_TYPES:
-            # Architecture entities: use their existing stable ID directly as reference
-            # IDs are already stable strings like "component:proj:backend"
-            # Convert via make_node_id using entity.id as reference
-            m3_id = make_node_id(project_id, node_type, entity.id)
+            # M1's inventory ID is unique to each scan; only its local key is stable.
+            local_key = "system" if entity.type == ArchEntityType.SYSTEM else entity.id.split(":", 2)[2]
+            m3_id = make_node_id(project_id, node_type, local_key)
         else:
             # Build a stable reference string for uuid5 (normalized with forward slashes)
             rel_path = str(entity.properties.get("relative_path") or entity.properties.get("file_path") or entity.name).replace("\\", "/")
@@ -147,11 +149,14 @@ def parse_project(
             props["is_method"] = entity.properties["is_method"]
         if entity.properties.get("parent_class"):
             props["parent_class"] = entity.properties["parent_class"]
+        for location in ("line_start", "line_end"):
+            if entity.properties.get(location) is not None:
+                props[location] = entity.properties[location]
         # Phase 4 arch-specific properties
         if entity.type in ARCH_ENTITY_TYPES:
             for arch_prop in ("category", "folder", "service_name", "tech_name",
                               "image", "ports", "route_files", "route_file_count",
-                              "sub_folders", "arch_type"):
+                              "sub_folders", "arch_type", "source_file"):
                 if entity.properties.get(arch_prop) is not None:
                     props[arch_prop] = entity.properties[arch_prop]
         # reference field used by manual mappings (e.g. auth.py::AuthService.login)
@@ -166,6 +171,7 @@ def parse_project(
             props["reference"] = str(entity.properties.get("relative_path") or entity.properties.get("file_path") or entity.name).replace("\\", "/")
         if entity.type == EntityType.REPOSITORY:
             props["source"] = "repository"
+            props["test_analysis"] = "pytest_static"
 
         m3_nodes.append(Node(
             id=m3_id,
@@ -215,7 +221,14 @@ def parse_project(
             source=m3_source,
             target=m3_target,
             type=m3_type,
+            properties=rel.properties,
         ))
+
+    for relationship in _architecture_file_links(m3_nodes):
+        key = (relationship.source, relationship.type, relationship.target)
+        if key not in seen_rels:
+            seen_rels.add(key)
+            m3_relationships.append(relationship)
 
     # ── Step 5: Parse requirements from Markdown SRS ──────────────────────────
     if requirements_text:
@@ -224,6 +237,13 @@ def parse_project(
         )
         m3_nodes.extend(req_nodes)
         m3_relationships.extend(req_rels)
+
+    test_nodes, test_edges = test_artifacts(project_id, repository_root, m1_data.metadata["test_discovery"], m3_nodes)
+    m3_nodes.extend(test_nodes)
+    m3_relationships.extend(test_edges)
+    doc_nodes, doc_edges = document_artifacts(project_id, repository_root, m3_nodes)
+    m3_nodes.extend(doc_nodes)
+    m3_relationships.extend(doc_edges)
 
     # ── Step 6: Deduplicate node IDs ─────────────────────────────────────────
     seen_ids: set[str] = set()
@@ -241,6 +261,34 @@ def parse_project(
         nodes=unique_nodes,
         relationships=m3_relationships,
     )
+
+
+def _architecture_file_links(nodes: list[Node]):
+    """Connect source files to their closest detected component and source service."""
+    components: dict[PurePosixPath, list[str]] = {}
+    services: dict[str, list[str]] = {}
+    for node in nodes:
+        folder = node.properties.get("folder")
+        source_file = node.properties.get("source_file")
+        if node.type == "COMPONENT" and isinstance(folder, str):
+            components.setdefault(PurePosixPath(folder), []).append(node.id)
+        if node.type == "SERVICE" and isinstance(source_file, str):
+            services.setdefault(source_file, []).append(node.id)
+
+    for node in nodes:
+        path = node.properties.get("path")
+        if node.type != "FILE" or not isinstance(path, str):
+            continue
+        for parent in PurePosixPath(path).parents:
+            owners = components.get(parent)
+            if owners:
+                if len(owners) == 1:
+                    yield Relationship(source=owners[0], target=node.id, type="CONTAINS",
+                                       properties={"path": path, "provenance": "directory_membership"})
+                break
+        for service_id in services.get(path, []):
+            yield Relationship(source=service_id, target=node.id, type="CONTAINS",
+                               properties={"path": path, "provenance": "source_file"})
 
 
 # ─── Requirements Markdown Parser ────────────────────────────────────────────

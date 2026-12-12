@@ -1,6 +1,13 @@
 import io
 import json
+import os
 import stat
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
+from threading import Barrier
+from urllib.parse import urlsplit
+from uuid import uuid4
 from zipfile import ZipFile, ZipInfo
 
 import pytest
@@ -23,6 +30,20 @@ def settings(tmp_path):
 def client(settings):
     with TestClient(create_app(settings)) as active:
         yield active
+
+
+@pytest.fixture
+def phase4_neo4j_settings(tmp_path):
+    uri = os.environ.get("GRAPHTRACE_PHASE4_NEO4J_URI")
+    if not uri:
+        pytest.skip("Needs an explicitly configured disposable Neo4j instance")
+    parsed_uri = urlsplit(uri)
+    assert parsed_uri.scheme == "bolt" and parsed_uri.hostname in {"127.0.0.1", "::1", "localhost"}
+    return Settings(
+        _env_file=None, store="neo4j", data_dir=tmp_path, neo4j_uri=uri,
+        neo4j_username="neo4j", neo4j_password=os.environ.get("GRAPHTRACE_PHASE4_NEO4J_PASSWORD", ""),
+        neo4j_database="neo4j", graph_writer="backend.knowledge_graph.graph_writer:write_graph",
+    )
 
 
 @pytest.fixture
@@ -186,6 +207,114 @@ def test_upload_parser_mapping_and_cleanup(integrated, settings):
     assert trace["implementation_ids"] == ["login"]
     assert trace["relationships"][0]["properties"]["provenance"] == "manual"
     assert list((settings.data_dir / "uploads").iterdir()) == []
+
+
+@pytest.mark.parametrize("store_mode", ["local", "neo4j"])
+def test_uploaded_sample_dependency_preserves_source_evidence(settings, store_mode, request):
+    if store_mode == "neo4j":
+        settings = request.getfixturevalue("phase4_neo4j_settings")
+    sample = Path(__file__).resolve().parents[2] / "sample_project"
+    entries = [(path.relative_to(sample).as_posix(), path.read_bytes())
+               for path in sorted(sample.rglob("*")) if path.is_file()
+               and "__pycache__" not in path.parts]
+    settings.parser = "backend.artifact_intelligence.pipeline:parse_project"
+    with TestClient(create_app(settings)) as active, ExitStack() as cleanup:
+        response = active.post("/projects/analyze", files={
+            "repository": ("sample.zip", zip_bytes(entries)),
+            "requirements": ("requirements.md", (sample / "requirements.md").read_bytes()),
+            "mappings": ("mappings.json", (sample / "mappings.json").read_bytes()),
+        })
+        assert response.status_code == 201, response.text
+        project = f"/projects/{response.json()['id']}"
+        cleanup.callback(active.delete, project)
+        graph = active.get(f"{project}/graph").json()
+        assert active.post("/projects/import", json=graph).status_code == 409
+        assert active.get(f"{project}/graph").json() == graph
+        nodes = {node["properties"].get("reference"): node for node in graph["nodes"]}
+        login = nodes["src/auth_service.py::AuthService.login"]
+        lookup = nodes["src/user_repository.py::UserRepository.find_by_username"]
+        response = active.get(f"{project}/dependencies/{login['id']}", params={"max_depth": 1})
+        trace = active.get(f"{project}/traceability/{nodes['REQ-001']['id']}").json()
+        component = next(node for node in graph["nodes"] if node["type"] == "COMPONENT"
+                         and node["properties"].get("folder") == "src")
+        components = active.get(f"{project}/components").json()
+
+    assert response.status_code == 200, response.text
+    dependency = response.json()
+    assert dependency["distances"].get(lookup["id"]) == 1
+    assert all(node["properties"].get("path") not in {
+        "src/order_service.py", "src/inventory_service.py",
+    } for node in dependency["nodes"])
+    edge = next(edge for edge in dependency["relationships"]
+                if edge["source"] == login["id"] and edge["target"] == lookup["id"])
+    assert edge["type"] == "CALLS"
+    evidence = edge["properties"]
+    source = (sample / evidence["path"]).read_text(encoding="utf-8").splitlines()
+    assert "self.user_repository.find_by_username(username)" in source[evidence["line_start"] - 1]
+    assert login["properties"]["line_start"] < evidence["line_start"] <= login["properties"]["line_end"]
+    assert trace["implementation_ids"] == [login["id"]]
+    architecture_path = next(path for path in trace["evidence_paths"] if component["id"] in path)
+    assert architecture_path[0:2] == [nodes["REQ-001"]["id"], component["id"]]
+    assert architecture_path[-1] == login["id"]
+    directed_edges = {(edge["source"], edge["target"]) for edge in trace["relationships"]}
+    assert all(pair in directed_edges for pair in zip(architecture_path, architecture_path[1:]))
+    assert nodes["src/order_service.py"]["id"] not in {node["id"] for node in trace["nodes"]}
+    summary = next(item for item in components if item["id"] == component["id"])
+    assert summary["file_count"] == sum(name.startswith("src/") for name, _ in entries if name.endswith(".py"))
+
+
+def test_phase4_neo4j_rollback_and_legacy_read(phase4_neo4j_settings, monkeypatch):
+    from backend.knowledge_graph import graph_writer
+
+    project_id = f"phase4-{uuid4().hex}"
+    graph = {
+        "project_id": project_id,
+        "nodes": [
+            {"id": project_id, "type": "PROJECT", "name": "Legacy"},
+            {"id": "app", "type": "FILE", "name": "app.py", "properties": {"path": "backend/app.py"}},
+        ],
+        "relationships": [{"source": project_id, "target": "app", "type": "CONTAINS"}],
+    }
+    original_write = graph_writer._create_relationships_batch
+
+    def fail_after_writes(tx, relationships, project_id):
+        original_write(tx, relationships, project_id)
+        raise RuntimeError("Intentional rollback after graph writes")
+
+    app = create_app(phase4_neo4j_settings)
+    path = f"/projects/{project_id}"
+    with TestClient(app, raise_server_exceptions=False) as active, ExitStack() as cleanup:
+        cleanup.callback(active.delete, path)
+        with monkeypatch.context() as patch:
+            patch.setattr(graph_writer, "_create_relationships_batch", fail_after_writes)
+            assert active.post("/projects/import", json=graph).status_code == 500
+        assert active.get(f"{path}/graph").status_code == 404
+        assert active.post("/projects/import", json=graph).status_code == 201
+        before = app.state.store.get(project_id)
+        assert active.get(f"{path}/architecture").json()["stats"]["total_components"] == 1
+        assert app.state.store.get(project_id) == before
+
+
+def test_phase4_neo4j_concurrent_duplicate_import_is_a_conflict(phase4_neo4j_settings, monkeypatch):
+    from backend.knowledge_graph import graph_writer
+
+    project_id = f"phase4-{uuid4().hex}"
+    graph = {"project_id": project_id, "nodes": [{"id": project_id, "type": "PROJECT", "name": "Concurrent"}]}
+    original_create = graph_writer._create_node
+    both_checked = Barrier(2, timeout=10)
+
+    def create_together(tx, node, project_id):
+        # Synchronize after both transactions have passed the initial existence check.
+        both_checked.wait()
+        return original_create(tx, node, project_id)
+
+    monkeypatch.setattr(graph_writer, "_create_node", create_together)
+    with TestClient(create_app(phase4_neo4j_settings)) as active, ExitStack() as cleanup:
+        cleanup.callback(active.delete, f"/projects/{project_id}")
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            responses = list(workers.map(lambda _: active.post("/projects/import", json=graph), range(2)))
+        assert sorted(response.status_code for response in responses) == [201, 409]
+        assert active.get(f"/projects/{project_id}").json()["node_count"] == 1
 
 
 @pytest.mark.parametrize("name", ["../escape.py", "/escape.py", "C:/escape.py", "folder\\escape.py", "CON.py", "folder/../escape.py", "folder./escape.py"])

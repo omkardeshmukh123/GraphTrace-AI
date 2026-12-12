@@ -19,6 +19,7 @@ from .readme_parser import ReadmeParser
 from .code_parser import CodeParser
 from .architecture_parser import ArchitectureParser
 from .models import ArtifactData, Entity, Relationship, EntityType, RelationshipType
+from .pytest_discovery import discover_pytest
 
 
 class ArtifactAnalyzer:
@@ -71,6 +72,7 @@ class ArtifactAnalyzer:
             "doc_file_count": len(inventory.doc_files),
             "config_file_count": len(inventory.config_files),
             "has_readme": inventory.readme_path is not None,
+            "test_discovery": discover_pytest(inventory),
         }
 
         # ── Step 1: README parser ──────────────────────────────────────────

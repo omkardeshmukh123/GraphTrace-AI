@@ -595,7 +595,7 @@ export default function Architecture() {
             </span>
           </div>
           <p className="page-subtitle">
-            Interactive microservice radar, inter-service API traffic, service boundaries & technology stacks
+            Repository topology, inferred connections, service boundaries and technologies
           </p>
         </div>
 
@@ -713,9 +713,9 @@ export default function Architecture() {
           </div>
           <div style={{ flex: 1 }}>
             <div className="arch-stat-val">{stats.total_communications}</div>
-            <div className="arch-stat-lbl">Inter-Service Calls</div>
+            <div className="arch-stat-lbl">Communication Links</div>
             <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600, marginTop: 4 }}>
-              Live Traffic Flow ↗
+              Browse Links ↗
             </div>
           </div>
         </div>
@@ -749,7 +749,7 @@ export default function Architecture() {
           className={`arch-tab-btn ${activeTab === 'calls' ? 'active' : ''}`}
           onClick={() => setActiveTab('calls')}
         >
-          <span>⚡</span> Inter-Service Traffic ({allCalls.length})
+          <span>⚡</span> Communication Links ({allCalls.length})
         </button>
         <button
           id="tab-techstack"
@@ -809,9 +809,9 @@ export default function Architecture() {
             <button
               className="arch-hud-btn"
               onClick={() => setShowParticles(!showParticles)}
-              title="Toggle Animated Particle Stream on Interservice Calls"
+              title="Toggle communication link animation"
             >
-              <span>⚡</span> {showParticles ? 'Traffic Flow: ON' : 'Traffic Flow: OFF'}
+              <span>⚡</span> {showParticles ? 'Link animation on' : 'Link animation off'}
             </button>
             <button
               className="arch-hud-btn"
@@ -1191,7 +1191,7 @@ export default function Architecture() {
         <div>
           <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-              Every active microservice, container, and code service with incoming/outgoing traffic links. Click any card to inspect.
+              Detected services, containers, and connections. Select a card to inspect it.
             </p>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Showing {filteredServices.length} of {allServices.length} services
@@ -1223,23 +1223,6 @@ export default function Architecture() {
                         ID: {String(svc.properties?.service_name ?? svc.name)}
                       </div>
                     </div>
-                    <span
-                      style={{
-                        fontSize: 10.5,
-                        fontWeight: 700,
-                        background: 'rgba(16, 185, 129, 0.15)',
-                        color: '#34d399',
-                        padding: '3px 8px',
-                        borderRadius: 999,
-                        border: '1px solid rgba(16, 185, 129, 0.3)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 5,
-                      }}
-                    >
-                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981' }} />
-                      ONLINE
-                    </span>
                   </div>
 
                   {/* Parent Component */}
@@ -1349,7 +1332,7 @@ export default function Architecture() {
         <div>
           <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <p style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-              Full cross-service call traffic matrix and communication bridges detected across code and containers.
+              Communication links inferred from repository structure or supplied in the graph.
             </p>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Showing {filteredCalls.length} communication paths
@@ -1400,7 +1383,7 @@ export default function Architecture() {
                   {/* Flow Arrow & Protocol */}
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 20px', minWidth: 200 }}>
                     <span style={{ fontSize: 10, fontWeight: 700, color: '#38bdf8', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 3 }}>
-                      HTTP / REST API
+                      {call.properties?.provenance === 'architecture_heuristic' ? 'Inferred' : 'Graph relationship'}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', width: '100%', gap: 4 }}>
                       <div style={{ height: 2, flex: 1, background: 'linear-gradient(90deg, rgba(56, 189, 248, 0.2), #38bdf8)' }} />
@@ -1588,12 +1571,18 @@ export default function Architecture() {
                 </div>
               ) : compDep ? (
                 <>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => navigate(`/projects/${projectId}/graph?nodeId=${encodeURIComponent(compDep.component.id)}`)}
+                  >
+                    View component and code in graph
+                  </button>
                   {/* OUTBOUND CALLS */}
                   <div className="glass-card" style={{ padding: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                       <span style={{ fontSize: 16 }}>⚡</span>
                       <h4 style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
-                        Outbound Service Calls ({compDep.calls.length})
+                        Outbound Communication Links ({compDep.calls.length})
                       </h4>
                     </div>
                     {compDep.calls.length === 0 ? (
@@ -2035,7 +2024,7 @@ export default function Architecture() {
                       {/* Arrow Flow */}
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                         <span style={{ fontSize: 11, fontWeight: 700, color: '#38bdf8' }}>
-                          HTTP / REST API CALL
+                          {selectedLink.properties?.provenance === 'architecture_heuristic' ? 'Inferred relationship' : 'Graph relationship'}
                         </span>
                         <div style={{ fontSize: 20, color: '#38bdf8' }}>↓</div>
                       </div>
@@ -2088,7 +2077,7 @@ export default function Architecture() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
                           <span style={{ color: 'var(--text-muted)' }}>Provenance:</span>
                           <span style={{ fontFamily: 'var(--font-mono)', color: '#fff' }}>
-                            {String(selectedLink.properties?.provenance ?? 'Static AST / Compose')}
+                            {String(selectedLink.properties?.provenance ?? 'Unspecified')}
                           </span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>

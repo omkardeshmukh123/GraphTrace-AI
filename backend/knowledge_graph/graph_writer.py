@@ -26,6 +26,8 @@ import json
 import logging
 from typing import Any
 
+from neo4j.exceptions import ConstraintError
+
 from backend.app.errors import AppError
 from backend.app.models import ArtifactGraph
 
@@ -38,10 +40,15 @@ _ALLOWED_REL_TYPES = {
     "DEPENDS_ON", "IMPLEMENTED_BY", "DOCUMENTED_BY", "USES", "PART_OF",
     # Phase 4 — Architecture Intelligence
     "COMMUNICATES_WITH", "EXPOSES", "TESTED_BY",
+    "REFERENCES", "DESCRIBES",
 }
 
 # Optional extra labels for richer Neo4j schema
 _EXTRA_LABELS: dict[str, str] = {
+    "SECTION": "Section",
+    "TEST_FILE": "TestFile",
+    "TEST_CLASS": "TestClass",
+    "TEST_CASE": "TestCase",
     # Phase 1 — code entities
     "FILE":        "File",
     "CLASS":       "Class",
@@ -72,7 +79,13 @@ def write_graph(*, graph: ArtifactGraph, driver, database: str) -> None:
     _ensure_schema(driver, database)
 
     with driver.session(database=database) as session:
-        session.execute_write(_write_transaction, graph)
+        try:
+            session.execute_write(_write_transaction, graph)
+        except ConstraintError as exc:
+            # A concurrent import can commit after the transaction's existence check.
+            if session.execute_read(_project_exists, graph.project_id):
+                raise AppError(409, "project_exists", "Project already exists. Use a new project ID.") from exc
+            raise
 
     logger.info(
         "Wrote project %s: %d nodes, %d relationships",
@@ -94,6 +107,14 @@ def _ensure_schema(driver, database: str) -> None:
         )
 
 
+def _project_exists(tx, project_id: str) -> bool:
+    existing = tx.run(
+        "MATCH (n:Entity {project_id: $project_id, id: $project_id}) RETURN count(n) AS cnt",
+        project_id=project_id,
+    ).single()
+    return bool(existing and existing["cnt"] > 0)
+
+
 def _write_transaction(tx, graph: ArtifactGraph) -> None:
     """
     All graph writes inside a single Neo4j transaction.
@@ -102,12 +123,7 @@ def _write_transaction(tx, graph: ArtifactGraph) -> None:
     project_id = graph.project_id
 
     # ── 1. Check for existing project (reject duplicates) ─────────────────
-    existing = tx.run(
-        "MATCH (n:Entity {project_id: $project_id, id: $project_id}) RETURN count(n) AS cnt",
-        project_id=project_id,
-    ).single()
-
-    if existing and existing["cnt"] > 0:
+    if _project_exists(tx, project_id):
         raise AppError(409, "project_exists", "Project already exists. Use a new project ID.")
 
     # ── 2. Find and create the PROJECT node first ──────────────────────────

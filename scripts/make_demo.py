@@ -11,11 +11,16 @@ Outputs:
     .data/graphs/graph-*.json           — pre-seeded graphs for LocalGraphStore
 """
 
+from argparse import ArgumentParser
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from backend.app.graph.store import LocalGraphStore
 from backend.app.models import ArtifactGraph, Node, Relationship
+from backend.artifact_intelligence.pytest_discovery import discover_pytest
+from backend.artifact_intelligence.test_intelligence import test_artifacts
+from backend.artifact_intelligence.documentation import document_artifacts
+from backend.artifact_intelligence.zip_handler import ArtifactInventory
 
 
 def demo_graph() -> ArtifactGraph:
@@ -438,13 +443,74 @@ def sample_ecommerce_graph() -> ArtifactGraph:
         for src, kind, tgt in triples
     ]
 
-    return ArtifactGraph(project_id="ecommerce-platform", nodes=nodes, relationships=edges)
+    return with_sample_documents(with_sample_tests(ArtifactGraph(project_id="ecommerce-platform", nodes=nodes, relationships=edges)))
+
+
+def with_sample_documents(graph: ArtifactGraph) -> ArtifactGraph:
+    sample = Path(__file__).resolve().parents[1] / "sample_project"
+    nodes = [node.model_copy(deep=True) for node in graph.nodes if node.type != "SECTION"]
+    retained_ids = {node.id for node in nodes}
+    edges = [edge for edge in graph.relationships if edge.source in retained_ids and edge.target in retained_ids]
+    doc_nodes, doc_edges = document_artifacts(graph.project_id, sample, nodes)
+    known = {(edge.source, edge.type, edge.target) for edge in edges}
+    edges.extend(edge for edge in doc_edges if (edge.source, edge.type, edge.target) not in known)
+    return ArtifactGraph(project_id=graph.project_id, nodes=nodes + doc_nodes, relationships=edges)
+
+
+def with_sample_tests(graph: ArtifactGraph) -> ArtifactGraph:
+    """Refresh test evidence while preserving the bundled graph's existing IDs."""
+    sample = Path(__file__).resolve().parents[1] / "sample_project"
+    inventory = ArtifactInventory(
+        project_id=graph.project_id, project_name="CloudScale E-Commerce Platform",
+        root_path=sample, code_files=list((sample / "tests").glob("*.py")),
+    )
+    nodes = [node for node in graph.nodes if node.type not in {"TEST_FILE", "TEST_CLASS", "TEST_CASE"}]
+    retained_ids = {node.id for node in nodes}
+    edges = [edge for edge in graph.relationships if edge.source in retained_ids and edge.target in retained_ids]
+    if "m-user-find-by-id" not in retained_ids and "class-user-repo" in retained_ids:
+        nodes.append(Node(id="m-user-find-by-id", type="METHOD", name="UserRepository.find_by_id", properties={
+            "reference": "src/user_repository.py::UserRepository.find_by_id", "path": "src/user_repository.py",
+        }))
+        edges.append(Relationship(source="class-user-repo", target="m-user-find-by-id", type="CONTAINS"))
+    test_nodes, test_edges = test_artifacts(graph.project_id, sample, discover_pytest(inventory), nodes)
+    if "pkg-tests" in retained_ids:
+        test_edges.extend(
+            Relationship(source="pkg-tests", target=node.id, type="CONTAINS")
+            for node in test_nodes if node.type == "TEST_FILE"
+        )
+    nodes = [
+        node.model_copy(update={"properties": {**node.properties, "test_analysis": "pytest_static"}})
+        if node.id == graph.project_id else node
+        for node in nodes
+    ]
+    return ArtifactGraph(project_id=graph.project_id, nodes=nodes + test_nodes, relationships=edges + test_edges)
 
 
 if __name__ == "__main__":
+    cli = ArgumentParser(description=__doc__)
+    cli.add_argument("--refresh-sample-tests", action="store_true",
+                     help="Refresh only test evidence in the bundled CloudScale project")
+    cli.add_argument("--refresh-sample-docs", action="store_true",
+                     help="Refresh Markdown section evidence in the bundled CloudScale project")
+    options = cli.parse_args()
     root = Path(__file__).resolve().parents[1]
     output_dir = root / ".data"
     output_dir.mkdir(exist_ok=True)
+    ecom_graph_path = output_dir / "sample_ecommerce_graph.json"
+    if options.refresh_sample_tests:
+        store = LocalGraphStore(output_dir)
+        graph = with_sample_tests(store.get("ecommerce-platform"))
+        store.update(graph)
+        ecom_graph_path.write_text(graph.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        print("Refreshed test evidence in ecommerce-platform.")
+        raise SystemExit(0)
+    if options.refresh_sample_docs:
+        store = LocalGraphStore(output_dir)
+        graph = with_sample_documents(store.get("ecommerce-platform"))
+        store.update(graph)
+        ecom_graph_path.write_text(graph.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        print("Refreshed documentation evidence in ecommerce-platform.")
+        raise SystemExit(0)
 
     # 1. Write demo graph JSON (for minimal fixture import)
     graph_path = output_dir / "demo_graph.json"
@@ -452,7 +518,6 @@ if __name__ == "__main__":
     print(f"Created {graph_path.relative_to(root)}")
 
     # 2. Write sample enterprise e-commerce graph JSON
-    ecom_graph_path = output_dir / "sample_ecommerce_graph.json"
     ecom_graph = sample_ecommerce_graph()
     ecom_graph_path.write_text(ecom_graph.model_dump_json(indent=2) + "\n", encoding="utf-8")
     print(f"Created {ecom_graph_path.relative_to(root)}")

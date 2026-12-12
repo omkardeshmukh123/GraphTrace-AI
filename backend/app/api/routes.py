@@ -17,6 +17,23 @@ Types = Annotated[list[RelationshipType] | None, Query()]
 Depth = Annotated[int, Query(ge=1, le=10)]
 
 
+@router.get("/projects/{project_id}/documentation", tags=["Documentation"])
+def documentation(project_id: Identifier, request: Request, entity_id: Identifier | None = None,
+                  offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=200)] = 200):
+    from backend.app.graph.document_queries import documentation as query
+    return query(request.app.state.store.get(project_id), entity_id, offset, limit)
+
+
+@router.get("/projects/{project_id}/tests", tags=["Tests"])
+def tests(project_id: Identifier, request: Request, entity_id: Identifier | None = None):
+    from backend.app.graph.test_queries import related_tests
+    graph = request.app.state.store.get(project_id)
+    if entity_id:
+        return related_tests(graph, entity_id)
+    return {"project_id": project_id, "files": [node for node in graph.nodes if node.type == "TEST_FILE"],
+            "cases": [node for node in graph.nodes if node.type == "TEST_CASE"]}
+
+
 @router.get("/health", tags=["Health"])
 def health(request: Request):
     return {"status": "ok", "store": request.app.state.settings.store,
@@ -67,7 +84,8 @@ def delete_project(project_id: Identifier, request: Request):
 def graph(project_id: Identifier, request: Request,
           node_type: Annotated[list[NodeType] | None, Query()] = None,
           relationship_type: Types = None, search: Annotated[str | None, Query(max_length=200)] = None):
-    return queries.filter_graph(request.app.state.store.get(project_id), node_type, relationship_type, search)
+    graph = queries.ensure_architecture(request.app.state.store.get(project_id))
+    return queries.filter_graph(graph, node_type, relationship_type, search)
 
 
 @router.get("/projects/{project_id}/dependencies/{node_id}", response_model=DependencyView, tags=["Dependencies"])
@@ -75,14 +93,16 @@ def dependencies(project_id: Identifier, node_id: Identifier, request: Request,
                  direction: Literal["upstream", "downstream"] = "downstream",
                  max_depth: Depth = 3, relationship_type: Types = None):
     """For A CALLS B: B is downstream of A; A is upstream of B. Root is included."""
-    return queries.dependencies(request.app.state.store.get(project_id), node_id, direction, max_depth, relationship_type)
+    graph = queries.ensure_architecture(request.app.state.store.get(project_id))
+    return queries.dependencies(graph, node_id, direction, max_depth, relationship_type)
 
 
 @router.get("/projects/{project_id}/paths", response_model=PathView, tags=["Dependencies"])
 def paths(project_id: Identifier, request: Request, source: Identifier, target: Identifier,
           max_depth: Depth = 6, directed: bool = True, relationship_type: Types = None):
     """Return one shortest path within max_depth. Empty paths are not proof of disconnection."""
-    return queries.shortest_path(request.app.state.store.get(project_id), source, target, max_depth, directed, relationship_type)
+    graph = queries.ensure_architecture(request.app.state.store.get(project_id))
+    return queries.shortest_path(graph, source, target, max_depth, directed, relationship_type)
 
 
 @router.get("/projects/{project_id}/requirements", response_model=list[RequirementSummary], tags=["Requirements"])
@@ -104,12 +124,7 @@ def get_architecture(project_id: Identifier, request: Request):
     All SYSTEM, COMPONENT, SERVICE, and TECHNOLOGY nodes, their interconnecting
     relationships, and aggregate architectural metrics.
     """
-    store = request.app.state.store
-    graph = store.get(project_id)
-    enriched = queries.ensure_architecture(graph)
-    if len(enriched.nodes) > len(graph.nodes):
-        store.update(enriched)
-    return queries.architecture(enriched)
+    return queries.architecture(request.app.state.store.get(project_id))
 
 
 @router.get("/projects/{project_id}/components", response_model=list[ComponentSummary], tags=["Architecture"])
@@ -118,12 +133,7 @@ def list_components(project_id: Identifier, request: Request):
     Lists all architectural components with layer categorization, folder paths,
     used technologies, exposed endpoints, and nested service/file counts.
     """
-    store = request.app.state.store
-    graph = store.get(project_id)
-    enriched = queries.ensure_architecture(graph)
-    if len(enriched.nodes) > len(graph.nodes):
-        store.update(enriched)
-    return queries.components(enriched)
+    return queries.components(request.app.state.store.get(project_id))
 
 
 @router.get("/projects/{project_id}/components/{component_id}/dependencies", response_model=ComponentDependencyView, tags=["Architecture"])
@@ -132,12 +142,7 @@ def get_component_dependencies(project_id: Identifier, component_id: Identifier,
     Drill-down dependency analysis for a single component:
     outgoing/incoming calls, used technologies, and exposed services.
     """
-    store = request.app.state.store
-    graph = store.get(project_id)
-    enriched = queries.ensure_architecture(graph)
-    if len(enriched.nodes) > len(graph.nodes):
-        store.update(enriched)
-    return queries.component_dependencies(enriched, component_id)
+    return queries.component_dependencies(request.app.state.store.get(project_id), component_id)
 
 
 @router.get("/projects/{project_id}/technologies", response_model=TechStackView, tags=["Architecture"])
@@ -146,10 +151,5 @@ def get_technologies(project_id: Identifier, request: Request):
     Returns the project's technology stack categorized by layer (web framework,
     database, utilities, etc.) and lists which components use each technology.
     """
-    store = request.app.state.store
-    graph = store.get(project_id)
-    enriched = queries.ensure_architecture(graph)
-    if len(enriched.nodes) > len(graph.nodes):
-        store.update(enriched)
-    return queries.tech_stack(enriched)
+    return queries.tech_stack(request.app.state.store.get(project_id))
 

@@ -1,0 +1,144 @@
+"""Phase 6 source extraction and explicit reference acceptance."""
+
+from backend.artifact_intelligence.pipeline import parse_project
+
+
+def test_markdown_sections_keep_source_ranges_and_exact_links(tmp_path):
+    (tmp_path / "app.py").write_text("def login(): pass\n", encoding="utf-8")
+    (tmp_path / "guide.md").write_text(
+        "# Guide\n\n## Login\nSee `app.py::login`.\n"
+        "\n## Login\nUnrelated text.\n"
+        "\n```python\n# Not a heading\n```\n", encoding="utf-8",
+    )
+    graph = parse_project(project_id="docs", repository_root=tmp_path, requirements_text=None)
+    sections = [node for node in graph.nodes if node.type == "SECTION"]
+    assert [(node.name, node.properties["anchor"], node.properties["line_start"]) for node in sections] == [
+        ("Guide", "guide", 1), ("Login", "login", 3), ("Login", "login-1", 6),
+    ]
+    login = next(node for node in graph.nodes if node.properties.get("reference") == "app.py::login")
+    links = [edge for edge in graph.relationships if edge.type == "REFERENCES" and edge.target == login.id]
+    assert len(links) == 1
+    assert links[0].properties["line_start"] == 4
+    assert links[0].properties["provenance"] == "explicit_reference"
+    assert links[0].source == sections[1].id
+    assert any(edge.type == "DOCUMENTED_BY" and edge.source == login.id and edge.target == sections[1].id
+               for edge in graph.relationships)
+    repeated = parse_project(project_id="docs", repository_root=tmp_path, requirements_text=None)
+    assert {node.id for node in sections} == {node.id for node in repeated.nodes if node.type == "SECTION"}
+
+
+def test_markdown_empty_unicode_and_code_fences(tmp_path):
+    (tmp_path / "empty.md").write_text("", encoding="utf-8")
+    (tmp_path / "guide.markdown").write_text("# Café\nText.\n~~~\n# Ignored\n~~~\n", encoding="utf-8")
+    graph = parse_project(project_id="unicode", repository_root=tmp_path, requirements_text=None)
+    docs = [node for node in graph.nodes if node.type == "DOCUMENT"]
+    assert {node.properties["path"] for node in docs} == {"empty.md", "guide.markdown"}
+    assert [node.name for node in graph.nodes if node.type == "SECTION"] == ["Café"]
+    assert not any(edge.type == "REFERENCES" for edge in graph.relationships)
+
+
+def test_deleted_reference_does_not_survive_a_fresh_snapshot(tmp_path):
+    source = tmp_path / "app.py"
+    source.write_text("def login(): pass\n", encoding="utf-8")
+    (tmp_path / "guide.md").write_text("# Login\n`app.py::login`\n", encoding="utf-8")
+    first = parse_project(project_id="changed", repository_root=tmp_path, requirements_text=None)
+    assert any(edge.type == "REFERENCES" for edge in first.relationships)
+    source.write_text("def logout(): pass\n", encoding="utf-8")
+    second = parse_project(project_id="changed", repository_root=tmp_path, requirements_text=None)
+    assert not any(edge.type == "REFERENCES" for edge in second.relationships)
+
+
+def test_documentation_api_round_trip_and_unknown_entity(tmp_path):
+    from fastapi.testclient import TestClient
+    from backend.app.config import Settings
+    from backend.app.main import create_app
+
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "app.py").write_text("def login(): pass\n", encoding="utf-8")
+    (root / "guide.md").write_text("# Authentication\nSee `app.py::login`.\n", encoding="utf-8")
+    graph = parse_project(project_id="docs-api", repository_root=root, requirements_text=None)
+    target = next(node for node in graph.nodes if node.properties.get("reference") == "app.py::login")
+    settings = Settings(_env_file=None, store="local", data_dir=tmp_path / "data")
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/projects/import", json=graph.model_dump()).status_code == 201
+        response = client.get("/projects/docs-api/documentation", params={"entity_id": target.id})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["status"] == "mapped"
+        assert [section["name"] for section in result["sections"]] == ["Authentication"]
+        assert client.get("/projects/docs-api/documentation?entity_id=missing").status_code == 404
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/projects/docs-api/documentation", params={"entity_id": target.id}).json() == result
+
+
+def test_colliding_heading_anchors_and_unresolved_references(tmp_path):
+    (tmp_path / "guide.md").write_text(
+        "# Login\n`missing.py::login`\n# Login\nText\n# Login-1\nText\n", encoding="utf-8",
+    )
+    graph = parse_project(project_id="anchors", repository_root=tmp_path, requirements_text=None)
+    sections = [node for node in graph.nodes if node.type == "SECTION"]
+    assert len(sections) == 3
+    assert len({node.properties["anchor"] for node in sections}) == 3
+    assert any(node.properties.get("unresolved_references") for node in sections)
+
+
+def test_requirement_documents_exclude_unrelated_sections(tmp_path):
+    from backend.app.analysis import apply_mappings
+    from backend.app.models import ManualMapping
+    from backend.app.graph.document_queries import documentation
+
+    (tmp_path / "app.py").write_text("def login(): pass\n", encoding="utf-8")
+    (tmp_path / "guide.md").write_text("# Login\n`app.py::login`\n# Unrelated\nOther notes.\n", encoding="utf-8")
+    graph = parse_project(project_id="requirement-docs", repository_root=tmp_path, requirements_text="## REQ-001: Login")
+    graph = apply_mappings(graph, [ManualMapping(requirement="REQ-001", implementation="app.py::login")])
+    requirement = next(node for node in graph.nodes if node.type == "REQUIREMENT")
+    result = documentation(graph, requirement.id, limit=1)
+    assert [section.name for section in result["sections"]] == ["Login"]
+    assert result["evidence_paths"][0][0] == requirement.id
+    assert len(result["documents"]) == 1
+
+
+def test_live_document_sections_and_evidence_round_trip(tmp_path, monkeypatch):
+    import os
+    from uuid import uuid4
+    import pytest
+    from fastapi.testclient import TestClient
+    from backend.app.config import Settings
+    from backend.app.main import create_app
+    from backend.knowledge_graph import graph_writer
+
+    uri = os.getenv("GRAPHTRACE_PHASE6_NEO4J_URI")
+    if not uri:
+        pytest.skip("Needs a disposable loopback Neo4j instance")
+    from urllib.parse import urlsplit
+    assert urlsplit(uri).hostname in {"localhost", "127.0.0.1", "::1"}
+    (tmp_path / "app.py").write_text("def login(): pass\n", encoding="utf-8")
+    (tmp_path / "guide.md").write_text("# Login\n`app.py::login`\n", encoding="utf-8")
+    graph = parse_project(project_id="phase6-" + uuid4().hex, repository_root=tmp_path, requirements_text=None)
+    target = next(node for node in graph.nodes if node.properties.get("reference") == "app.py::login")
+    settings = Settings(_env_file=None, store="neo4j", neo4j_uri=uri,
+                        neo4j_password="phase5-disposable",
+                        graph_writer="backend.knowledge_graph.graph_writer:write_graph")
+    prefix = f"/projects/{graph.project_id}"
+    original_write = graph_writer._create_relationships_batch
+
+    def fail_after_references(tx, relationships, project_id):
+        original_write(tx, relationships, project_id)
+        raise RuntimeError("Intentional documentation rollback")
+
+    try:
+        with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+            with monkeypatch.context() as patch:
+                patch.setattr(graph_writer, "_create_relationships_batch", fail_after_references)
+                assert client.post("/projects/import", json=graph.model_dump()).status_code == 500
+            assert client.get(prefix).status_code == 404
+            assert client.post("/projects/import", json=graph.model_dump()).status_code == 201
+            assert client.post("/projects/import", json=graph.model_dump()).status_code == 409
+        with TestClient(create_app(settings)) as client:
+            result = client.get(prefix + "/documentation", params={"entity_id": target.id}).json()
+            assert result["sections"][0]["properties"]["text"] == "# Login\n`app.py::login`"
+            assert result["relationships"][0]["properties"]["line_start"] == 2
+    finally:
+        with TestClient(create_app(settings)) as client:
+            client.delete(prefix)

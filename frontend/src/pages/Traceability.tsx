@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { RequirementSummary, TraceabilityView } from '../api';
 import { nodeColor } from '../nodeColors';
@@ -236,7 +236,7 @@ export default function Traceability() {
                         {String(traceData.requirement.properties?.reference || traceData.requirement.name)}
                       </span>
                       <span className={traceData.mapping_status === 'mapped' ? 'badge-mapped' : 'badge-unmapped'}>
-                        {traceData.mapping_status === 'mapped' ? 'Verified Mapped' : 'Unmapped Specification'}
+                        {traceData.mapping_status === 'mapped' ? 'Mapped to code' : 'Unmapped Specification'}
                       </span>
                     </div>
                     <h2 style={{ fontSize: 20, fontWeight: 800, color: '#fff', margin: '6px 0' }}>
@@ -251,7 +251,7 @@ export default function Traceability() {
 
                   <button
                     className="btn btn-secondary btn-sm"
-                    onClick={() => navigate(`/projects/${projectId}/graph`)}
+                    onClick={() => navigate(`/projects/${projectId}/graph?nodeId=${encodeURIComponent(traceData.requirement.id)}`)}
                     title="Highlight in Graph Observatory"
                   >
                     🔭 View in Graph
@@ -265,7 +265,7 @@ export default function Traceability() {
 
                 {traceData.implementation_ids.length === 0 ? (
                   <div style={{ padding: 24, background: 'var(--bg-raised)', borderRadius: 10, border: '1px dashed var(--border-card)', textAlign: 'center', color: 'var(--text-muted)', marginBottom: 28 }}>
-                    ⚠️ No direct code entities mapped to this requirement yet. Add manual mapping via JSON or SRS reference identifiers.
+                    No direct code mapping found. Add a manual mapping using the JSON sidecar.
                   </div>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12, marginBottom: 28 }}>
@@ -299,6 +299,7 @@ export default function Traceability() {
                           {Boolean(node?.properties?.path) && (
                             <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: 4 }}>
                               {String(node?.properties?.path)}
+                              {typeof node?.properties?.line_start === 'number' && `:${node.properties.line_start}`}
                             </div>
                           )}
                         </div>
@@ -316,15 +317,23 @@ export default function Traceability() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {traceData.evidence_paths.map((path, idx) => (
                         <div key={idx} className="traversal-path-card">
+                          {traceData.relationships.some((edge) =>
+                            edge.source === path[0] && edge.target === path[1]
+                            && edge.properties?.provenance === 'derived_from_code_mapping'
+                          ) && <small>Component context derived from the code mapping</small>}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             {path.map((nodeId, sIdx) => {
                               const node = traceData.nodes.find((n) => n.id === nodeId);
                               const isLast = sIdx === path.length - 1;
                               return (
                                 <span key={nodeId} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                  <span className="path-step-badge" style={{ color: node ? nodeColor(node.type) : 'inherit' }}>
-                                    {node ? `${node.name}` : nodeId}
-                                  </span>
+                                  <Link
+                                    className="path-step-badge"
+                                    style={{ color: node ? nodeColor(node.type) : 'inherit' }}
+                                    to={`/projects/${projectId}/graph?nodeId=${encodeURIComponent(nodeId)}`}
+                                  >
+                                    {node?.name ?? nodeId}
+                                  </Link>
                                   {!isLast && <span style={{ color: 'var(--text-muted)' }}>&rarr;</span>}
                                 </span>
                               );

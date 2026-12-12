@@ -21,7 +21,14 @@
             "FUNCTION",
             "REQUIREMENT",
             "DOCUMENT",
-            "TECHNOLOGY"
+            "TECHNOLOGY",
+            "SYSTEM",
+            "COMPONENT",
+            "SERVICE",
+            "TEST_FILE",
+            "TEST_CLASS",
+            "TEST_CASE",
+            "SECTION"
           ],
           "title": "Type",
           "type": "string"
@@ -72,7 +79,12 @@
             "IMPLEMENTED_BY",
             "DOCUMENTED_BY",
             "USES",
-            "PART_OF"
+            "PART_OF",
+            "COMMUNICATES_WITH",
+            "EXPOSES",
+            "TESTED_BY",
+            "REFERENCES",
+            "DESCRIBES"
           ],
           "title": "Type",
           "type": "string"
@@ -99,6 +111,9 @@
     "schema_version": {
       "const": "1.0",
       "default": "1.0",
+      "enum": [
+        "1.0"
+      ],
       "title": "Schema Version",
       "type": "string"
     },

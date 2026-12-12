@@ -32,6 +32,7 @@ from .models import (
     Entity, Relationship, ArtifactData,
     EntityType, RelationshipType,
 )
+from .python_evidence import python_source_evidence
 
 
 # ─── Per-language regex patterns ──────────────────────────────────────────────
@@ -234,6 +235,8 @@ class CodeParser:
                     type=RelationshipType.DEFINES,
                     target=func_id,
                 ))
+
+        relationships.extend(python_source_evidence(code_files, root_path, entities))
 
         # ── 4. Build summary metadata ──────────────────────────────────────
         metadata = {

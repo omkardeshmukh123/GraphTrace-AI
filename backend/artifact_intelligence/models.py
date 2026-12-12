@@ -36,6 +36,7 @@ class RelationshipType:
     CONTAINS     = "CONTAINS"    # Folder→Folder, Folder→File, File→Class, Class→Function
     HAS_README   = "HAS_README"  # Repository→README
     DEFINES      = "DEFINES"     # File→Class, File→Function
+    CALLS        = "CALLS"       # Calling function → referenced function
 
 
 # ─── Core Data Models ─────────────────────────────────────────────────────────

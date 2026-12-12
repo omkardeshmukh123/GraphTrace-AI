@@ -9,6 +9,9 @@ Validates Member 3's Phase 4 endpoints, queries, and Pydantic schemas:
   - Error handling (404 for missing project/node, 422 for invalid component type)
 """
 
+import json
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -176,3 +179,27 @@ def test_architecture_errors(client):
     res = client.get("/projects/arch-demo/components/file-auth/dependencies")
     assert res.status_code == 422
     assert res.json()["error"]["code"] == "not_a_component"
+
+
+def test_legacy_architecture_reads_are_consistent_without_storing_inferences(tmp_path):
+    settings = Settings(_env_file=None, data_dir=tmp_path, store="local")
+    legacy = ArtifactGraph(project_id="legacy", nodes=[
+        Node(id="legacy", type="PROJECT", name="Legacy"),
+        Node(id="app", type="FILE", name="app.py", properties={"path": "backend/app.py"}),
+    ])
+    with TestClient(create_app(settings)) as active:
+        assert active.post("/projects/import", json=legacy.model_dump()).status_code == 201
+        snapshot = next((tmp_path / "graphs").iterdir())
+        original = snapshot.read_bytes()
+        components = active.get("/projects/legacy/components").json()
+        component_id = components[0]["id"]
+        assert active.get(f"/projects/legacy/components/{component_id}/dependencies").status_code == 200
+        assert active.get("/projects/legacy/technologies").status_code == 200
+        graph = active.get("/projects/legacy/graph").json()
+        assert component_id in {node["id"] for node in graph["nodes"]}
+        assert snapshot.read_bytes() == original
+
+
+def test_checked_in_artifact_schema_matches_runtime_contract():
+    schema = Path(__file__).resolve().parents[2] / "shared" / "artifact_schema.json"
+    assert json.loads(schema.read_text(encoding="utf-8")) == ArtifactGraph.model_json_schema()

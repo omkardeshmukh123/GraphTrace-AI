@@ -7,7 +7,7 @@ class UserRepository:
     def find_by_username(self, username: str) -> dict | None:
         # Stub: returns dummy user for sample project
         if username == "admin":
-            return {"id": "1", "username": "admin", "password_hash": "abc123"}
+            return {"id": "1", "username": "admin", "password_hash": hash_password("abc123")}
         return None
 
     def find_by_id(self, user_id: str) -> dict | None:

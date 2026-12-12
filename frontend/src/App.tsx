@@ -7,6 +7,8 @@ import GraphExplorer from './pages/GraphExplorer';
 import Traceability from './pages/Traceability';
 import Dependencies from './pages/Dependencies';
 import AskAI from './pages/AskAI';
+import Tests from './pages/Tests';
+import Documentation from './pages/Documentation';
 import './index.css';
 
 export default function App() {
@@ -21,6 +23,8 @@ export default function App() {
           <Route path="/projects/:projectId/traceability" element={<Traceability />} />
           <Route path="/projects/:projectId/dependencies" element={<Dependencies />} />
           <Route path="/projects/:projectId/ask" element={<AskAI />} />
+          <Route path="/projects/:projectId/tests" element={<Tests />} />
+          <Route path="/projects/:projectId/documentation" element={<Documentation />} />
         </Routes>
       </AppShell>
     </BrowserRouter>

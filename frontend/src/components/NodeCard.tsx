@@ -128,6 +128,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
                   <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>File Path</div>
                   <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: '#fff', wordBreak: 'break-all' }}>
                     {String(node.properties.path)}
+                    {typeof node.properties.line_start === 'number' && `:${node.properties.line_start}`}
                   </div>
                 </div>
               )}

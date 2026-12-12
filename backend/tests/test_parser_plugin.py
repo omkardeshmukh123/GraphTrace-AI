@@ -120,6 +120,58 @@ class TestParserPlugin:
         for rel in graph.relationships:
             assert rel.source != rel.target, f"Self-loop found on {rel.source!r}"
 
+    def test_architecture_ids_are_stable_within_project_scope(self, graph):
+        def architecture_ids(artifact):
+            return {node.id for node in artifact.nodes
+                    if node.type in {"SYSTEM", "COMPONENT", "SERVICE", "TECHNOLOGY"}}
+
+        repeated = parse_project(project_id=graph.project_id, repository_root=SAMPLE_PROJECT, requirements_text=None)
+        other = parse_project(project_id="other-project", repository_root=SAMPLE_PROJECT, requirements_text=None)
+        assert architecture_ids(graph)
+        assert architecture_ids(graph) == architecture_ids(repeated)
+        assert architecture_ids(graph).isdisjoint(architecture_ids(other))
+
+
+@pytest.mark.parametrize("annotation, constructor_body, expected", [
+    (': "Repository"', "        self.repo = repo\n", True),
+    ("", "        self.repo = repo\n", False),
+    (': "Repository"', "        self.repo = repo\n        self.repo = object()\n", False),
+    (': "Repository"', "        repo = object()\n        self.repo = repo\n", False),
+])
+def test_python_receiver_call_requires_unambiguous_source_evidence(
+    tmp_path, annotation, constructor_body, expected,
+):
+    for module in ("repo", "unrelated"):
+        (tmp_path / f"{module}.py").write_text(
+            "class Store:\n    def find(self):\n        pass\n", encoding="utf-8",
+        )
+    (tmp_path / "service.py").write_text(
+        "from repo import Store as Repository\n"
+        "class Service:\n"
+        f"    def __init__(self, repo{annotation}):\n"
+        f"{constructor_body}"
+        "    def lookup(self):\n"
+        "        def nested():\n"
+        "            return self.repo.find()\n"
+        "        return self.repo.find()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "malformed.py").write_text("def broken(:\n", encoding="utf-8")
+
+    graph = parse_project(project_id="receiver-test", repository_root=tmp_path, requirements_text=None)
+    calls = [edge for edge in graph.relationships if edge.type == "CALLS"]
+    nodes = {node.id: node for node in graph.nodes}
+    if expected:
+        assert len(calls) == 1
+        edge = calls[0]
+        assert nodes[edge.target].properties["reference"] == "repo.py::Store.find"
+        assert edge.properties == {
+            "path": "service.py", "line_start": 8, "line_end": 8,
+            "provenance": "static_analysis", "resolution": "annotated_receiver",
+        }
+    else:
+        assert calls == []
+
 
 class TestParserPluginWithRequirements:
     """Tests that requirements parsing from Markdown SRS works correctly."""

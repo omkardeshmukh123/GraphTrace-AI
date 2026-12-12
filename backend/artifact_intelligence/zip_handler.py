@@ -28,7 +28,7 @@ CODE_EXTENSIONS = {
     ".go",   # Go  (detected, not deeply parsed in Phase 1)
 }
 
-DOC_EXTENSIONS = {".md", ".rst", ".txt"}
+DOC_EXTENSIONS = {".md", ".markdown", ".rst", ".txt"}
 CONFIG_EXTENSIONS = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".env"}
 
 # Folders to always skip

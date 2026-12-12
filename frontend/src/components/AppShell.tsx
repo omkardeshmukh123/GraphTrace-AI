@@ -96,6 +96,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
           {currentProjectId && (
             <>
+              <Link to={`/projects/${currentProjectId}/documentation`} className={`nav-link ${location.pathname.endsWith('/documentation') ? 'active' : ''}`}>Docs</Link>
+              <Link to={`/projects/${currentProjectId}/tests`} className={`nav-link ${location.pathname.endsWith('/tests') ? 'active' : ''}`}>Tests</Link>
               <Link
                 to={`/projects/${currentProjectId}`}
                 className={`nav-link ${location.pathname === `/projects/${currentProjectId}` ? 'active' : ''}`}
@@ -142,7 +144,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         {health && (
           <div className="engine-status" title={`Active Store: ${health.store}`}>
             <span className="status-pulse" />
-            <span>{health.store === 'neo4j' ? 'Neo4j Cloud' : 'Local Engine'}</span>
+            <span>{health.store === 'neo4j' ? 'Neo4j' : 'Local Engine'}</span>
           </div>
         )}
 

@@ -1,14 +1,14 @@
 # Backend / parser / graph-builder handoff
 
-This document is the contract between the two developers for Phases 1–3.
+This document describes the primary FastAPI handoff through Phase 4.
 
 | Owner | Responsibility |
 | --- | --- |
 | Backend developer | FastAPI, input validation, upload lifecycle, coordination, manual mapping application, graph reads, dependency/path queries, traceability responses |
-| Parser/graph developer | Tree-sitter extraction, README/Markdown requirements parsing, entity resolution, Neo4j provisioning, schema constraints, atomic graph creation |
+| Artifact and graph modules | Static source extraction, README/Markdown parsing, entity resolution, Neo4j constraints, atomic graph creation |
 
-The backend can already operate on `sample_data/demo_graph.json`. That file is
-hand-authored, not parser output. No production parser or Neo4j writer is bundled.
+The repository includes a parser, a primary Neo4j writer, and hand-authored demo fixtures.
+Use the ZIP and sidecars under `sample_project/` to exercise real extraction.
 
 ## 1. Shared artifact format
 
@@ -72,9 +72,9 @@ by default. They do not automatically climb CONTAINS edges. To support class
 dependencies, the parser should emit class-level DEPENDS_ON relationships in
 addition to method-level CALLS. Unresolved external calls must not be guessed.
 
-## 2. Parser interface (friend implements this)
+## 2. Parser interface
 
-Place the implementation under `backend/app/parsers/`, for example `pipeline.py`:
+The implementation is in `backend/artifact_intelligence/pipeline.py`.
 
 ```python
 from pathlib import Path
@@ -91,7 +91,7 @@ def parse_project(
 Configure `backend/.env`:
 
 ```dotenv
-GRAPHTRACE_PARSER=backend.app.parsers.pipeline:parse_project
+GRAPHTRACE_PARSER=backend.artifact_intelligence.pipeline:parse_project
 ```
 
 This is a synchronous callable. The API runs it in FastAPI's worker thread pool.
@@ -99,9 +99,9 @@ It receives a safely extracted folder, with a single enclosing ZIP folder remove
 where applicable. Common generated/dependency directories are excluded. It must
 not execute uploaded code, install dependencies, or launch project scripts.
 
-The uploaded Markdown SRS is passed as UTF-8 text, or `None`. The parser owns
-extracting requirements, categories, actors, descriptions, and references. Do not
-claim support for PDF parsing or automatic implementation detection in this phase.
+The uploaded Markdown SRS is passed as UTF-8 text or `None`. The current parser
+extracts supported requirement headings, IDs, and titles. Explicit mappings
+supply implementation links.
 
 The folder is temporary and removed on success or failure. Copy any source
 snippets needed later into artifact properties. Do not return temporary paths.
@@ -124,10 +124,12 @@ return HTTP 422 and publish no graph. The backend adds IMPLEMENTED_BY edges with
 `properties.provenance = "manual"`. Existing identical edges are preserved.
 
 The traceability response separates direct `implementation_ids` from contextual
-dependency/containment paths. One shortest evidence path is returned per reachable
-node. A mapped requirement is not proof of implementation correctness or coverage.
+dependency and containment paths. The component path follows ownership of explicitly
+mapped code. Its first edge is query-time context with provenance
+`derived_from_code_mapping`. It does not expand the requirement to other files
+in the component. The trace uses graph evidence and does not evaluate correctness or coverage.
 
-## 4. Neo4j storage contract (friend provisions and writes this)
+## 4. Neo4j storage contract
 
 Every graph node must have the `Entity` label and these properties:
 
@@ -151,7 +153,7 @@ CREATE CONSTRAINT entity_identity IF NOT EXISTS
 FOR (n:Entity) REQUIRE (n.project_id, n.id) IS UNIQUE;
 ```
 
-Implement the writer under `backend/app/graph/builder.py`:
+The primary writer is in `backend/knowledge_graph/graph_writer.py`.
 
 ```python
 from backend.app.models import ArtifactGraph
@@ -170,7 +172,7 @@ The backend owns driver lifetime; the writer must not close it. Failed writes
 must leave no partial graph. The uniqueness constraint must handle concurrent
 attempts to create the same project as well as sequential duplicates.
 
-Enable the adapter only after implementing the writer and starting Neo4j:
+Start Neo4j and configure the primary adapter:
 
 ```dotenv
 GRAPHTRACE_STORE=neo4j
@@ -178,28 +180,30 @@ GRAPHTRACE_NEO4J_URI=bolt://localhost:7687
 GRAPHTRACE_NEO4J_USERNAME=neo4j
 GRAPHTRACE_NEO4J_PASSWORD=your-local-password
 GRAPHTRACE_NEO4J_DATABASE=neo4j
-GRAPHTRACE_GRAPH_WRITER=backend.app.graph.builder:write_graph
+GRAPHTRACE_GRAPH_WRITER=backend.knowledge_graph.graph_writer:write_graph
 ```
 
 Neo4j reads use parameterized Cypher. For today's small repositories, the backend
 loads a bounded project snapshot and computes dependency/path/traceability
 traversals in Python. Large-graph server-side traversal is later work. Local JSON
-and Neo4j modes are separate stores; switching modes does not migrate data.
+and Neo4j modes are separate stores. A ZIP upload creates a new project snapshot.
+Re-importing the same graph ID returns 409. Architecture reads can project
+heuristic topology for legacy snapshots without modifying the stored graph.
+Existing persisted architecture IDs are kept.
 
 ## 5. Integration checklist
 
 1. Generate `.data/sample_project.zip` with `python -m scripts.make_demo`.
-2. Enable the parser in local mode. Upload the ZIP, `sample_data/requirements.md`
-   and `sample_data/mappings.json` through `/docs`.
+2. Enable the parser in local mode. Upload the ZIP, `sample_project/requirements.md`
+   and `sample_project/mappings.json` through `/docs`.
 3. Verify all CALLS endpoints exist, references match mapping inputs, and file
    paths are relative to the extracted repository root.
-4. Verify the resulting project graph, upstream/downstream dependencies and
-   REQ-001 implementation path. REQ-002 must remain unmapped.
-5. Implement the Neo4j writer, constraints and transaction rollback behavior.
-6. Enable Neo4j mode; repeat upload and queries against the actual database.
-7. Attempt duplicate import: expect 409 with the original graph intact. Attempt
+4. Verify the project graph, upstream and downstream dependencies, and the
+   REQ-001 architecture and implementation path. The checked-in sidecar maps
+   all eight requirements. Omit the sidecar to exercise the unmapped state.
+5. Repeat upload and queries against a disposable Neo4j database.
+6. Attempt duplicate import: expect 409 with the original graph intact. Attempt
    invalid input: ensure no partial project appears in Neo4j.
 
-The checked-in tests cover the API with local storage, parser contract test doubles,
-and a Neo4j read-adapter test double. They do not establish that a real parser or
-live Neo4j pipeline works; run this checklist when those pieces are available.
+See [Phase 4 acceptance](PHASE_4_ACCEPTANCE.md) for the exact regression commands
+and the browser workflow.
