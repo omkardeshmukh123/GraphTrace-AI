@@ -198,7 +198,7 @@ def test_missing_parser_is_explicit(client):
     assert client.get("/projects").json() == []
 
 
-def test_upload_parser_mapping_and_cleanup(integrated, settings):
+def test_upload_parser_mapping_and_cleanup(integrated, analysis_scratch):
     files = {
         "repository": ("project.zip", zip_bytes([("wrapped/auth.py", "def login(): pass")])),
         "requirements": ("requirements.md", "REQ-001: Login"),
@@ -211,7 +211,7 @@ def test_upload_parser_mapping_and_cleanup(integrated, settings):
     trace = integrated.get(f"/projects/{project_id}/traceability/req").json()
     assert trace["implementation_ids"] == ["login"]
     assert trace["relationships"][0]["properties"]["provenance"] == "manual"
-    assert list((settings.data_dir / "uploads").iterdir()) == []
+    assert list(analysis_scratch.iterdir()) == []
 
 
 @pytest.mark.parametrize("store_mode", ["local", "neo4j"])
@@ -346,11 +346,11 @@ def test_phase4_neo4j_concurrent_duplicate_import_is_a_conflict(phase4_neo4j_set
 
 
 @pytest.mark.parametrize("name", ["../escape.py", "/escape.py", "C:/escape.py", "folder\\escape.py", "CON.py", "folder/../escape.py", "folder./escape.py"])
-def test_zip_unsafe_paths(integrated, settings, name):
+def test_zip_unsafe_paths(integrated, analysis_scratch, name):
     response = integrated.post("/projects/analyze", files={"repository": ("project.zip", zip_bytes([(name, "pass")]))})
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "unsafe_archive"
-    assert list((settings.data_dir / "uploads").iterdir()) == []
+    assert list(analysis_scratch.iterdir()) == []
     assert integrated.get("/projects").json() == []
 
 
@@ -362,31 +362,31 @@ def test_symlink_case_collision_and_bad_zip(integrated):
         assert integrated.post("/projects/analyze", files={"repository": ("project.zip", content)}).status_code == 422
 
 
-def test_extraction_limits(integrated, settings):
+def test_extraction_limits(integrated, settings, analysis_scratch):
     settings.max_extracted_bytes = 4
     response = integrated.post("/projects/analyze", files={"repository": ("project.zip", zip_bytes([("auth.py", "def login(): pass")]))})
     assert response.status_code == 413
-    assert list((settings.data_dir / "uploads").iterdir()) == []
+    assert list(analysis_scratch.iterdir()) == []
 
 
-def test_unresolved_mapping_is_atomic(integrated, settings):
+def test_unresolved_mapping_is_atomic(integrated, analysis_scratch):
     response = integrated.post("/projects/analyze", files={
         "repository": ("project.zip", zip_bytes([("auth.py", "def login(): pass")])),
         "mappings": ("mapping.json", '[{"requirement":"missing","implementation":"login"}]'),
     })
     assert response.status_code == 422
     assert integrated.get("/projects").json() == []
-    assert list((settings.data_dir / "uploads").iterdir()) == []
+    assert list(analysis_scratch.iterdir()) == []
 
 
-def test_parser_failure_cleans_up(integrated, settings, monkeypatch):
+def test_parser_failure_cleans_up(integrated, analysis_scratch, monkeypatch):
     def fail(*args):
         raise ValueError("invalid graph")
     monkeypatch.setattr("backend.app.analysis.run_parser", fail)
     result = integrated.post("/projects/analyze", files={"repository": ("project.zip", zip_bytes([("auth.py", "pass")]))})
     assert result.status_code == 502
     assert integrated.get("/projects").json() == []
-    assert list((settings.data_dir / "uploads").iterdir()) == []
+    assert list(analysis_scratch.iterdir()) == []
 
 
 def test_neo4j_unavailable_returns_503(client, monkeypatch):

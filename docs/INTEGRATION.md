@@ -138,7 +138,9 @@ The uploaded Markdown SRS is passed as UTF-8 text or `None`. The current parser
 extracts supported requirement headings, IDs, and titles. Explicit mappings
 supply implementation links.
 
-The folder is temporary and removed on success or failure. Copy any source
+The worker extracts uploads into the system temporary directory, outside the
+checkout watched by the development reloader. The folder is removed on success
+or failure. Copy any source
 snippets needed later into artifact properties. Do not return temporary paths.
 Parser errors or invalid output produce HTTP 502, with details in backend logs.
 

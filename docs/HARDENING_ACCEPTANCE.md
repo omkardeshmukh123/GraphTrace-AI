@@ -126,6 +126,19 @@ passed eight tests, including job retry, conflict, status after restart,
 deletion and cancellation without publication. Browser workflows are
 BLOCKED. The tests do not yet simulate process crashes after publication.
 
+### Uploads with development auto-reload
+
+Uploaded Python files previously landed under `.data/uploads`, where Uvicorn
+watched them as application changes. Analysis now extracts into the system
+temporary directory. A regression checks that scratch paths stay outside the
+checkout and are removed afterward.
+
+The exact reported `GraphTrace-AI-main.zip` completed through the background
+job API on an isolated Uvicorn server with `--reload` enabled. The stored graph
+contained 1,866 entities and 2,619 relationships. The server did not restart.
+The focused hardening and API suite passed 48 tests with three opt-in Neo4j
+cases skipped.
+
 ## H6 — Evidence, review and transfer
 
 **State: IN_PROGRESS.** Scoped search returns typed nodes and distinguishes

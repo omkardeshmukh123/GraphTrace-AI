@@ -19,7 +19,7 @@ def archive(entries):
     return {"repository": ("sample.zip", buffer.getvalue(), "application/zip")}
 
 
-def test_upload_excludes_sensitive_and_large_files_before_parsing(tmp_path):
+def test_upload_excludes_sensitive_and_large_files_before_parsing(tmp_path, analysis_scratch):
     settings = Settings(_env_file=None, data_dir=tmp_path, parser=PARSER,
                         archive_excludes=["private"], max_parse_file_bytes=128)
     files = archive({
@@ -37,17 +37,39 @@ def test_upload_excludes_sensitive_and_large_files_before_parsing(tmp_path):
         graph = client.get(f"/projects/{data['id']}/graph")
         assert all(marker not in graph.text for marker in ("SECRET_FIXTURE", "PRIVATE_KEY_FIXTURE",
                                                            "PRIVATE_DOC_FIXTURE", "oversized.md"))
-        assert list((tmp_path / "uploads").iterdir()) == []
+        assert list(analysis_scratch.iterdir()) == []
 
 
-def test_parser_timeout_publishes_nothing(tmp_path):
+def test_parser_timeout_publishes_nothing(tmp_path, analysis_scratch):
     settings = Settings(_env_file=None, data_dir=tmp_path, parser=PARSER, parser_timeout_seconds=0.001)
     with TestClient(create_app(settings)) as client:
         response = client.post("/projects/analyze", files=archive({"app.py": "def login(): pass"}))
         assert response.status_code == 504
         assert response.json()["error"]["code"] == "parser_timeout"
         assert client.get("/projects").json() == []
-        assert list((tmp_path / "uploads").iterdir()) == []
+        assert list(analysis_scratch.iterdir()) == []
+
+
+def test_upload_scratch_stays_outside_the_checkout(tmp_path, monkeypatch):
+    from backend.app import analysis
+
+    checkout = tmp_path / "checkout"
+    settings = Settings(_env_file=None, data_dir=checkout / ".data", parser=PARSER)
+    workspaces = []
+    run_parser = analysis.run_parser
+
+    def observe(parser_path, project_id, root, requirements, workspace, timeout, check_cancel):
+        workspaces.append(workspace)
+        assert (root / "app.py").is_file()
+        return run_parser(parser_path, project_id, root, requirements, workspace, timeout, check_cancel)
+
+    monkeypatch.setattr(analysis, "run_parser", observe)
+    with TestClient(create_app(settings)) as client:
+        response = client.post("/projects/analyze", files=archive({"archive-root/app.py": "def login(): pass"}))
+        assert response.status_code == 201, response.text
+    assert len(workspaces) == 1
+    assert not workspaces[0].is_relative_to(checkout)
+    assert not workspaces[0].exists()
 
 
 def test_delete_preflight_respects_origins(tmp_path):
@@ -207,7 +229,7 @@ def test_analysis_jobs_are_retry_safe(tmp_path):
         assert client.get(f"{endpoint}/{job_id}").status_code == 404
 
 
-def test_running_analysis_can_cancel_before_publication(tmp_path, monkeypatch):
+def test_running_analysis_can_cancel_before_publication(tmp_path, monkeypatch, analysis_scratch):
     from threading import Event
     from time import sleep
 
@@ -228,7 +250,7 @@ def test_running_analysis_can_cancel_before_publication(tmp_path, monkeypatch):
         assert parsing.wait(5)
         job_url = f"/analysis-jobs/{result.json()['id']}"
         assert client.delete(job_url).json()["state"] == "cancelled"
-    assert list((tmp_path / "uploads").iterdir()) == []
+    assert list(analysis_scratch.iterdir()) == []
     with TestClient(create_app(settings)) as client:
         assert client.get("/projects").json() == []
 

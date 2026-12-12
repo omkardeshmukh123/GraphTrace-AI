@@ -62,11 +62,8 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
     except ValidationError as exc:
         raise AppError(422, "invalid_mappings", "Mappings must be a JSON array of requirement/implementation objects.") from exc
     project_id = project_id or uuid4().hex
-    uploads = settings.data_dir.resolve() / "uploads"
-    uploads.mkdir(parents=True, exist_ok=True)
-    # This directory is created by us underneath the configured data directory;
-    # TemporaryDirectory removes only that request's files, even after failures.
-    with TemporaryDirectory(prefix="analysis-", dir=uploads) as temporary:
+    # Extracted Python files must stay out of the checkout watched by Uvicorn.
+    with TemporaryDirectory(prefix="graphtrace-analysis-") as temporary:
         inventory = Counter()
         report("extracting")
         root = extract_repository(repository, Path(temporary), settings, inventory)
