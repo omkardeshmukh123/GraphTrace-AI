@@ -708,4 +708,3 @@ filters, source evidence, graph links, and mobile layout. Diff checks passed.
 
 Supported-format limits and pending human review are recorded in
 PHASE_6_ACCEPTANCE.md. Semantic retrieval remains Phase 7 work.
-
