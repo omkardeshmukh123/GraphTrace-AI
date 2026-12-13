@@ -13,7 +13,8 @@ def test_semantic_document_search_ranks_paraphrases_and_reuses_vectors(tmp_path,
     from backend.app.main import create_app
 
     (tmp_path / "guide.md").write_text(
-        "# Inventory\nCheck warehouse stock.\n# Authentication\nCreate an account session.\n",
+        "# Inventory\nCheck warehouse stock.\n# Authentication\nCreate an account session.\n"
+        "# Session lifecycle\nClose an account session.\n",
         encoding="utf-8",
     )
     graph = parse_project(project_id="semantic-docs", repository_root=tmp_path, requirements_text=None)
@@ -25,7 +26,8 @@ def test_semantic_document_search_ranks_paraphrases_and_reuses_vectors(tmp_path,
             raise httpx.ConnectError("offline")
         inputs = kwargs["json"]["input"]
         calls.extend(inputs)
-        vectors = [[1, 0] if "Inventory" in item else [0, 1] for item in inputs]
+        vectors = [[1, 0] if "Inventory" in item else [0.2, 0.9] if "Session lifecycle" in item
+                   else [0, 1] for item in inputs]
         if provider == "ollama":
             assert url == "http://127.0.0.1:11434/api/embed"
             payload = {"embeddings": vectors}
@@ -51,12 +53,58 @@ def test_semantic_document_search_ranks_paraphrases_and_reuses_vectors(tmp_path,
         assert result.json()["search_mode"] == "semantic"
         assert result.json()["sections"][0]["name"] == "Authentication"
         following = client.post(url + "/search", json={"search": "sign in", "offset": 1, "limit": 1})
-        assert following.json()["sections"][0]["name"] == "Inventory"
-        assert len(calls) == 3
+        assert following.json()["sections"][0]["name"] == "Session lifecycle"
+        assert following.json()["total"] == 2
+        assert len(calls) == 4
+        empty = client.post(url + "/search", json={"search": "   "}).json()
+        assert empty["search_mode"] == "keyword"
+        assert empty["total"] == 3 and len(calls) == 4
         offline = True
-        fallback = client.post(url + "/search", json={"search": "warehouse"})
+        fallback = client.post(url + "/search", json={"search": "warehouse", "offset": 1, "limit": 1})
         assert fallback.json()["search_mode"] == "keyword_fallback"
+        assert fallback.json()["offset"] == 0
         assert [node["name"] for node in fallback.json()["sections"]] == ["Inventory"]
+
+
+def test_semantic_search_returns_the_relevant_passage_before_a_literal_decoy(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from backend.app.config import Settings
+    from backend.app.main import create_app
+
+    passage = "Extend an authenticated session by fifteen minutes."
+    (tmp_path / "guide.md").write_text(
+        "# FAQ\nHow long can I keep a login active? Ask the help desk.\n"
+        "# Session renewal\n" + "General background information.\n" * 80 + "\n" + passage + "\n"
+        "# Greenhouse\nWater the plants.\n", encoding="utf-8",
+    )
+    graph = parse_project(project_id="passage-search", repository_root=tmp_path, requirements_text=None)
+    question = "How long can I keep a login active?"
+    embedded = []
+
+    def embed(_settings, _runtime, texts):
+        embedded.extend(texts)
+        return [(0, 1) if passage in text or text == question else (1, 0) for text in texts]
+
+    monkeypatch.setattr("backend.app.graph.semantic_documents._embed", embed)
+    settings = Settings(_env_file=None, store="local", data_dir=tmp_path / "store")
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/projects/import", json=graph.model_dump()).status_code == 201
+        url = "/projects/passage-search/documentation"
+        assert client.get(url, params={"search": question}).json()["sections"][0]["name"] == "FAQ"
+        result = client.post(url + "/search", json={"search": question, "limit": 1}).json()
+        section, = result["sections"]
+        assert section["name"] == "Session renewal"
+        assert any(text.startswith("Session renewal\n") and passage in text for text in embedded)
+        faq_embedding = next(text for text in embedded if text.startswith("FAQ\n"))
+        assert question not in faq_embedding and "Ask the help desk." in faq_embedding
+        match, = result["semantic_matches"]
+        assert match["section_id"] == section["id"]
+        assert passage in match["excerpt"] and match["line_end"] == 85
+        assert section["properties"]["text"].split("\n")[match["line_end"] - section["properties"]["line_start"]] == passage
+        assert result["evidence"] == []
+        following = client.post(url + "/search", json={"search": question, "offset": 1, "limit": 1}).json()
+        assert [node["name"] for node in following["sections"]] == ["FAQ"]
+        assert following["total"] == 2
 
 
 def test_document_search_ranks_all_sections_before_pagination(tmp_path):
@@ -74,6 +122,9 @@ def test_document_search_ranks_all_sections_before_pagination(tmp_path):
     assert ranked["total"] == 2
     assert ranked["has_more"]
     assert [node.name for node in ranked["sections"]] == ["Session expiry"]
+    assert [node.name for node in documentation(graph, search="expiry session")["sections"]] == [
+        "Session expiry", "Troubleshooting",
+    ]
     assert documentation(graph, search="unknown setting")["sections"] == []
 
 
@@ -185,6 +236,94 @@ def test_requirement_documents_exclude_unrelated_sections(tmp_path):
     assert [section.name for section in result["sections"]] == ["Login"]
     assert result["evidence_paths"][0][0] == requirement.id
     assert len(result["documents"]) == 1
+    no_results = documentation(graph, requirement.id, search="unrelated")
+    assert no_results["total"] == 0 and no_results["status"] == "mapped"
+    assert no_results["scope_total"] == 1 and no_results["evidence"] == []
+    path = result["evidence"][0]
+    assert [node["id"] for node in path["nodes"]] == result["evidence_paths"][0]
+    assert [edge.type for edge in path["relationships"]] == ["IMPLEMENTED_BY", "DOCUMENTED_BY"]
+    assert path["relationships"][-1].properties["provenance"] == "explicit_reference"
+
+
+def test_ambiguous_document_reference_does_not_become_a_mapping(tmp_path):
+    from backend.artifact_intelligence.documentation import document_artifacts
+    from backend.app.graph.document_queries import documentation
+    from backend.app.models import ArtifactGraph
+
+    (tmp_path / "app.py").write_text("def login(): pass\n", encoding="utf-8")
+    graph = parse_project(project_id="ambiguous-docs", repository_root=tmp_path, requirements_text=None)
+    target = next(node for node in graph.nodes if node.properties.get("reference") == "app.py::login")
+    nodes = [*graph.nodes, target.model_copy(update={"id": "other-login"})]
+    (tmp_path / "guide.md").write_text("# Login\nSee `app.py::login`.\n", encoding="utf-8")
+    doc_nodes, doc_edges = document_artifacts(graph.project_id, tmp_path, nodes)
+    graph = ArtifactGraph(project_id=graph.project_id, nodes=[*nodes, *doc_nodes],
+                          relationships=[*graph.relationships, *doc_edges])
+    result = documentation(graph, target.id)
+    assert result["status"] == "ambiguous"
+    assert result["sections"] == [] and result["relationships"] == []
+
+
+@pytest.mark.parametrize("storage", ["local", "neo4j"])
+def test_checked_in_sample_docs_filters_preserve_provenance(tmp_path, storage, monkeypatch):
+    import os
+    from urllib.parse import urlsplit
+
+    from fastapi.testclient import TestClient
+    from backend.app.config import Settings
+    from backend.app.main import create_app
+    from scripts.hardening_baseline import PARSER, sample_upload
+
+    question = "How does someone sign in?"
+    embedded = []
+
+    def embed(_settings, _runtime, texts):
+        embedded.extend(texts)
+        return [(0, 1) if "Login implementation" in text or text == question else (1, 0) for text in texts]
+
+    monkeypatch.setattr("backend.app.graph.semantic_documents._embed", embed)
+    options = {}
+    if storage == "neo4j":
+        uri = os.getenv("GRAPHTRACE_PHASE6_NEO4J_URI")
+        if not uri:
+            pytest.skip("Needs a disposable loopback Neo4j instance")
+        assert urlsplit(uri).hostname in {"localhost", "127.0.0.1", "::1"}
+        options = {"neo4j_uri": uri,
+                   "neo4j_password": os.getenv("GRAPHTRACE_PHASE6_NEO4J_PASSWORD", "disposable"),
+                   "graph_writer": "backend.knowledge_graph.graph_writer:write_graph"}
+    with TestClient(create_app(Settings(_env_file=None, store=storage, data_dir=tmp_path,
+                                       parser=PARSER, **options))) as client:
+        upload = client.post("/projects/analyze", files=sample_upload())
+        assert upload.status_code == 201, upload.text
+        prefix = "/projects/" + upload.json()["id"]
+        try:
+            nodes = {node["properties"].get("reference"): node["id"]
+                     for node in client.get(prefix + "/graph").json()["nodes"]}
+            for reference in ("REQ-001", "src/auth_service.py::AuthService.login"):
+                response = client.get(prefix + "/documentation", params={
+                    "entity_id": nodes[reference], "search": "implementation login",
+                })
+                assert response.status_code == 200, response.text
+                report = response.json()
+                assert [section["name"] for section in report["sections"]] == ["Login implementation"]
+                assert report["sections"][0]["properties"]["path"] == "authentication.md"
+                assert report["evidence"][0]["nodes"][0]["id"] == nodes[reference]
+                assert report["evidence"][0]["relationships"][-1]["properties"]["provenance"] == "explicit_reference"
+                semantic = client.post(prefix + "/documentation/search", json={
+                    "entity_id": nodes[reference], "search": question,
+                }).json()
+                assert semantic["search_mode"] == "semantic"
+                assert [section["name"] for section in semantic["sections"]] == ["Login implementation"]
+                assert semantic["semantic_matches"][0]["section_id"] == report["sections"][0]["id"]
+                assert semantic["evidence"] == report["evidence"]
+            assert not any("Repository lookup" in text for text in embedded)
+            assert client.get(prefix + "/documentation", params={
+                "entity_id": nodes["REQ-001"], "search": "repository lookup",
+            }).json()["sections"] == []
+            assert client.get("/projects/wrong-project/documentation", params={
+                "entity_id": nodes["REQ-001"],
+            }).status_code == 404
+        finally:
+            assert client.delete(prefix).status_code == 200
 
 
 def test_setext_and_relative_source_links(tmp_path):

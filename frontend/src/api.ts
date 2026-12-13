@@ -236,10 +236,15 @@ interface DocumentationReport {
   sections: GraphNode[];
   relationships: GraphEdge[];
   evidence_paths: string[][];
+  evidence?: { section_id: string; nodes: { id: string; name: string }[]; relationships: GraphEdge[] }[];
+  semantic_matches?: { section_id: string; excerpt: string; line_start?: number; line_end?: number }[];
   status: string;
+  scope_total?: number;
   total: number;
+  offset: number;
+  limit: number;
   has_more: boolean;
-  search_mode?: 'semantic' | 'keyword_fallback';
+  search_mode?: 'keyword' | 'semantic' | 'keyword_fallback';
   fallback_reason?: 'provider_busy' | 'provider_timeout' | 'provider_unavailable';
 }
 
@@ -279,13 +284,13 @@ export const api = {
     req<{ evidence: ProjectEvidence; answer: ProjectAnswer }>(`/projects/${projectId}/ask`, {
       method: 'POST', body: JSON.stringify({ question }), signal,
     }),
-  getDocumentation: (projectId: string, entityId = '', offset = 0, search = '', signal?: AbortSignal) =>
+  getDocumentation: (projectId: string, entityId = '', offset = 0, search = '', signal?: AbortSignal, limit = 200) =>
     req<DocumentationReport>(
-      `/projects/${projectId}/documentation?offset=${offset}&search=${encodeURIComponent(search)}${entityId ? `&entity_id=${encodeURIComponent(entityId)}` : ''}`,
+      `/projects/${projectId}/documentation?offset=${offset}&search=${encodeURIComponent(search)}${entityId ? `&entity_id=${encodeURIComponent(entityId)}` : ''}${limit === 200 ? '' : `&limit=${limit}`}`,
       { signal }),
-  searchDocumentationSemantically: (projectId: string, entityId: string, offset: number, search: string, signal: AbortSignal) =>
+  searchDocumentationSemantically: (projectId: string, entityId: string, offset: number, search: string, signal: AbortSignal, limit = 200) =>
     req<DocumentationReport>(`/projects/${projectId}/documentation/search`, {
-      method: 'POST', body: JSON.stringify({ search, entity_id: entityId || null, offset }), signal,
+      method: 'POST', body: JSON.stringify({ search, entity_id: entityId || null, offset, limit }), signal,
     }),
   getTests: (projectId: string) => req<{ files: GraphNode[]; cases: GraphNode[] }>(`/projects/${projectId}/tests`),
   getTestsForEntity: (projectId: string, entityId: string) =>

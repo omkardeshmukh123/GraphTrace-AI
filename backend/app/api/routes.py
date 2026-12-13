@@ -26,7 +26,7 @@ class ProjectQuestion(BaseModel):
 
 
 class SemanticDocSearch(BaseModel):
-    search: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    search: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
     entity_id: Identifier | None = None
     offset: int = Field(0, ge=0)
     limit: int = Field(200, ge=1, le=200)
@@ -60,11 +60,15 @@ def semantic_documentation(project_id: Identifier, body: SemanticDocSearch, requ
     index = request.app.state.semantic_documents
     with index.project_lock(project_id):
         graph = request.app.state.store.get(project_id)
+        if not body.search:
+            return {**query(graph, body.entity_id, body.offset, body.limit), "search_mode": "keyword"}
         try:
-            report = query(graph, body.entity_id, body.offset, body.limit,
+            report = query(graph, body.entity_id, body.offset, body.limit, search=body.search,
                            semantic_rank=lambda sections: index.rank(project_id, sections, body.search))
         except (ProviderBusy, httpx.HTTPError, ValueError, TypeError, KeyError) as error:
             report = query(graph, body.entity_id, body.offset, body.limit, search=body.search)
+            if body.offset and body.offset >= report["total"]:
+                report = query(graph, body.entity_id, 0, body.limit, search=body.search)
             reason = ("provider_busy" if isinstance(error, ProviderBusy) else
                       "provider_timeout" if isinstance(error, httpx.TimeoutException) else "provider_unavailable")
             return {**report, "search_mode": "keyword_fallback", "fallback_reason": reason}

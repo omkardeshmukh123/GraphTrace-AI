@@ -828,3 +828,41 @@ _Date_: 2026-12-13
 The [implementation report](HARDENING_IMPLEMENTATION_REPORT.md) records all
 51 items. The [acceptance record](HARDENING_ACCEPTANCE.md) has the commands,
 measurements, and remaining gates. Phase 8 remains deferred.
+
+---
+
+## Session 14 — Documentation search and retrieval improvements
+
+_Date_: 2026-12-13
+
+### Implementation
+
+- Improved default keyword search to find terms in any order across the
+  section title, path, and text. Queries preserve the project and entity
+  scope, apply ranking before pagination, and browse the scope when empty.
+- Added hybrid semantic ranking over overlapping passages. The ranker combines
+  statement similarity and query-term coverage while preserving literal
+  matches. It reuses cached embeddings and falls back to keyword search if the
+  provider is unavailable.
+- Returned the best matching excerpt with source lines where available. The
+  API keeps retrieval matches separate from stored graph paths and provenance.
+- Reworked Docs around the Tests list-and-detail layout. The page clears
+  stale results, supports keyboard selection, and shows the matching passage,
+  the full section, and linked graph evidence.
+
+### Observed verification
+
+- All 178 backend tests passed with zero skips against disposable Neo4j
+  Community 5.26.0. The checked-in CloudScale sample verified requirement and
+  code-entity scopes on local storage and Neo4j. The semantic sample test used
+  controlled vectors to verify the scoped inputs and exclude unrelated sections.
+- A live OpenAI `text-embedding-3-small` request on synthetic documentation
+  ranked the answer ahead of a section that repeated the question and returned
+  the matching source lines. An unrelated section was excluded.
+- Frontend tests, lint, production build, and `git diff --check` passed. The
+  Vite and FastAPI HTTP smoke verified scoped results and provider fallback.
+- Browser and desktop controls remained unavailable. Visual review and live
+  semantic verification on the checked-in sample remain open.
+
+See the [Documentation search acceptance record](PHASE_6_ACCEPTANCE.md#documentation-search-and-ui-follow-up)
+for ranking behavior, commands, and remaining checks.
