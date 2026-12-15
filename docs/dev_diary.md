@@ -866,3 +866,25 @@ _Date_: 2026-12-13
 
 See the [Documentation search acceptance record](PHASE_6_ACCEPTANCE.md#documentation-search-and-ui-follow-up)
 for ranking behavior, commands, and remaining checks.
+
+---
+
+## Session 15 — Pre–Phase 8 checkpoint, Change Impact trial and repository cleanup
+
+_Date_: 2026-12-15
+
+### Pre–Phase 8 closeout
+
+- Fixed duplicate dashboard entries for identical ZIP uploads. Ask AI now restores the current project's conversation when returning from evidence in the same tab and can save the full response with citations.
+- Unified the dashboard and header upload dialogs. Headless Chrome verified status retry after a temporary failure, closing and reloading during analysis, cancellation, resubmission, and background publication. The owner confirmed the upload issue was resolved and accepted the reviewed AI responses and traceability.
+- Pushed the hardening checkpoint `e5b57c3` to `origin/main`. The checkpoint records 184 passing backend tests with zero skips on disposable Neo4j. The owner approved Phase 8 entry for trusted local use with exceptions for live Ollama, broader labeled retrieval evaluation, clean setup verification, and comparable performance and memory measurements. [Readiness audit](PRE_PHASE_8_READINESS_AUDIT.md)
+
+### Change Impact trial and rollback
+
+- Built a local Python revision comparison API and a Change Impact dashboard. Chrome compared two revisions of the CloudScale sample and followed the changed login function to its requirement, tests, and documentation. The trial's backend regression passed 187 tests with zero skips.
+- At the owner's request, removed both Phase 8 slices, their tests, and their acceptance document. Verified that the working tree matched `e5b57c3` after rollback. GitHub holds the pre–Phase 8 implementation.
+
+### Repository cleanup
+
+- Removed five unused Vite starter files and replaced the incomplete README tree with a directory map and documentation guide. Verified all 27 local links in the new guide. [Project map](../README.md#project-structure)
+- After cleanup, both frontend tests, lint, the production build, and `git diff --check` passed. The cleanup and this diary entry are local working-tree changes.

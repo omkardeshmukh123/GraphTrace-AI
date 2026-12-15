@@ -4,72 +4,34 @@
 
 ---
 
-## Project Structure
+## Project structure
 
-```
-graphtrace-ai/
-├── backend/
-│   ├── artifact_intelligence/          ← M1: Parse artifacts → ArtifactGraph
-│   │   ├── models.py                   ← Internal Entity/Relationship models
-│   │   ├── zip_handler.py              ← File scanning & inventory
-│   │   ├── readme_parser.py            ← README.md extraction
-│   │   ├── code_parser.py              ← Python/JS/TS class+function extraction
-│   │   └── analyzer.py                 ← M1 orchestrator
-│   │
-│   ├── app/                            ← M3: Primary FastAPI server
-│   │   ├── main.py                     ← App factory (CORS, error handling, lifespan)
-│   │   ├── config.py                   ← Settings via GRAPHTRACE_* env vars
-│   │   ├── models.py                   ← ArtifactGraph contract (shared by all modules)
-│   │   ├── analysis.py                 ← Upload → parse → store pipeline
-│   │   ├── uploads.py                  ← Secure ZIP extraction
-│   │   ├── plugins.py                  ← Plugin loader (parser + graph_writer)
-│   │   ├── errors.py                   ← AppError class
-│   │   ├── api/routes.py               ← All REST endpoints
-│   │   ├── graph/
-│   │   │   ├── store.py                ← LocalGraphStore + Neo4jGraphStore
-│   │   │   ├── queries.py              ← BFS traversals (deps, paths, traceability)
-│   │   │   └── builder.py             ← [M2] Neo4j writer plugin
-│   │   └── parsers/
-│   │       └── pipeline.py             ← [M1] Parser plugin (M1 → M3 bridge)
-│   │
-│   ├── tests/
-│   │   ├── test_m1_parsers.py          ← 25 M1 unit tests
-│   │   ├── test_parser_plugin.py       ← 20 M1→M3 integration tests
-│   │   ├── test_m2_graph.py            ← M2 Neo4j tests (needs .env)
-│   │   ├── test_api.py                 ← M3 API tests
-│   │   └── test_neo4j_adapter.py       ← M3 Neo4j adapter tests
-│   │
-│   ├── requirements.txt                ← Unified deps (M1+M2+M3)
-│   └── .env.example                    ← Copy to .env and fill in credentials
-│
-├── docs/
-│   ├── INTEGRATION.md                  ← M1/M2/M3 interface contracts & checklist
-│   ├── dev_diary.md                    ← Phase 1 development diary
-│   ├── GT_Modules.md                   ← Module & phase breakdown
-│   └── GraphTrace AI — Complete Project Master Specification.md
-│
-├── sample_project/                     ← Test repo: e-commerce app (Python + JS)
-│   ├── src/
-│   │   ├── auth_service.py
-│   │   ├── order_service.py
-│   │   └── user_repository.py
-│   ├── frontend/
-│   │   └── payment_service.js
-│   └── README.md
-│
-├── scripts/
-│   ├── make_demo.py                    ← Generates .data/demo_graph.json + sample_project.zip
-│   └── generate_contract.py            ← Generates shared/artifact_schema.json
-│
-├── shared/
-│   └── artifact_schema.json            ← JSON Schema for ArtifactGraph (auto-generated)
-│
-├── .gitignore
-├── pytest.ini
-└── README.md
-```
+| Directory | Contents |
+| --- | --- |
+| [backend/app](backend/app/) | Primary FastAPI server, analysis jobs, graph queries and storage adapters |
+| [backend/artifact_intelligence](backend/artifact_intelligence/) | Repository scanning and static extraction of code, tests and documentation |
+| [backend/knowledge_graph](backend/knowledge_graph/) | Neo4j graph construction, persistence and queries |
+| [backend/api](backend/api/) | Routers for the separate backend/main.py entry point |
+| [frontend](frontend/) | React application, project pages and frontend tests |
+| [backend/tests](backend/tests/) | Backend regression suites and retrieval evaluation fixtures |
+| [sample_project](sample_project/) | CloudScale sample source, requirements, documentation, mappings and tests |
+| [shared](shared/) | Generated artifact graph schema |
+| [scripts](scripts/) | Demo generation, contract generation and acceptance checks |
 
----
+Local project data lives in `.data/`. Local configuration, uploaded archives, extracted repositories, dependency installations and build outputs are excluded from Git.
+
+## Finding project documentation
+
+| Looking for | Start here |
+| --- | --- |
+| Current checkpoint, owner decisions and deferred checks | [Pre–Phase 8 readiness audit](docs/PRE_PHASE_8_READINESS_AUDIT.md) |
+| Product scope and team ownership | [Master specification](docs/GraphTrace%20AI%20%E2%80%94%20Complete%20Project%20Master%20Specification.md) and [module breakdown](docs/GT_Modules.md) |
+| Development rules and integration contracts | [Repository instructions](AGENTS.md), [development protocol](DEVELOPMENT_PROTOCOL.md) and [integration guide](docs/INTEGRATION.md) |
+| Hardening scope, implementation and verification | [Plan](docs/PRE_PHASE_8_HARDENING_PLAN.md), [implementation report](docs/HARDENING_IMPLEMENTATION_REPORT.md), [acceptance evidence](docs/HARDENING_ACCEPTANCE.md) and [audit ledger](docs/PRE_PHASE_8_AUDIT_LEDGER.csv) |
+| Earlier phase acceptance | [Architecture](docs/PHASE_4_ACCEPTANCE.md), [Tests](docs/PHASE_5_ACCEPTANCE.md) and [Documentation](docs/PHASE_6_ACCEPTANCE.md) |
+| Session history and earlier design discussions | [Development diary](docs/dev_diary.md) and [restructuring proposal](docs/project_restructuring_report.md) |
+| Earlier walkthroughs and presentation material | [Backend walkthrough](docs/backend_walkthrough.md), [frontend walkthrough](docs/frontend_walkthrough.md) and [Phase 4 presentation guide](docs/presentation/00_MASTER_GUIDE.md) |
+
 
 ## Architecture: How M1, M2, M3 Connect
 
