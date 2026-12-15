@@ -121,8 +121,8 @@ async def get_component_dependencies(project_id: str, component_id: str):
     Drill-down dependency analysis for a single component:
     outgoing/incoming calls, used technologies, and exposed services.
     """
-    deps = _query_engine.get_component_dependencies(component_id)
-    if deps is None:
+    deps = _query_engine.get_component_dependencies(component_id, project_id=project_id)
+    if not deps or "error" in deps:
         raise HTTPException(status_code=404, detail=f"Component {component_id!r} not found.")
     return deps
 

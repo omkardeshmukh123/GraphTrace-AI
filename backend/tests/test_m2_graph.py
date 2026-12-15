@@ -193,6 +193,25 @@ class TestGraphQueryEngine:
         assert len(data["nodes"]) == len(self.artifact_data.entities)
         assert len(data["edges"]) == len(self.artifact_data.relationships)
 
+    def test_project_graph_membership_uses_exact_identity(self, driver):
+        sibling = self.project_id + "-archive"
+        try:
+            with driver.session() as session:
+                session.run("CREATE (:Repository {id:$id, project_id:$pid, name:'Archive'})",
+                            id="repository:" + sibling, pid=sibling).consume()
+            nodes = self.query.get_graph_data(self.project_id)["nodes"]
+            assert {node["id"] for node in nodes} == {e.id for e in self.artifact_data.entities}
+        finally:
+            _cleanup(driver, sibling)
+
+    def test_component_detail_respects_project_membership(self, driver):
+        component = "component:" + self.project_id + ":backend"
+        with driver.session() as session:
+            session.run("CREATE (:Component {id:$id, project_id:$pid, name:'Backend'})",
+                        id=component, pid=self.project_id).consume()
+        assert self.query.get_component_dependencies(component, project_id=self.project_id)["component"]["id"] == component
+        assert "error" in self.query.get_component_dependencies(component, project_id=self.project_id + "-archive")
+
     def test_get_project_tree(self):
         tree = self.query.get_project_tree(self.project_id)
         assert tree is not None

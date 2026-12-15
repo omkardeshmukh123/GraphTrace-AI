@@ -4,7 +4,9 @@ import { api } from '../api';
 import type { ProjectSummary } from '../api';
 import UploadModal from './UploadModal';
 
-export default function AppShell({ children }: { children: React.ReactNode }) {
+export default function AppShell({ children }: {
+  children: (openUpload: () => void, projectRevision: number) => React.ReactNode;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   
@@ -15,15 +17,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [health, setHealth] = useState<{ status: string; store: string } | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [projectRevision, setProjectRevision] = useState(0);
+  const openUpload = () => setShowUploadModal(true);
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth({ status: 'offline', store: 'none' }));
-    api.listProjects().then(setProjects).catch(() => {});
   }, [location.pathname]);
 
+  useEffect(() => {
+    let active = true;
+    api.listProjects().then(projects => { if (active) setProjects(projects); }).catch(() => {});
+    return () => { active = false; };
+  }, [location.pathname, projectRevision]);
+
   function handleUploadSuccess(newProject: ProjectSummary) {
-    setShowUploadModal(false);
-    navigate(`/projects/${newProject.id}`);
+    setProjectRevision(previous => previous + 1);
+    if (showUploadModal) {
+      setShowUploadModal(false);
+      navigate(`/projects/${newProject.id}`);
+    }
   }
 
   const isGraph = location.pathname.includes('/graph');
@@ -150,7 +162,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         {/* Upload Project Action */}
         <button
           className="btn btn-primary btn-sm"
-          onClick={() => setShowUploadModal(true)}
+          onClick={openUpload}
         >
           <span>＋</span> Upload Project
         </button>
@@ -158,16 +170,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <main className="main-content" style={isGraph ? { height: 'calc(100vh - var(--topbar-h))', overflow: 'hidden' } : undefined}>
-        {children}
+        {children(openUpload, projectRevision)}
       </main>
 
       {/* Global Upload Modal */}
-      {showUploadModal && (
-        <UploadModal
-          onClose={() => setShowUploadModal(false)}
-          onSuccess={handleUploadSuccess}
-        />
-      )}
+      <UploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onSuccess={handleUploadSuccess} />
     </div>
   );
 }

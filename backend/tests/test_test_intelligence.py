@@ -13,6 +13,24 @@ from uuid import uuid4
 import pytest
 
 
+def test_related_tests_only_follow_code_ownership_and_actual_evidence_edges():
+    from backend.app.models import ArtifactGraph, Node, Relationship
+
+    graph = ArtifactGraph(project_id="p", nodes=[
+        Node(id=key, name=key, type=kind) for key, kind in (
+            ("p", "PROJECT"), ("f", "FILE"), ("direct", "FUNCTION"), ("doc", "DOCUMENT"),
+            ("other", "CLASS"), ("expected", "TEST_CASE"), ("unrelated", "TEST_CASE"))
+    ], relationships=[
+        Relationship(source=left, target=right, type=kind) for left, kind, right in (
+            ("f", "CONTAINS", "direct"), ("f", "IMPORTS", "direct"), ("direct", "TESTED_BY", "expected"),
+            ("f", "CONTAINS", "doc"), ("doc", "CONTAINS", "other"), ("other", "TESTED_BY", "unrelated"))
+    ])
+    report = related_tests(graph, "f")
+    assert report["evidence_paths"] == [["f", "direct", "expected"]]
+    assert [node.id for node in report["tests"]] == ["expected"]
+    assert {edge.type for edge in report["relationships"]} == {"CONTAINS", "TESTED_BY"}
+
+
 def test_sample_code_maps_only_authentication_tests():
     root = Path(__file__).resolve().parents[2] / "sample_project"
     graph = parse_project(project_id="test-intelligence", repository_root=root, requirements_text=None)

@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { api, ApiError } from '../api';
 import type { ProjectSummary } from '../api';
 
 interface Props {
+  open: boolean;
   onClose: () => void;
   onSuccess: (project: ProjectSummary) => void;
 }
 
 type Tab = 'zip' | 'json';
 
-export default function UploadModal({ onClose, onSuccess }: Props) {
+export default function UploadModal({ open, onClose, onSuccess }: Props) {
   const [tab, setTab] = useState<Tab>('zip');
   const [file, setFile] = useState<File | null>(null);
   const [reqFile, setReqFile] = useState<File | null>(null);
@@ -21,47 +22,83 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
   const [jobId, setJobId] = useState(() => sessionStorage.getItem('graphtrace.analysisJob') ?? '');
   const [jobStage, setJobStage] = useState('');
   const [jobRetry, setJobRetry] = useState(0);
+  const [cancelling, setCancelling] = useState(false);
   const uploadKey = useRef('');
   const dialog = useRef<HTMLDivElement>(null);
+  const notifySuccess = useEffectEvent(onSuccess);
 
   useEffect(() => {
+    if (!open) return;
     const previous = document.activeElement;
     dialog.current?.focus();
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
-  }, []);
+  }, [open]);
+
+  function clearJob() {
+    sessionStorage.removeItem('graphtrace.analysisJob');
+    setJobId('');
+    setJobStage('');
+    uploadKey.current = '';
+  }
 
   useEffect(() => {
-    if (!jobId) return;
+    if (!jobId || cancelling) return;
     const controller = new AbortController();
     let timer: number | undefined;
     const poll = async () => {
       try {
-        const job = await api.analysisJob(jobId, controller.signal);
+        const job = await api.analysisJob(jobId, AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
         if (controller.signal.aborted) return;
         setJobStage(job.stage);
         if (job.state === 'completed' && job.project_id) {
           api.invalidateProjectReads();
-          const project = await api.getProject(job.project_id);
+          const project = await api.getProject(job.project_id,
+            AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
           if (!controller.signal.aborted) {
-            sessionStorage.removeItem('graphtrace.analysisJob');
-            setJobId('');
-            onSuccess(project);
+            clearJob();
+            setError('');
+            setFile(null);
+            setReqFile(null);
+            setMappingsFile(null);
+            notifySuccess(project);
           }
         } else if (job.state === 'failed' || job.state === 'cancelled') {
-          sessionStorage.removeItem('graphtrace.analysisJob');
-          setJobId('');
-          uploadKey.current = '';
-          if (job.state === 'failed') setError(`Analysis failed (${job.error ?? 'unknown error'}).`);
+          clearJob();
+          setError(job.state === 'failed' ? `Analysis failed (${job.error ?? 'unknown error'}).` : '');
         } else {
           timer = window.setTimeout(poll, 600);
         }
       } catch (reason) {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not check analysis progress.');
+        if (controller.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 404) {
+          clearJob();
+          setError('This analysis is no longer available. You can start a new upload.');
+        } else {
+          setError(reason instanceof Error ? reason.message : 'Could not check analysis progress.');
+        }
       }
     };
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [jobId, jobRetry, onSuccess]);
+  }, [jobId, jobRetry, cancelling]);
+
+  async function cancelJob() {
+    setCancelling(true);
+    setError('');
+    try {
+      const job = await api.cancelAnalysis(jobId, AbortSignal.timeout(10000));
+      if (job.state === 'cancelled') clearJob();
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 404) {
+        clearJob();
+        setError('This analysis is no longer available. You can start a new upload.');
+      } else {
+        setError(reason instanceof Error ? reason.message : 'Could not cancel analysis.');
+      }
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   async function handleSubmit() {
     setError('');
@@ -110,6 +147,7 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
     }
   }
 
+  if (!open) return null;
   return (
     <div className="modal-overlay" onClick={(e) => !loading && e.target === e.currentTarget && onClose()}>
       <div className="modal-window" ref={dialog} role="dialog" aria-modal="true"
@@ -330,19 +368,12 @@ export default function UploadModal({ onClose, onSuccess }: Props) {
 
         {/* Modal Footer */}
         <div style={{ padding: '16px 28px 24px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, background: 'rgba(0,0,0,0.1)' }}>
-          {jobId && <span role="status">Analysis {jobStage || 'status pending'}</span>}
+          {jobId && <span role="status">Analysis {jobStage || 'status pending'}. Closing keeps it running.</span>}
           {jobId && error && <button type="button" className="btn btn-secondary" onClick={() => {
             setError(''); setJobRetry(previous => previous + 1);
           }}>Retry status</button>}
-          {jobId && <button type="button" className="btn btn-secondary" disabled={jobStage === 'publishing'}
-            onClick={async () => {
-              try {
-                await api.cancelAnalysis(jobId);
-                setJobRetry(previous => previous + 1);
-              } catch (reason) {
-                setError(reason instanceof Error ? reason.message : 'Could not cancel analysis.');
-              }
-            }}>Cancel analysis</button>}
+          {jobId && <button type="button" className="btn btn-secondary" disabled={cancelling || jobStage === 'publishing'}
+            onClick={() => void cancelJob()}>{cancelling ? 'Cancelling…' : 'Cancel analysis'}</button>}
           <button className="btn btn-secondary" onClick={onClose} disabled={loading}>
             {jobId ? 'Close' : 'Cancel'}
           </button>

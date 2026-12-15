@@ -12,6 +12,22 @@ from backend.app.models import ManualMapping
 from backend.artifact_intelligence.pipeline import parse_project
 
 
+def test_malformed_provider_envelope_keeps_project_evidence(tmp_path, monkeypatch):
+    from backend.app.models import ArtifactGraph, Node
+
+    project = Node(id="example", name="Example", type="PROJECT")
+    graph = ArtifactGraph(project_id=project.id, nodes=[project])
+    settings = Settings(_env_file=None, data_dir=tmp_path, store="local", ai_provider="openai", openai_api_key="test")
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", lambda *a, **kw:
+                        httpx.Response(200, json=[], request=httpx.Request("POST", "http://fixture")))
+    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+        assert client.post("/projects/import", json=graph.model_dump()).status_code == 201
+        response = client.post("/projects/example/ask", json={"question": "Summarize this project."})
+        assert response.status_code == 200
+        assert response.json()["answer"]["status"] == "invalid_output"
+        assert response.json()["evidence"]["entity"]["id"] == project.id
+
+
 @pytest.mark.parametrize(("provider", "model"), [
     ("ollama", ""),
     ("openai", "gpt-6-luna"),

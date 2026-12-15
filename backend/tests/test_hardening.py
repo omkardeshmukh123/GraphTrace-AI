@@ -222,11 +222,18 @@ def test_analysis_jobs_are_retry_safe(tmp_path):
                 break
             sleep(0.02)
         assert job["state"] == "completed", job
+        duplicate = client.post(endpoint, files=files, headers={"Idempotency-Key": "new-upload"})
+        assert duplicate.status_code == 409, duplicate.text
+        assert duplicate.json()["error"]["code"] == "duplicate_repository"
         assert len(client.get("/projects").json()) == 1
     with TestClient(create_app(settings)) as client:
         assert client.get(f"{endpoint}/{job_id}").json()["project_id"] == job["project_id"]
+        assert client.post(endpoint, files=files, headers={"Idempotency-Key": "after-restart"}).status_code == 409
+        assert client.post(endpoint, files=archive({"app.py": "def logout(): pass"}),
+                           headers={"Idempotency-Key": "different-upload"}).status_code == 202
         assert client.delete(f"/projects/{job['project_id']}").status_code == 200
         assert client.get(f"{endpoint}/{job_id}").status_code == 404
+        assert client.post(endpoint, files=files, headers={"Idempotency-Key": "after-delete"}).status_code == 202
 
 
 def test_running_analysis_can_cancel_before_publication(tmp_path, monkeypatch, analysis_scratch):
@@ -245,10 +252,15 @@ def test_running_analysis_can_cancel_before_publication(tmp_path, monkeypatch, a
     monkeypatch.setattr("backend.app.analysis.run_parser", wait_for_cancel)
     settings = Settings(_env_file=None, data_dir=tmp_path, parser=PARSER)
     with TestClient(create_app(settings)) as client:
-        result = client.post("/analysis-jobs", files=archive({"app.py": "pass"}),
+        files = archive({"app.py": "pass"})
+        result = client.post("/analysis-jobs", files=files,
                              headers={"Idempotency-Key": "cancel-test"})
         assert parsing.wait(5)
         job_url = f"/analysis-jobs/{result.json()['id']}"
+        duplicate = client.post("/analysis-jobs", files=files,
+                                headers={"Idempotency-Key": "parallel-upload"})
+        assert duplicate.status_code == 409
+        assert "already in progress" in duplicate.json()["error"]["message"]
         assert client.delete(job_url).json()["state"] == "cancelled"
     assert list(analysis_scratch.iterdir()) == []
     with TestClient(create_app(settings)) as client:
@@ -285,3 +297,25 @@ def test_legacy_graph_at_node_limit_keeps_stored_nodes_readable():
         *(Node(id=f"file-{i}", type="FILE", name=f"file-{i}.py") for i in range(4999)),
     ])
     assert ensure_architecture(graph) == graph
+
+
+def test_publishing_job_survives_transient_store_error(tmp_path):
+    from unittest.mock import Mock
+    import sqlite3
+    import pytest
+    from backend.app.analysis_jobs import AnalysisJobs
+    from backend.app.config import Settings
+    from backend.app.errors import AppError
+
+    store = Mock()
+    jobs = AnalysisJobs(Settings(_env_file=None, data_dir=tmp_path), store)
+    with jobs:
+        with sqlite3.connect(jobs.path) as db:
+            db.execute("INSERT INTO jobs(id,project,state,stage) VALUES ('j','p','running','publishing')")
+    store.get.side_effect = AppError(503, "graph_unavailable", "temporarily unavailable")
+    with pytest.raises(AppError):
+        with jobs:
+            pass
+    store.get.side_effect = None
+    with jobs:
+        assert jobs.get("j")["state"] == "completed"

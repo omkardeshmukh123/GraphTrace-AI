@@ -2,28 +2,27 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import type { ProjectSummary } from '../api';
-import UploadModal from '../components/UploadModal';
 import { nodeColor } from '../nodeColors';
 
-export default function Home() {
+export default function Home({ openUpload, projectRevision }: { openUpload: () => void; projectRevision: number }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [showModal, setShowModal] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const navigate = useNavigate();
 
   useEffect(() => {
+    let active = true;
     api.listProjects()
-      .then(setProjects)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, []);
-
-  function onSuccess(project: ProjectSummary) {
-    setShowModal(false);
-    navigate(`/projects/${project.id}`);
-  }
+      .then(result => {
+        if (!active) return;
+        setProjects(result);
+        setError('');
+      })
+      .catch(e => { if (active) setError(e.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [projectRevision]);
 
   async function handleDeleteProject(id: string, name: string) {
     if (
@@ -64,7 +63,7 @@ export default function Home() {
             GraphTrace AI connects source code, AST entities, requirements, and documentation into a unified, queryable software knowledge graph with real-time traceability and dependency analysis.
           </p>
           <div className="hero-actions">
-            <button className="btn btn-primary" onClick={() => setShowModal(true)}>
+            <button className="btn btn-primary" onClick={openUpload}>
               <span>＋</span> Upload Repository
             </button>
             {projects.some((p) => p.id === 'demo') ? (
@@ -148,7 +147,7 @@ export default function Home() {
           <p style={{ color: 'var(--text-secondary)', fontSize: 14, maxWidth: 460, margin: '0 auto 20px' }}>
             Upload a software repository ZIP archive. Member 1's AST parser will automatically extract software entities and build the knowledge graph.
           </p>
-          <button className="btn btn-primary" onClick={() => setShowModal(true)}>
+          <button className="btn btn-primary" onClick={openUpload}>
             Upload your first project
           </button>
         </div>
@@ -262,7 +261,6 @@ export default function Home() {
         </div>
       )}
 
-      {showModal && <UploadModal onClose={() => setShowModal(false)} onSuccess={onSuccess} />}
     </div>
   );
 }

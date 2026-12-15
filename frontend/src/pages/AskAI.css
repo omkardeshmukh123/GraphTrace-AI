@@ -66,7 +66,7 @@
   aspect-ratio: 1;
   border: 1px solid var(--border-glow);
   border-radius: 1.1rem;
-  background: var(--gradient-glow);
+  background: var(--primary-dim);
   color: #c7caff;
 }
 
@@ -185,6 +185,7 @@
 .ask-source-panel > * + *, .ask-evidence-group article { margin-top: .55rem; }
 .ask-source-panel ul, .ask-source-panel ol, .ask-evidence-group ul { padding-left: 1.25rem; }
 .ask-exports { display: flex; flex-wrap: wrap; gap: 1rem; }
+.ask-save { margin-top: .75rem; }
 .ask-evidence-group { padding-block: .5rem; border-top: 1px solid var(--border-subtle); }
 .ask-evidence-group h3 { font-size: .95rem; color: var(--text-primary); }
 .ask-evidence-group pre { font-size: .8rem; margin-top: .25rem; overflow-wrap: anywhere; }

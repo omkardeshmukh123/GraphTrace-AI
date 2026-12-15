@@ -39,8 +39,10 @@ class AnalysisJobs:
             for row in db.execute("SELECT id, project FROM jobs WHERE stage='publishing' AND state='running'").fetchall():
                 try:
                     self.store.get(row["project"])
-                except AppError:
-                    continue
+                except AppError as error:
+                    if error.code == "project_not_found":
+                        continue
+                    raise
                 db.execute("UPDATE jobs SET state='completed', stage='completed' WHERE id=?", (row["id"],))
             db.execute("UPDATE jobs SET state='failed', stage='failed', error='interrupted' "
                        "WHERE state IN ('queued', 'running')")
@@ -69,11 +71,21 @@ class AnalysisJobs:
                                    [sha256(value).hexdigest() if value is not None else None
                                     for value in payloads])).encode()).hexdigest()
         with self._lock, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             previous = db.execute("SELECT * FROM jobs WHERE request_key=?", (key,)).fetchone()
             if previous:
                 if previous["fingerprint"] != fingerprint:
                     raise AppError(409, "idempotency_conflict", "This key belongs to different analysis input.")
                 return self._view(previous)
+            duplicate = db.execute(
+                "SELECT state FROM jobs WHERE fingerprint=? AND state IN ('queued', 'running', 'completed') "
+                "ORDER BY (state='completed') DESC LIMIT 1", (fingerprint,),
+            ).fetchone()
+            if duplicate:
+                message = ("This ZIP and its sidecars have already been imported."
+                           if duplicate["state"] == "completed"
+                           else "Analysis of this ZIP and its sidecars is already in progress.")
+                raise AppError(409, "duplicate_repository", message)
             active = db.execute("SELECT count(*) FROM jobs WHERE repository IS NOT NULL").fetchone()[0]
             if active >= config.analysis_workers + config.analysis_queue_size:
                 raise AppError(503, "analysis_queue_full", "The analysis queue is full. Retry shortly.")

@@ -84,8 +84,14 @@ def _generate(settings: Settings, runtime: ProviderRuntime, evidence: str, quest
     })
     response.raise_for_status()
     data = response.json()
+    if not isinstance(data, dict):
+        raise ValueError("Provider response must be an object")
     raw_usage = data.get("usage") or {}
+    if not isinstance(raw_usage, dict):
+        raise ValueError("Provider usage must be an object")
     details = raw_usage.get("input_tokens_details") or {}
+    if not isinstance(details, dict):
+        raise ValueError("Provider input token details must be an object")
     usage = {
         "input_tokens": raw_usage.get("input_tokens"),
         "output_tokens": raw_usage.get("output_tokens"),

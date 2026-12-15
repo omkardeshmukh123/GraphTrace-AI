@@ -49,7 +49,7 @@ class GraphQueryEngine:
             nodes_result = session.run(
                 """
                 MATCH (n)
-                WHERE n.project_id = $project_id OR n.id STARTS WITH ('repository:' + $project_id)
+                WHERE n.project_id = $project_id OR (n:Repository AND n.project_id IS NULL AND n.id = 'repository:' + $project_id)
                 RETURN
                     n.id        AS id,
                     labels(n)[0] AS label,
@@ -75,8 +75,8 @@ class GraphQueryEngine:
             edges_result = session.run(
                 """
                 MATCH (a)-[r]->(b)
-                WHERE (a.project_id = $project_id OR a.id STARTS WITH ('repository:' + $project_id))
-                  AND (b.project_id = $project_id OR b.id STARTS WITH ('repository:' + $project_id))
+                WHERE (a.project_id = $project_id OR (a:Repository AND a.project_id IS NULL AND a.id = 'repository:' + $project_id))
+                  AND (b.project_id = $project_id OR (b:Repository AND b.project_id IS NULL AND b.id = 'repository:' + $project_id))
                 RETURN
                     a.id AS source,
                     type(r) AS rel_type,
@@ -177,7 +177,7 @@ class GraphQueryEngine:
             rel_result = session.run(
                 """
                 MATCH (a)-[r]->(b)
-                WHERE a.project_id = $project_id
+                WHERE a.project_id = $project_id AND b.project_id = $project_id
                 RETURN count(r) AS total_rels
                 """,
                 project_id=project_id,
@@ -213,7 +213,7 @@ class GraphQueryEngine:
             repo_result = session.run(
                 """
                 MATCH (r:Repository)
-                WHERE r.id = 'repository:' + $project_id OR r.project_id = $project_id
+                WHERE r.project_id = $project_id OR (r.project_id IS NULL AND r.id = 'repository:' + $project_id)
                 RETURN r.id AS id, r.name AS name, properties(r) AS props
                 LIMIT 1
                 """,
@@ -227,11 +227,11 @@ class GraphQueryEngine:
                 "id": repo_record["id"],
                 "name": repo_record["name"],
                 "type": "Repository",
-                "children": self._get_children_recursive(repo_record["id"], session, depth=0),
+                "children": self._get_children_recursive(repo_record["id"], session, depth=0, project_id=project_id),
             }
             return root
 
-    def _get_children_recursive(self, node_id: str, session, depth: int) -> list[dict]:
+    def _get_children_recursive(self, node_id: str, session, depth: int, project_id: str) -> list[dict]:
         """Recursively fetch children (max depth 4 for Phase 1)."""
         if depth >= 4:
             return []
@@ -239,11 +239,14 @@ class GraphQueryEngine:
         result = session.run(
             """
             MATCH (parent {id: $id})-[r:CONTAINS|DEFINES|HAS_README]->(child)
+            WHERE (parent.project_id = $project OR
+                   (parent:Repository AND parent.project_id IS NULL AND parent.id = 'repository:' + $project))
+              AND child.project_id = $project
             RETURN child.id AS id, child.name AS name,
                    labels(child)[0] AS label, type(r) AS rel_type
             ORDER BY label, name
             """,
-            id=node_id,
+            id=node_id, project=project_id,
         )
         children = []
         for r in result:
@@ -252,7 +255,7 @@ class GraphQueryEngine:
                 "name": r["name"],
                 "type": r["label"],
                 "via": r["rel_type"],
-                "children": self._get_children_recursive(r["id"], session, depth + 1),
+                "children": self._get_children_recursive(r["id"], session, depth + 1, project_id),
             }
             children.append(child)
         return children
@@ -307,7 +310,7 @@ class GraphQueryEngine:
             edges_result = session.run(
                 """
                 MATCH (a)-[r]->(b)
-                WHERE a.project_id = $project_id
+                WHERE a.project_id = $project_id AND b.project_id = $project_id
                   AND labels(a)[0] IN ['System', 'Component', 'Service', 'Technology']
                   AND labels(b)[0] IN ['System', 'Component', 'Service', 'Technology']
                 RETURN
@@ -346,7 +349,9 @@ class GraphQueryEngine:
                 MATCH (c:Component)
                 WHERE c.project_id = $project_id
                 OPTIONAL MATCH (c)-[:USES]->(t:Technology)
+                WHERE t.project_id = $project_id
                 OPTIONAL MATCH (c)-[:EXPOSES]->(api:Component)
+                WHERE api.project_id = $project_id
                 RETURN
                     c.id       AS id,
                     c.name     AS name,
@@ -370,7 +375,7 @@ class GraphQueryEngine:
                 for r in result
             ]
 
-    def get_component_dependencies(self, component_id: str) -> dict:
+    def get_component_dependencies(self, component_id: str, *, project_id: str | None = None) -> dict:
         """
         Return the dependency graph for a single component:
           - Outgoing COMMUNICATES_WITH (what this component depends on)
@@ -393,11 +398,12 @@ class GraphQueryEngine:
             # Get the component itself
             comp_result = session.run(
                 """
-                MATCH (c {id: $id})
+                MATCH (c:Component {id: $id})
+                WHERE $project IS NULL OR (c.project_id = $project)
                 RETURN c.id AS id, c.name AS name,
                        c.category AS category, labels(c)[0] AS label
                 """,
-                id=component_id,
+                id=component_id, project=project_id,
             )
             comp_record = comp_result.single()
             if not comp_record:
@@ -413,45 +419,49 @@ class GraphQueryEngine:
             # Outgoing COMMUNICATES_WITH
             calls_result = session.run(
                 """
-                MATCH (c {id: $id})-[:COMMUNICATES_WITH]->(target)
+                MATCH (c:Component {id: $id})-[:COMMUNICATES_WITH]->(target)
+                WHERE $project IS NULL OR (c.project_id = $project AND target.project_id = $project)
                 RETURN target.id AS id, target.name AS name, labels(target)[0] AS type
                 ORDER BY name
                 """,
-                id=component_id,
+                id=component_id, project=project_id,
             )
             calls = [dict(r) for r in calls_result]
 
             # Incoming COMMUNICATES_WITH
             called_by_result = session.run(
                 """
-                MATCH (source)-[:COMMUNICATES_WITH]->(c {id: $id})
+                MATCH (source)-[:COMMUNICATES_WITH]->(c:Component {id: $id})
+                WHERE $project IS NULL OR (c.project_id = $project AND source.project_id = $project)
                 RETURN source.id AS id, source.name AS name, labels(source)[0] AS type
                 ORDER BY name
                 """,
-                id=component_id,
+                id=component_id, project=project_id,
             )
             called_by = [dict(r) for r in called_by_result]
 
             # USES (technology dependencies)
             uses_result = session.run(
                 """
-                MATCH (c {id: $id})-[:USES]->(t:Technology)
+                MATCH (c:Component {id: $id})-[:USES]->(t:Technology)
+                WHERE $project IS NULL OR (c.project_id = $project AND t.project_id = $project)
                 RETURN t.id AS id, t.name AS name,
                        t.tech_name AS tech_name, t.category AS category
                 ORDER BY name
                 """,
-                id=component_id,
+                id=component_id, project=project_id,
             )
             uses = [dict(r) for r in uses_result]
 
             # EXPOSES (API surface)
             exposes_result = session.run(
                 """
-                MATCH (c {id: $id})-[:EXPOSES]->(api)
+                MATCH (c:Component {id: $id})-[:EXPOSES]->(api)
+                WHERE $project IS NULL OR (c.project_id = $project AND api.project_id = $project)
                 RETURN api.id AS id, api.name AS name
                 ORDER BY name
                 """,
-                id=component_id,
+                id=component_id, project=project_id,
             )
             exposes = [dict(r) for r in exposes_result]
 
@@ -485,6 +495,7 @@ class GraphQueryEngine:
                 MATCH (t:Technology)
                 WHERE t.project_id = $project_id
                 OPTIONAL MATCH (c:Component)-[:USES]->(t)
+                WHERE c.project_id = $project_id
                 RETURN
                     t.id        AS id,
                     t.name      AS name,

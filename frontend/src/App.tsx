@@ -26,12 +26,12 @@ class PageErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
-function ProjectRoutes() {
+function ProjectRoutes({ openUpload, projectRevision }: { openUpload: () => void; projectRevision: number }) {
   const { pathname } = useLocation();
   return <PageErrorBoundary key={pathname}>
     <Suspense fallback={<main className="page-container"><p role="status">Loading page…</p></main>}>
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Home openUpload={openUpload} projectRevision={projectRevision} />} />
         <Route path="/projects/:projectId" element={<Dashboard />} />
         <Route path="/projects/:projectId/architecture" element={<Architecture />} />
         <Route path="/projects/:projectId/graph" element={<GraphExplorer />} />
@@ -50,7 +50,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppShell>
-        <ProjectRoutes />
+        {(openUpload, projectRevision) => <ProjectRoutes openUpload={openUpload} projectRevision={projectRevision} />}
       </AppShell>
     </BrowserRouter>
   );

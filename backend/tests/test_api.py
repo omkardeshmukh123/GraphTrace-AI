@@ -323,6 +323,43 @@ def test_phase4_neo4j_rollback_and_legacy_read(phase4_neo4j_settings, monkeypatc
         assert app.state.store.get(project_id) == before
 
 
+def test_local_create_only_when_hardlinks_unavailable(tmp_path, monkeypatch):
+    from backend.app.errors import AppError
+    from backend.app.graph.store import LocalGraphStore
+    from backend.app.models import ArtifactGraph, Node
+
+    store = LocalGraphStore(tmp_path)
+    graph = ArtifactGraph(project_id="same", nodes=[Node(id="same", type="PROJECT", name="A")])
+    barrier = Barrier(2, timeout=5)
+    original = os.replace
+
+    def unavailable(*args):
+        raise NotImplementedError("no hard links")
+
+    def simultaneous_replace(*args):
+        barrier.wait()
+        original(*args)
+
+    monkeypatch.setattr(os, "link", unavailable)
+    monkeypatch.setattr(os, "replace", simultaneous_replace)
+
+    def publish(_):
+        try:
+            store.save(graph)
+            return 201
+        except AppError as error:
+            return error.status
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        statuses = sorted(workers.map(publish, range(2)))
+    if os.name == "nt":
+        assert statuses == [201, 409]
+        assert store.get("same") == graph
+    else:
+        assert statuses == [503, 503]
+        assert store.list_projects() == []
+
+
 def test_phase4_neo4j_concurrent_duplicate_import_is_a_conflict(phase4_neo4j_settings, monkeypatch):
     from backend.knowledge_graph import graph_writer
 

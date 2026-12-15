@@ -4,6 +4,14 @@
    ─────────────────────────────────────────────── */
 
 const BASE = '/api';
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 interface CachedRead {
   promise: Promise<unknown>;
   controller: AbortController;
@@ -32,7 +40,7 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
+    throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`);
   }
   return res.json();
 }
@@ -272,7 +280,8 @@ export const api = {
     return body as AnalysisJob;
   },
   analysisJob: (id: string, signal?: AbortSignal) => fetchJson<AnalysisJob>(`/analysis-jobs/${id}`, { signal }),
-  cancelAnalysis: (id: string) => req<AnalysisJob>(`/analysis-jobs/${id}`, { method: 'DELETE' }),
+  cancelAnalysis: (id: string, signal?: AbortSignal) =>
+    req<AnalysisJob>(`/analysis-jobs/${id}`, { method: 'DELETE', signal }),
   invalidateProjectReads: () => reads.clear(),
   graphPreview: (projectId: string, nodeType?: string, focus?: string, signal?: AbortSignal) => {
     const query = new URLSearchParams();
@@ -300,7 +309,7 @@ export const api = {
 
   listProjects: () => req<ProjectSummary[]>('/projects'),
 
-  getProject: (id: string) => req<ProjectSummary>(`/projects/${id}`),
+  getProject: (id: string, signal?: AbortSignal) => req<ProjectSummary>(`/projects/${id}`, { signal }),
 
   analyzeProject: (formData: FormData) =>
     fetch(`${BASE}/projects/analyze`, { method: 'POST', body: formData })

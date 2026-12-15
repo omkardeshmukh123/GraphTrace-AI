@@ -94,12 +94,13 @@ class LocalGraphStore:
             # temporary and target are both created inside self.directory on the same filesystem.
             try:
                 os.link(temporary, target)
+            except FileExistsError:
+                raise
             except (OSError, NotImplementedError) as err:
-                if isinstance(err, FileExistsError):
-                    raise
-                if target.exists():
-                    raise FileExistsError
-                os.replace(temporary, target)
+                if os.name != "nt":
+                    raise AppError(503, "storage_unavailable", "Atomic project creation is unavailable.") from err
+                # Windows rename fails atomically when the destination already exists.
+                os.rename(temporary, target)
         except FileExistsError as exc:
             raise AppError(409, "project_exists", "This project ID already exists; use a new project ID.") from exc
         finally:

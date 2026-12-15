@@ -248,6 +248,34 @@ a:hover {
   flex: 1;
 }
 
+@media (max-width: 850px) {
+  .topbar {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .topbar .project-selector {
+    order: 1;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .project-selector select { min-width: 0; }
+
+  .topbar-nav {
+    order: 2;
+    flex: 1 1 100%;
+    min-width: 0;
+    margin-left: 0;
+    overflow-x: auto;
+  }
+
+  .topbar-nav .nav-link { white-space: nowrap; }
+  .topbar-nav .nav-link.active::after { bottom: 0; }
+}
+
 /* Engine Status Pill */
 .engine-status {
   display: flex;

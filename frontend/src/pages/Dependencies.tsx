@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { DependencyView, GraphNode, PathView } from '../api';
@@ -27,6 +27,14 @@ export default function Dependencies() {
   const [pathData, setPathData] = useState<PathView | null>(null);
   const [pathLoading, setPathLoading] = useState<boolean>(false);
   const [pathError, setPathError] = useState<string>('');
+  const pathRequest = useRef(0);
+
+  function clearPath() {
+    pathRequest.current++;
+    setPathData(null);
+    setPathLoading(false);
+    setPathError('');
+  }
 
   // Load all nodes for the pickers
   useEffect(() => {
@@ -53,7 +61,7 @@ export default function Dependencies() {
     let active = true;
     api.getDependencies(projectId, selectedNodeId, direction, maxDepth)
       .then(data => { if (active) { setDepData(data); setError(''); } })
-      .catch((e) => { if (active) setError(e.message); })
+      .catch((e) => { if (active) { setDepData(null); setError(e.message); } })
       .finally(() => { if (active) setCompletedRequest(requestKey); });
     return () => { active = false; };
   }, [projectId, selectedNodeId, direction, maxDepth, requestKey]);
@@ -61,12 +69,14 @@ export default function Dependencies() {
   // Calculate Shortest Path
   function calculatePath() {
     if (!projectId || !sourceNodeId || !targetNodeId) return;
+    const request = ++pathRequest.current;
+    setPathData(null);
     setPathLoading(true);
     setPathError('');
     api.getPaths(projectId, sourceNodeId, targetNodeId, 6, true)
-      .then(setPathData)
-      .catch((e) => setPathError(e.message))
-      .finally(() => setPathLoading(false));
+      .then(data => { if (request === pathRequest.current) setPathData(data); })
+      .catch((e) => { if (request === pathRequest.current) setPathError(e.message); })
+      .finally(() => { if (request === pathRequest.current) setPathLoading(false); });
   }
 
   const selectedNode = allNodes.find((n) => n.id === selectedNodeId);
@@ -218,7 +228,7 @@ export default function Dependencies() {
 
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontSize: 22, fontWeight: 800, color: '#fff' }}>
-                  {Object.keys(depData?.distances || {}).length - 1}
+                  {!loading && depData ? Object.keys(depData.distances).length - 1 : '—'}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>
                   Reachable Entities
@@ -240,7 +250,7 @@ export default function Dependencies() {
           )}
 
           {/* Grouped Tree List */}
-          {!loading && Object.keys(groupedByDistance).length === 0 && (
+          {!loading && !error && depData && Object.keys(groupedByDistance).length === 0 && (
             <div style={{ textAlign: 'center', padding: 48, color: 'var(--text-muted)' }}>
               No {direction} dependencies detected within depth {maxDepth}.
             </div>
@@ -318,7 +328,7 @@ export default function Dependencies() {
               </label>
               <select
                 value={sourceNodeId}
-                onChange={(e) => setSourceNodeId(e.target.value)}
+                onChange={(e) => { clearPath(); setSourceNodeId(e.target.value); }}
                 style={{ width: '100%', padding: '8px 10px', background: 'var(--bg-raised)', border: '1px solid var(--border-subtle)', borderRadius: 6, color: '#fff', fontSize: 12 }}
               >
                 {allNodes.map((n) => (
@@ -339,7 +349,7 @@ export default function Dependencies() {
               </label>
               <select
                 value={targetNodeId}
-                onChange={(e) => setTargetNodeId(e.target.value)}
+                onChange={(e) => { clearPath(); setTargetNodeId(e.target.value); }}
                 style={{ width: '100%', padding: '8px 10px', background: 'var(--bg-raised)', border: '1px solid var(--border-subtle)', borderRadius: 6, color: '#fff', fontSize: 12 }}
               >
                 {allNodes.map((n) => (

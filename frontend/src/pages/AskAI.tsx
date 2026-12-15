@@ -7,6 +7,16 @@ import './AskAI.css';
 type Reply = { evidence: ProjectEvidence; answer: ProjectAnswer };
 type Turn = { id: number; question: string; reply?: Reply; error?: string; stopped?: boolean };
 
+function readTranscript(key: string): Turn[] {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? '[]') as Turn[];
+    if (!Array.isArray(saved)) return [];
+    return saved.map(turn => turn.reply || turn.error ? turn : { ...turn, stopped: true });
+  } catch {
+    return [];
+  }
+}
+
 const STARTERS = [
   { label: 'Project overview', question: 'Summarize this project.' },
   { label: 'Trace a requirement', question: 'Which tests and docs support REQ-001?' },
@@ -21,10 +31,11 @@ export default function AskAI() {
 }
 
 function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; initialQuestion: string }) {
+  const storageKey = `graphtrace.ask.v1:${projectId}`;
   const [input, setInput] = useState(initialQuestion);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useState(() => readTranscript(storageKey));
   const activeRequest = useRef<AbortController | null>(null);
-  const sequence = useRef(0);
+  const sequence = useRef(turns.at(-1)?.id ?? 0);
   const transcript = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const followLatest = useRef(true);
@@ -66,6 +77,14 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
   }
 
   useEffect(() => () => activeRequest.current?.abort(), []);
+  useEffect(() => {
+    try {
+      if (turns.length) sessionStorage.setItem(storageKey, JSON.stringify(turns));
+      else sessionStorage.removeItem(storageKey);
+    } catch {
+      // Limited or disabled browser storage should not interrupt the current conversation.
+    }
+  }, [storageKey, turns]);
   useEffect(() => {
     if (transcript.current && followLatest.current) {
       transcript.current.scrollTop = transcript.current.scrollHeight;
@@ -159,6 +178,46 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
     [...new Set(answer?.status === 'generated' ? answer.claims.flatMap(claim => claim.citations) : [])]
       .map((id, index) => [id, index + 1]),
   );
+  const saveResponse = () => {
+    const lines = ['# GraphTrace AI response', '', '## Question', '', submitted, '', '## Answer', ''];
+    if (answer.status === 'generated') {
+      lines.push(...answer.claims.map(claim => {
+        const references = [...new Set(claim.citations)].map(id => `[${citationNumbers.get(id)}]`).join(' ');
+        return [claim.text, references].filter(Boolean).join(' ');
+      }));
+    } else {
+      lines.push(`Answer status: ${answer.status.replaceAll('_', ' ')}`);
+      if (result.status === 'resolved') {
+        lines.push('', `Matched entity: ${result.entity.name}`);
+        if (overview) lines.push(`Snapshot: ${overview.node_count} entities, ${overview.relationship_count} relationships.`);
+      } else if (result.status === 'ambiguous') {
+        lines.push('', 'Matching entities:', ...result.candidates.map(node => `- ${node.name}`));
+      } else {
+        lines.push('', 'No matching entity.');
+      }
+    }
+    if (sources.length) {
+      lines.push('', '## Sources');
+      for (const item of new Map(sources.map(source => [source.id, source])).values()) {
+        const number = citationNumbers.get(item.id);
+        lines.push('', `### ${number === undefined ? '' : `[${number}] `}${item.name}`);
+        if ('graph_path' in item) {
+          if (item.path) {
+            const range = [item.line_start, item.line_end].filter(line => line != null).join('–');
+            lines.push(`Source: ${item.path}${range ? `:${range}` : ''}`);
+          }
+          if (item.graph_path.length > 1) lines.push(item.graph_path.map(step => step.name).join(' → '));
+          if (item.excerpt) lines.push('', ...item.excerpt.split('\n').map(line => `> ${line}`));
+        }
+      }
+    }
+    const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'graphtrace-response.md';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const overviewStats = overview ? [
     ['Components', overview.counts.COMPONENT ?? 0],
     ['Requirements', overview.counts.REQUIREMENT ?? 0],
@@ -249,5 +308,6 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
       </>}
       </details>
     </section>}
+    <button type="button" className="ask-new ask-save" onClick={saveResponse}>Save response</button>
   </>;
 }
