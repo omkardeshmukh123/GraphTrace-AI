@@ -1,0 +1,1 @@
+var e={role:`button`,tabIndex:0,onKeyDown(e){e.target===e.currentTarget&&[`Enter`,` `].includes(e.key)&&(e.preventDefault(),e.repeat||e.currentTarget.click())}};export{e as t};
