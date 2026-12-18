@@ -7,6 +7,8 @@ import { nodeColor, nodeSize } from '../nodeColors';
 import NodeCard from '../components/NodeCard';
 
 interface FGNode extends GraphNode {
+  fx?: number | null;
+  fy?: number | null;
   x?: number;
   y?: number;
   __highlighted?: boolean;
@@ -76,6 +78,9 @@ function ProjectGraph() {
   }, [projectId, searchParams, fullGraph]);
 
   // Derived: Active filtered nodes and links
+  const [layout, setLayout] = useState<'Clusters' | 'Orbit' | 'Force'>('Clusters');
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [motion, setMotion] = useState(!reduced);
   const { nodes, links } = useMemo(() => {
     if (!graphData) return { nodes: [], links: [] };
 
@@ -93,9 +98,37 @@ function ProjectGraph() {
       (e) => filteredIds.has(e.source) && filteredIds.has(e.target)
     );
 
-    return { nodes: filtered.map(node => ({ ...node })) as FGNode[],
+    // Pin only the display copies. Never mutate API records used by NodeCard.
+    const groups = [...new Set(filtered.map(n => n.type))].sort();
+    const offsets = new Map<string, number>();
+    const counts = new Map<string, number>();
+    for (const n of filtered) counts.set(n.type, (counts.get(n.type) ?? 0) + 1);
+    const size = Math.sqrt(Math.max(1, ...counts.values())) * 34;
+    const radius = groups.length === 1 ? 0 : size * 1.25 / Math.sin(Math.PI / groups.length);
+    const positioned = filtered.map((node, i): FGNode => {
+      if (layout === 'Force') return { ...node };
+      const index = offsets.get(node.type) ?? 0;
+      offsets.set(node.type, index + 1);
+      const angle = groups.indexOf(node.type) * 2 * Math.PI / groups.length;
+      const ring = Math.floor(i / 32);
+      const theta = layout === 'Orbit'
+        ? (i % 32) * 2 * Math.PI / Math.min(32, filtered.length - ring * 32)
+        : index * 2.399963;
+      const r = layout === 'Orbit' ? 165 + ring * 55 : 34 * Math.sqrt(index);
+      const fx = (layout === 'Clusters' ? radius * Math.cos(angle) : 0) + r * Math.cos(theta);
+      const fy = (layout === 'Clusters' ? radius * Math.sin(angle) : 0) + r * Math.sin(theta);
+      return { ...node, x: fx, y: fy, fx, fy };
+    });
+    return { nodes: positioned,
       links: filteredLinks.map(edge => ({ ...edge })) as FGLink[] };
-  }, [graphData, activeTypes, search]);
+  }, [graphData, activeTypes, search, layout]);
+
+  const scene = useMemo(() => ({ nodes, links }), [nodes, links]);
+  useEffect(() => {
+    if (!nodes.length || layout === 'Force') return;
+    const frame = requestAnimationFrame(() => fgRef.current?.zoomToFit(reduced ? 0 : 360, 60));
+    return () => cancelAnimationFrame(frame);
+  }, [nodes, layout, reduced]);
 
   // Highlight neighborhood on selection
   const highlightedIds = useMemo(() => {
@@ -115,6 +148,11 @@ function ProjectGraph() {
     (node: FGNode) => {
       const match = graphData?.nodes.find((n) => n.id === node.id);
       setSelectedNode(match ?? null);
+      if (node.x !== undefined && node.y !== undefined) {
+        const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 420;
+        fgRef.current?.centerAt(node.x, node.y, duration);
+        fgRef.current?.zoom(Math.max(1.5, fgRef.current.zoom()), duration);
+      }
     },
     [graphData]
   );
@@ -196,11 +234,27 @@ function ProjectGraph() {
         ctx.stroke();
       }
 
+      if (isSelected) {
+        const phase = motion ? (performance.now() % 1800) / 1800 : 0.25;
+        ctx.beginPath();
+        ctx.arc(x, y, baseRadius + (7 + 14 * phase) / globalScale, 0, Math.PI * 2);
+        ctx.lineWidth = 1.6 / globalScale;
+        ctx.strokeStyle = 'rgba(107,242,208,' + (1 - phase) + ')';
+        ctx.stroke();
+      }
+
       // Core Circle
       ctx.beginPath();
       ctx.arc(x, y, baseRadius, 0, 2 * Math.PI, false);
-      ctx.fillStyle = color;
+      const sphere = ctx.createRadialGradient(x - baseRadius * .32, y - baseRadius * .32, 0, x, y, baseRadius);
+      sphere.addColorStop(0, '#efffff');
+      sphere.addColorStop(.55, color);
+      sphere.addColorStop(1, color + 'aa');
+      ctx.shadowColor = color;
+      ctx.shadowBlur = isHovered || isSelected ? 20 : 6;
+      ctx.fillStyle = sphere;
       ctx.fill();
+      ctx.shadowBlur = 0;
       ctx.lineWidth = 1;
       ctx.strokeStyle = 'rgba(255,255,255,0.4)';
       ctx.stroke();
@@ -223,7 +277,7 @@ function ProjectGraph() {
 
       ctx.restore();
     },
-    [selectedNode, hoverNode, highlightedIds, focusNeighborsMode, showLabels]
+    [selectedNode, hoverNode, highlightedIds, focusNeighborsMode, showLabels, motion]
   );
 
   return (
@@ -254,6 +308,14 @@ function ProjectGraph() {
             title="Dim nodes not directly connected to the selected entity"
           >
             🎯 Neighbor Focus
+          </button>
+          <button className="btn btn-sm btn-secondary" title="Cycle type clusters, orbital rings and force simulation"
+            onClick={() => setLayout(layout === 'Clusters' ? 'Orbit' : layout === 'Orbit' ? 'Force' : 'Clusters')}>
+            Layout: {layout}
+          </button>
+          <button className="btn btn-sm btn-secondary" aria-pressed={motion}
+            onClick={() => setMotion(value => !value)}>
+            Flow: {motion ? 'On' : 'Off'}
           </button>
           {selectedNode && !fullGraph && <button className="btn btn-sm btn-secondary" onClick={() => {
             setError(''); setLoading(true);
@@ -325,7 +387,28 @@ function ProjectGraph() {
       {!loading && (
         <ForceGraph2D
           ref={fgRef}
-          graphData={{ nodes, links }}
+          graphData={scene}
+          linkCurvature={0.13}
+          onRenderFramePre={(ctx, scale) => {
+            if (scale <= 0) return;
+            const t = ctx.getTransform();
+            const step = 26 * (window.devicePixelRatio || 1);
+            ctx.save();
+            ctx.resetTransform();
+            ctx.fillStyle = 'rgba(145, 170, 205, .17)';
+            for (let x = t.e % step; x < ctx.canvas.width; x += step) {
+              for (let y = t.f % step; y < ctx.canvas.height; y += step) {
+                ctx.fillRect(x, y, step / 22, step / 22);
+              }
+            }
+            ctx.restore();
+          }}
+          onNodeDragEnd={node => {
+            if (layout !== 'Force') {
+              node.fx = node.x;
+              node.fy = node.y;
+            }
+          }}
           nodeId="id"
           nodeLabel={(n: any) => `${n.type}: ${n.name}`}
           nodeCanvasObject={paintNode as any}
@@ -339,14 +422,15 @@ function ProjectGraph() {
           onNodeHover={(n: any) => setHoverNode(n ? { id: n.id, type: n.type, name: n.name, properties: n.properties } : null)}
           linkColor={(link: any) => {
             const isHighlighted = highlightedIds.has(link.source?.id || link.source) && highlightedIds.has(link.target?.id || link.target);
-            if (isHighlighted) return 'rgba(129, 140, 248, 0.85)';
-            return focusNeighborsMode && selectedNode ? 'rgba(255, 255, 255, 0.04)' : 'rgba(255, 255, 255, 0.12)';
+            if (isHighlighted) return 'rgba(99, 247, 210, 0.92)';
+            if (focusNeighborsMode && selectedNode) return 'rgba(255,255,255,0.04)';
+            return link.source?.type ? nodeColor(link.source.type) + '70' : '#8395af55';
           }}
           linkWidth={(link: any) => {
             const isHighlighted = highlightedIds.has(link.source?.id || link.source) && highlightedIds.has(link.target?.id || link.target);
             return isHighlighted ? 2.2 : 1;
           }}
-          linkDirectionalParticles={2}
+          linkDirectionalParticles={motion ? 2 : 0}
           linkDirectionalParticleSpeed={0.005}
           linkDirectionalParticleWidth={(link: any) => {
             const isHighlighted = highlightedIds.has(link.source?.id || link.source) && highlightedIds.has(link.target?.id || link.target);
@@ -354,7 +438,7 @@ function ProjectGraph() {
           }}
           linkDirectionalParticleColor={(link: any) => {
             const isHighlighted = highlightedIds.has(link.source?.id || link.source) && highlightedIds.has(link.target?.id || link.target);
-            return isHighlighted ? '#a855f7' : '#6366f1';
+            return isHighlighted ? '#92ffdf' : '#91a5eb';
           }}
           backgroundColor="#080a0f"
           cooldownTicks={window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 120}
