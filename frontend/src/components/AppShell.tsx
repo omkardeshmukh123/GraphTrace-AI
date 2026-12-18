@@ -1,3 +1,5 @@
+import { Icon } from './Icon';
+import { sections } from '../navigation';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -9,7 +11,7 @@ export default function AppShell({ children }: {
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  
+
   // Extract project ID from pathname (e.g. /projects/demo/graph -> demo)
   const pathMatch = location.pathname.match(/\/projects\/([^/]+)/);
   const currentProjectId = pathMatch ? pathMatch[1] : null;
@@ -38,143 +40,80 @@ export default function AppShell({ children }: {
     }
   }
 
-  const isGraph = location.pathname.includes('/graph');
+  const [compact, setCompact] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const project = projects.find(item => item.id === currentProjectId);
+  const base = '/projects/' + currentProjectId;
+  const section = sections.find(([, , path]) => location.pathname === base + path);
+  const brand = <Link onClick={() => setMobile(false)} className="brand" to="/" aria-label="GraphTrace Studio projects">
+    <img src="/studio.svg" width="32" height="32" alt="" />
+    <span>GraphTrace <em>Studio</em></span>
+  </Link>;
+  const closeMenu = () => setMobile(false);
+  useEffect(() => {
+    if (!mobile) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobile(false);
+        document.querySelector<HTMLButtonElement>('.menu-trigger')?.focus();
+      }
+    };
+    const desktop = matchMedia('(min-width: 1001px)');
+    const close = () => setMobile(false);
+    desktop.addEventListener('change', close);
+    document.querySelector<HTMLElement>('.rail [aria-current]')?.focus();
+    document.addEventListener('keydown', escape);
+    return () => {
+      desktop.removeEventListener('change', close);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [mobile]);
 
-  return (
-    <div className="app-shell">
-      <header className="topbar">
-        {/* Brand */}
-        <Link to="/" className="topbar-brand">
-          <div className="brand-logo-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="5" r="2.5" />
-              <circle cx="5" cy="19" r="2.5" />
-              <circle cx="19" cy="19" r="2.5" />
-              <line x1="12" y1="7.5" x2="5" y2="16.5" />
-              <line x1="12" y1="7.5" x2="19" y2="16.5" />
-              <line x1="7.5" y1="19" x2="16.5" y2="19" />
-            </svg>
-          </div>
-          <span>GraphTrace <span style={{ color: 'var(--primary-light)' }}>AI</span></span>
-        </Link>
-
-        {/* Project Switcher Selector */}
-        {currentProjectId && (
-          <div className="project-selector" title="Switch active project">
-            <span style={{ color: 'var(--text-muted)' }}>Project:</span>
-            <select
-              value={currentProjectId}
-              onChange={(e) => {
-                const targetId = e.target.value;
-                if (targetId === '__home__') {
-                  navigate('/');
-                } else {
-                  // Keep current subview (e.g. /graph or /traceability) if switching
-                  const subview = location.pathname.replace(`/projects/${currentProjectId}`, '');
-                  navigate(`/projects/${targetId}${subview || ''}`);
-                }
-              }}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#fff',
-                fontWeight: 600,
-                fontSize: 13,
-                outline: 'none',
-                cursor: 'pointer'
-              }}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id} style={{ background: '#0f121a', color: '#fff' }}>
-                  {p.name}
-                </option>
-              ))}
-              <option value="__home__" style={{ background: '#0f121a', color: '#94a3b8' }}>
-                📂 All Projects…
-              </option>
-            </select>
-          </div>
-        )}
-
-        {/* Navigation Tabs */}
-        <nav className="topbar-nav">
-          <Link
-            to="/"
-            className={`nav-link ${location.pathname === '/' ? 'active' : ''}`}
-          >
-            Projects
-          </Link>
-
-          {currentProjectId && (
-            <>
-              <Link to={`/projects/${currentProjectId}/documentation`} className={`nav-link ${location.pathname.endsWith('/documentation') ? 'active' : ''}`}>Docs</Link>
-              <Link to={`/projects/${currentProjectId}/tests`} className={`nav-link ${location.pathname.endsWith('/tests') ? 'active' : ''}`}>Tests</Link>
-              <Link
-                to={`/projects/${currentProjectId}`}
-                className={`nav-link ${location.pathname === `/projects/${currentProjectId}` ? 'active' : ''}`}
-              >
-                📊 Dashboard
-              </Link>
-              <Link
-                to={`/projects/${currentProjectId}/architecture`}
-                className={`nav-link ${location.pathname.includes('/architecture') ? 'active' : ''}`}
-              >
-                🏛️ Architecture
-              </Link>
-              <Link
-                to={`/projects/${currentProjectId}/graph`}
-                className={`nav-link ${location.pathname.includes('/graph') ? 'active' : ''}`}
-              >
-                🔭 Knowledge Graph
-              </Link>
-              <Link
-                to={`/projects/${currentProjectId}/traceability`}
-                className={`nav-link ${location.pathname.includes('/traceability') ? 'active' : ''}`}
-              >
-                📋 Traceability
-              </Link>
-              <Link
-                to={`/projects/${currentProjectId}/dependencies`}
-                className={`nav-link ${location.pathname.includes('/dependencies') ? 'active' : ''}`}
-              >
-                🕸️ Dependencies
-              </Link>
-              <Link
-                to={`/projects/${currentProjectId}/ask`}
-                className={`nav-link ${location.pathname.includes('/ask') ? 'active' : ''}`}
-              >
-                💬 Ask AI
-              </Link>
-            </>
-          )}
+  return <div className={['app-shell', currentProjectId ? 'workspace' : 'library',
+    compact ? 'compact' : '', mobile ? 'menu-open' : ''].join(' ')}>
+    {currentProjectId && <>
+      {mobile && <button className="menu-shade" aria-label="Close navigation" onClick={closeMenu} />}
+      <aside inert={showUploadModal} className="rail" id="studio-nav">
+        {brand}
+        <nav aria-label="Project navigation">
+          <Link to="/" title="All projects" onClick={closeMenu}><Icon name="projects" /><span>All projects</span></Link>
+          {sections.map(([icon, title, path]) =>
+            <Link key={icon} to={base + path} aria-label={title} title={title} onClick={closeMenu}
+              aria-current={section?.[0] === icon ? 'page' : undefined}>
+              <Icon name={icon} /><span>{title}</span>
+            </Link>)}
         </nav>
-
-        <div className="topbar-spacer" />
-
-        {/* Engine Status Pill */}
-        {health && (
-          <div className="engine-status" title={`Active Store: ${health.store}`}>
-            <span className="status-pulse" />
-            <span>{health.status === 'offline' ? 'Backend offline' : health.store === 'neo4j' ? 'Neo4j storage' : 'Local storage'}</span>
-          </div>
-        )}
-
-        {/* Upload Project Action */}
-        <button
-          className="btn btn-primary btn-sm"
-          onClick={openUpload}
-        >
-          <span>＋</span> Upload Project
-        </button>
-      </header>
-
-      {/* Main Content */}
-      <main className="main-content" style={isGraph ? { height: 'calc(100vh - var(--topbar-h))', overflow: 'hidden' } : undefined}>
-        {children(openUpload, projectRevision)}
-      </main>
-
-      {/* Global Upload Modal */}
-      <UploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onSuccess={handleUploadSuccess} />
-    </div>
-  );
+        <button className="rail-toggle" aria-expanded={!compact} title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
+          onClick={() => setCompact(value => !value)}><Icon name="panel" /><span>Collapse sidebar</span></button>
+        <button className="menu-close" onClick={closeMenu}><Icon name="close" />Close navigation</button>
+      </aside>
+    </>}
+    <header className="topbar" inert={mobile || showUploadModal}>
+      {currentProjectId ? <>
+        <button className="menu-trigger" aria-label="Open navigation" aria-expanded={mobile} aria-controls="studio-nav"
+          onClick={() => setMobile(true)}><Icon name="panel" size={20} /></button>
+        <label className="project-selector"><Icon name="projects" size={16} />
+          <select aria-label="Switch project" value={currentProjectId}
+            onChange={event => {
+              const id = event.target.value;
+              navigate(id === '__home__' ? '/' : '/projects/' + id + location.pathname.slice(base.length));
+            }}>
+            {!project && <option value={currentProjectId}>{currentProjectId}</option>}
+            {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <option value="__home__">All projects…</option>
+          </select>
+        </label>
+        {section && <span className="crumb"><Icon name="next" size={14} />{section[1]}</span>}
+      </> : brand}
+      <span className="topbar-spacer" />
+      {health && <span className="engine-status" data-offline={health.status === 'offline'}>
+        {health.status === 'offline' ? 'Backend offline' : health.store === 'neo4j' ? 'Neo4j storage' : 'Local storage'}
+      </span>}
+      <button className="btn btn-primary import-action" onClick={openUpload}>
+        <Icon name="plus" size={16} />Upload Project
+      </button>
+    </header>
+    <main className="main-content" inert={mobile || showUploadModal}>{children(openUpload, projectRevision)}</main>
+    <UploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onSuccess={handleUploadSuccess} />
+  </div>;
 }

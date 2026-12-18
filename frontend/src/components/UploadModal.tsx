@@ -1,3 +1,4 @@
+import { Icon } from './Icon';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { ProjectSummary } from '../api';
@@ -169,9 +170,9 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         {/* Header */}
         <div style={{ padding: '24px 28px 18px', borderBottom: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
-            <h2 id="upload-dialog-title" style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>Add Project</h2>
+            <h2 id="upload-dialog-title" style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)' }}>Import project</h2>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-              Upload source repository or import artifact knowledge graph
+              Choose a repository archive or a knowledge graph.
             </p>
           </div>
           <button
@@ -188,8 +189,8 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         <div style={{
           margin: '16px 28px 0',
           padding: '12px 16px',
-          background: 'rgba(59, 130, 246, 0.08)',
-          border: '1px solid rgba(59, 130, 246, 0.25)',
+          background: 'var(--primary-dim)',
+          border: '1px solid var(--border-glow)',
           borderRadius: 8,
           display: 'flex',
           alignItems: 'center',
@@ -197,10 +198,10 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
           gap: 12,
         }}>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#93c5fd', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>🚀</span> Explore CloudScale E-Commerce Sample
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--primary-light)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              CloudScale E-Commerce sample
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
               Browse the sample project’s requirements, code, tests, and documentation.
             </div>
           </div>
@@ -232,7 +233,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         </div>
 
         {/* Tab Selectors */}
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--border-subtle)', padding: '0 28px', background: 'rgba(0,0,0,0.15)', marginTop: 14 }}>
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--border-subtle)', padding: '0 28px', background: 'var(--bg-base)', marginTop: 14 }}>
           <button
             style={{
               padding: '12px 18px',
@@ -241,15 +242,15 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               background: 'transparent',
               border: 'none',
               cursor: 'pointer',
-              color: tab === 'zip' ? '#fff' : 'var(--text-muted)',
+              color: tab === 'zip' ? 'var(--text-primary)' : 'var(--text-muted)',
               borderBottom: `2px solid ${tab === 'zip' ? 'var(--primary-light)' : 'transparent'}`,
               display: 'flex',
               alignItems: 'center',
               gap: 8,
             }}
-            onClick={() => setTab('zip')}
+            aria-pressed={tab === 'zip'} onClick={() => setTab('zip')}
           >
-            <span>📦</span> Upload Source ZIP
+            Source ZIP
           </button>
           <button
             style={{
@@ -259,23 +260,23 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               background: 'transparent',
               border: 'none',
               cursor: 'pointer',
-              color: tab === 'json' ? '#fff' : 'var(--text-muted)',
+              color: tab === 'json' ? 'var(--text-primary)' : 'var(--text-muted)',
               borderBottom: `2px solid ${tab === 'json' ? 'var(--primary-light)' : 'transparent'}`,
               display: 'flex',
               alignItems: 'center',
               gap: 8,
             }}
-            onClick={() => setTab('json')}
+            aria-pressed={tab === 'json'} onClick={() => setTab('json')}
           >
-            <span>📋</span> Import JSON Contract
+            Graph JSON
           </button>
         </div>
 
         {/* Modal Body */}
         <div style={{ padding: '24px 28px' }}>
           {error && (
-            <div style={{ padding: '12px 16px', background: 'rgba(244, 63, 94, 0.1)', border: '1px solid rgba(244, 63, 94, 0.3)', borderRadius: 8, color: '#fda4af', fontSize: 13, marginBottom: 18 }}>
-              ⚠️ {error}
+            <div role="alert" style={{ padding: '12px 16px', background: 'color-mix(in srgb, var(--danger) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--danger) 30%, transparent)', borderRadius: 8, color: 'var(--danger-text)', fontSize: 13, marginBottom: 18 }}>
+              {error}
             </div>
           )}
 
@@ -298,9 +299,9 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
                 onDragLeave={() => setDragOver(false)}
                 onDrop={onDrop}
               >
-                <div style={{ fontSize: 36, marginBottom: 10 }}>{file ? '✅' : '📁'}</div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 4 }}>
-                  {file ? file.name : 'Drop your repository .zip here'}
+                <div style={{ fontSize: 36, marginBottom: 10 }}><Icon name={file ? 'check' : 'upload'} size={28} /></div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>
+                  {file ? file.name : 'Drop a repository ZIP here'}
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                   {file ? `${(file.size / (1024 * 1024)).toFixed(2)} MB archive selected` : 'or browse your files'}
@@ -317,7 +318,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               {/* Requirements File Upload */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <label htmlFor="upload-requirements" style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                  Requirements Document (Optional &mdash; .md SRS / Spec)
+                  Requirements (optional Markdown)
                 </label>
                 <input
                   type="file"
@@ -342,9 +343,9 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                ArtifactGraph JSON Specification
+                ArtifactGraph JSON
               </label>
-              <textarea
+              <textarea aria-label="ArtifactGraph JSON"
                 value={jsonText}
                 onChange={(e) => setJsonText(e.target.value)}
                 placeholder='{"project_id": "demo", "nodes": [...], "relationships": [...]}'
@@ -355,7 +356,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
                   border: '1px solid var(--border-subtle)',
                   borderRadius: 8,
                   padding: 14,
-                  color: '#fff',
+                  color: 'var(--text-primary)',
                   fontFamily: 'var(--font-mono)',
                   fontSize: 12,
                   resize: 'vertical',
@@ -367,7 +368,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         </div>
 
         {/* Modal Footer */}
-        <div style={{ padding: '16px 28px 24px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, background: 'rgba(0,0,0,0.1)' }}>
+        <div style={{ padding: '16px 28px 24px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, background: 'var(--bg-base)' }}>
           {jobId && <span role="status">Analysis {jobStage || 'status pending'}. Closing keeps it running.</span>}
           {jobId && error && <button type="button" className="btn btn-secondary" onClick={() => {
             setError(''); setJobRetry(previous => previous + 1);

@@ -116,13 +116,13 @@ function ProjectTests({ projectId }: { projectId: string }) {
   const unreadable = catalog?.files.filter(file => file.properties.status !== 'parsed') ?? [];
 
   return (
-    <main className="page-container test-page">
+    <section className="page-container test-page">
       <header className="page-header">
         <div>
-          <h1 className="page-title">Test Intelligence</h1>
+          <h1 className="page-title">Tests</h1>
           <p className="page-subtitle">Browse pytest definitions and trace their static references to code.</p>
         </div>
-        <Link className="btn btn-secondary" to={`/projects/${projectId}/graph`}>Open Graph Explorer</Link>
+        <Link className="btn btn-secondary" to={`/projects/${projectId}/graph`}>Open graph</Link>
       </header>
 
       {loadError && <div className="test-panel" role="alert">
@@ -221,7 +221,7 @@ function ProjectTests({ projectId }: { projectId: string }) {
         </section>
         </div>
       </>}
-    </main>
+    </section>
   );
 }
 

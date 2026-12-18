@@ -19,17 +19,17 @@ class PageErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   static getDerivedStateFromError() { return { failed: true }; }
 
   render() {
-    return this.state.failed ? <main className="page-container">
+    return this.state.failed ? <section className="page-container">
       <h1 role="alert">This page could not load</h1>
       <button className="btn btn-primary" onClick={() => window.location.reload()}>Reload page</button>
-    </main> : this.props.children;
+    </section> : this.props.children;
   }
 }
 
 function ProjectRoutes({ openUpload, projectRevision }: { openUpload: () => void; projectRevision: number }) {
   const { pathname } = useLocation();
   return <PageErrorBoundary key={pathname}>
-    <Suspense fallback={<main className="page-container"><p role="status">Loading page…</p></main>}>
+    <Suspense fallback={<section className="page-container"><p role="status">Loading page…</p></section>}>
       <Routes>
         <Route path="/" element={<Home openUpload={openUpload} projectRevision={projectRevision} />} />
         <Route path="/projects/:projectId" element={<Dashboard />} />
@@ -40,7 +40,7 @@ function ProjectRoutes({ openUpload, projectRevision }: { openUpload: () => void
         <Route path="/projects/:projectId/ask" element={<AskAI />} />
         <Route path="/projects/:projectId/tests" element={<Tests />} />
         <Route path="/projects/:projectId/documentation" element={<Documentation />} />
-        <Route path="*" element={<main className="page-container"><h1>Page not found</h1></main>} />
+        <Route path="*" element={<section className="page-container"><h1 className="page-title">Page not found</h1><a href="/">Return to projects</a></section>} />
       </Routes>
     </Suspense>
   </PageErrorBoundary>;

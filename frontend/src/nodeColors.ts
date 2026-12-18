@@ -1,5 +1,9 @@
 /* Node type → aesthetic color, icon glyph and visual weight mapping */
 export const NODE_COLORS: Record<string, string> = {
+  TEST_CASE:   '#fbbf24',
+  TEST_FILE:   '#f59e0b',
+  TEST_CLASS:  '#fdba74',
+  SECTION:     '#2dd4bf',
   SYSTEM:      '#6366f1', // Indigo
   COMPONENT:   '#a855f7', // Purple
   SERVICE:     '#06b6d4', // Cyan
@@ -33,19 +37,10 @@ export const NODE_GLOWS: Record<string, string> = {
 };
 
 export const NODE_ICONS: Record<string, string> = {
-  SYSTEM:      '🌐',
-  COMPONENT:   '🧩',
-  SERVICE:     '⚙️',
-  TECHNOLOGY:  '🛠️',
-  PROJECT:     '📦',
-  PACKAGE:     '📁',
-  FILE:        '📄',
-  CLASS:       '🏛️',
-  FUNCTION:    'ƒ',
-  METHOD:      '⚙️',
-  REQUIREMENT: '📋',
-  DOCUMENT:    '📝',
-  MODULE:      '🧩',
+  SYSTEM: 'S', COMPONENT: 'C', SERVICE: 'S', TECHNOLOGY: 'T',
+  PROJECT: 'P', PACKAGE: 'P', FILE: 'F', CLASS: 'C', FUNCTION: 'ƒ',
+  METHOD: 'M', REQUIREMENT: 'R', DOCUMENT: 'D', MODULE: 'M',
+  TEST_CASE: 'T', TEST_FILE: 'T', TEST_CLASS: 'T', SECTION: '§', INTERFACE: 'I',
 };
 
 export const NODE_COLOR_DEFAULT = '#94a3b8';

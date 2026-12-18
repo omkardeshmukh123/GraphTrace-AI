@@ -93,7 +93,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
 
   return <section className="ask-workspace" aria-labelledby="ask-title">
     <header className="ask-toolbar">
-      <h1 id="ask-title">Ask AI</h1>
+      <h1 id="ask-title">AI assistant</h1>
       {turns.length > 0 && <button type="button" className="ask-new" onClick={() => {
         stop();
         setTurns([]);
@@ -107,7 +107,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     }}>
       {turns.length === 0 ? <div className="ask-welcome">
         <div className="ask-mark" aria-hidden="true"><SparkIcon /></div>
-        <h2>What would you like to know?</h2>
+        <h2>Ask GraphTrace</h2>
         <p>Explore this project’s architecture, requirements, tests, and documentation.</p>
         <div className="ask-starters">
           {STARTERS.map(starter => <button type="button" key={starter.label} onClick={() => {
@@ -121,7 +121,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
           <div className="ask-reply">
             <span className="ask-mark ask-mark-small" aria-hidden="true"><SparkIcon /></span>
             <div className="ask-reply-body">
-              <div className="ask-reply-label">GraphTrace AI</div>
+              <div className="ask-reply-label">GraphTrace Studio</div>
               {turn.reply ? <EvidenceReply projectId={projectId} submitted={turn.question} {...turn.reply} />
                 : turn.error ? <p role="alert" className="ask-status">{turn.error}</p>
                   : turn.stopped ? <p className="ask-status">Stopped waiting for this answer.</p>
@@ -140,7 +140,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
       }}>
         <label className="ask-sr-only" htmlFor="evidence-question">Ask about this project</label>
         <textarea id="evidence-question" ref={editor} rows={2} maxLength={2000}
-          placeholder="Ask about this project…" value={input} onChange={event => setInput(event.target.value)}
+          placeholder="Ask anything about your project…" value={input} onChange={event => setInput(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -179,7 +179,7 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
       .map((id, index) => [id, index + 1]),
   );
   const saveResponse = () => {
-    const lines = ['# GraphTrace AI response', '', '## Question', '', submitted, '', '## Answer', ''];
+    const lines = ['# GraphTrace Studio response', '', '## Question', '', submitted, '', '## Answer', ''];
     if (answer.status === 'generated') {
       lines.push(...answer.claims.map(claim => {
         const references = [...new Set(claim.citations)].map(id => `[${citationNumbers.get(id)}]`).join(' ');

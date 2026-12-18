@@ -64,3 +64,48 @@ src/
 npm run build   # outputs to dist/
 npm run preview # preview production build
 ```
+
+## M4.1 — Direct connections
+
+From Knowledge Graph, search the project and select a qualified result, or click a canvas node and choose **Explore direct connections**. The graph route with `?nodeId=<id>` opens the map. Select a neighbor to move the focus. Browser Back returns to the previous entity. **Open canvas** shows the returned neighborhood including cross-links. **Overview** returns to the project preview.
+
+The map consumes the existing project-scoped `graph/preview?focus=...`, `entities?search=...` and `source/{id}` endpoints through `src/api.ts`. It uses exact endpoint IDs and preserves direction. A loop is listed once under outgoing. Each side shows up to five links per page. Filters and counts apply to the returned slice. A limited preview can omit further neighbors. The source panel displays the retained excerpt and reports missing evidence separately from request failures. Test links indicate static references and do not establish pass/fail or coverage.
+
+### Verify locally on macOS
+
+Use Node 24 and Python 3.12. From the repository root, use a clean development environment and local storage. In one terminal run:
+
+```bash
+python3.12 -m venv backend/venv
+source backend/venv/bin/activate
+python -m pip install -r backend/requirements.txt
+GRAPHTRACE_STORE=local GRAPHTRACE_PARSER=backend.artifact_intelligence.pipeline:parse_project python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+In another terminal at the repository root:
+
+```bash
+npm ci --prefix frontend
+npm --prefix frontend test
+npm --prefix frontend run lint
+npm --prefix frontend run build
+(cd sample_project && zip -qr ../cloudscale-m4.zip .)
+npm --prefix frontend run dev
+```
+
+Open http://localhost:5173 and upload the ZIP with the two sidecars from `sample_project` (requirements.md and mappings.json). Search for `login` and choose `src/auth_service.py::AuthService.login`. Verify three incoming and four outgoing links, including the manual REQ-001 mapping. Filter to TESTED BY and verify that the two linked tests open their own source. Check that the separate JavaScript login does not inherit the Python edges. Confirm that the source line numbers match the sample file.
+
+### Review record
+
+On the M4 branch snapshot fe67c94, Chromium loaded Home and all eight project routes using Vite and the real FastAPI parser with disposable local storage. The sample produced 317 nodes and 611 links. The canvas previously overflowed after resizing from 1440 to 390 pixels. The revised canvas measured 390 pixels wide. The browser checks covered search and selection, direct links, source, test filtering, Back, the details drawer, full graph, layout switching, reset and missing-node recovery. Five frontend tests, lint and production build passed. Live Neo4j, live LLM generation, Safari, large-graph performance and exhaustive interaction checks on other pages remain unverified.
+
+## GraphTrace Studio
+
+The Studio theme covers Projects, project import, Overview, Knowledge graph and direct connections, Architecture, Dependencies, Traceability, Tests, Documentation and AI assistant. The app keeps its existing routes and API client. All counts and evidence come from the selected project. An uploaded source archive requires the project's existing backend.
+
+- `src/theme.css` defines the dark palette, text hierarchy, glass, spacing, radii and motion. Filled buttons use a darker blue for white text contrast.
+- `src/index.css` imports the shared tokens, shell and project layouts. It supplies controls, forms, dialogs, focus styles and reduced motion. Route styles remain alongside their pages.
+- `src/navigation.ts` drives project navigation and overview shortcuts. `Icon.tsx` supplies inline SVGs. `Inspector.tsx` uses the native dialog for architecture details.
+- `src/canvasTheme.ts` reads resolved theme colors for canvas drawing. Keep the semantic entity palette in `src/nodeColors.ts`. Filters, counts, entity names, source locations and direction labels complement the colors.
+
+For a quick review, collapse and expand the rail, open the import dialog, press Escape, search for an entity and inspect its relationships. Check mobile navigation at 390 px, Architecture tabs and the no-match reset. Try Tab, Enter, Space and Escape with reduced motion enabled. Large projects may still need filters and zoom. The graph preview is a subset of the full project.

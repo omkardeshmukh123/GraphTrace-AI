@@ -1,3 +1,7 @@
+import { keyboardButton } from '../keyboard';
+import { Inspector } from '../components/Inspector';
+import { canvasTheme as palette } from '../canvasTheme';
+import { Icon } from '../components/Icon';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import ForceGraph2D from 'react-force-graph-2d';
@@ -70,6 +74,20 @@ export default function Architecture() {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const fgRef = useRef<any>(null);
+
+  const initialFit = useRef(true);
+  const host = useRef<HTMLDivElement>(null);
+  const [bounds, setBounds] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    if (!host.current) return;
+    initialFit.current = true;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setBounds({ width, height });
+    });
+    observer.observe(host.current);
+    return () => observer.disconnect();
+  }, [activeTab, loading, archData]);
 
   // Initial Load
   useEffect(() => {
@@ -249,8 +267,9 @@ export default function Architecture() {
         if (!fgRef.current || !archData) return;
         const targetNode = archData.nodes.find((n) => n.id === nodeId) as FGNode | undefined;
         if (targetNode && typeof targetNode.x === 'number' && typeof targetNode.y === 'number') {
-          fgRef.current.centerAt(targetNode.x, targetNode.y, 600);
-          fgRef.current.zoom(1.8, 600);
+          initialFit.current = false;
+          fgRef.current.centerAt(targetNode.x, targetNode.y, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200);
+          fgRef.current.zoom(1.8, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200);
         }
       }, 100);
     },
@@ -358,7 +377,8 @@ export default function Architecture() {
     return ['all', ...Array.from(set)];
   }, [components]);
 
-  // ── High-End Custom Canvas Node Painter ──
+  // Only reserve label space during painting. Positions and links stay with the graph engine.
+  const labelBoxes = useRef<{ left: number; top: number; right: number; bottom: number }[]>([]);
   const paintNode = useCallback(
     (node: FGNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const x = node.x ?? 0;
@@ -377,141 +397,45 @@ export default function Architecture() {
 
       const col = nodeColor(node.type);
 
-      // ── SYSTEM NODE: Planetary Orbital Hub ──
-      if (node.type === 'SYSTEM') {
-        const radius = 24;
-
-        // Outer planetary orbit ring
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, radius + 8, 0, 2 * Math.PI);
-        ctx.strokeStyle = 'rgba(129, 140, 248, 0.45)';
-        ctx.setLineDash([5, 4]);
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.restore();
-
-        // Glowing core
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, 2 * Math.PI);
-        ctx.shadowColor = isHovered || isSelected ? '#fff' : col;
-        ctx.shadowBlur = isHovered || isSelected ? 28 : 16;
-        const grad = ctx.createRadialGradient(x, y, 4, x, y, radius);
-        grad.addColorStop(0, '#818cf8');
-        grad.addColorStop(0.7, '#4f46e5');
-        grad.addColorStop(1, '#312e81');
-        ctx.fillStyle = grad;
-        ctx.fill();
-        ctx.strokeStyle = '#c7d2fe';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        // Icon
-        ctx.font = '700 16px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('🌐', x, y);
-      }
-      // ── COMPONENT NODE: Cyber Squircle Capsule ──
-      else if (node.type === 'COMPONENT') {
-        const width = 36;
-        const height = 30;
-        const rx = 8;
-
-        ctx.beginPath();
-        ctx.roundRect(x - width / 2, y - height / 2, width, height, rx);
-        ctx.shadowColor = isHovered || isSelected ? '#fff' : col;
-        ctx.shadowBlur = isHovered || isSelected ? 24 : 12;
-
-        const compGrad = ctx.createLinearGradient(x, y - height / 2, x, y + height / 2);
-        compGrad.addColorStop(0, 'rgba(168, 85, 247, 0.9)');
-        compGrad.addColorStop(1, 'rgba(107, 33, 168, 0.95)');
-        ctx.fillStyle = compGrad;
-        ctx.fill();
-
-        ctx.strokeStyle = isSelected ? '#fff' : 'rgba(216, 180, 254, 0.8)';
-        ctx.lineWidth = isSelected ? 2.5 : 1.8;
-        ctx.stroke();
-
-        // Icon
-        ctx.font = '700 15px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('🧩', x, y);
-      }
-      // ── SERVICE NODE: Glowing Cyber Pod with Live Beacon ──
-      else if (node.type === 'SERVICE') {
-        const radius = 15;
-
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, 2 * Math.PI);
-        ctx.shadowColor = isHovered || isSelected ? '#fff' : col;
-        ctx.shadowBlur = isHovered || isSelected ? 22 : 10;
-
-        const svcGrad = ctx.createRadialGradient(x, y, 2, x, y, radius);
-        svcGrad.addColorStop(0, '#22d3ee');
-        svcGrad.addColorStop(0.8, '#0891b2');
-        svcGrad.addColorStop(1, '#164e63');
-        ctx.fillStyle = svcGrad;
-        ctx.fill();
-
-        ctx.strokeStyle = isSelected ? '#fff' : '#67e8f9';
-        ctx.lineWidth = isSelected ? 2.5 : 1.6;
-        ctx.stroke();
-
-        // Icon
-        ctx.font = '700 12px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('⚡', x, y);
-
-        // Live status ping beacon on top-right
-        ctx.beginPath();
-        ctx.arc(x + 11, y - 11, 3.5, 0, 2 * Math.PI);
-        ctx.fillStyle = '#10b981'; // Emerald
-        ctx.shadowColor = '#10b981';
-        ctx.shadowBlur = 8;
-        ctx.fill();
-      }
-      // ── TECHNOLOGY NODE: Amber Hex Crystalline Chip ──
-      else {
-        const radius = 13;
-
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, 2 * Math.PI);
-        ctx.shadowColor = isHovered || isSelected ? '#fff' : col;
-        ctx.shadowBlur = isHovered || isSelected ? 20 : 8;
-
-        const techGrad = ctx.createRadialGradient(x, y, 2, x, y, radius);
-        techGrad.addColorStop(0, '#fbbf24');
-        techGrad.addColorStop(0.8, '#d97706');
-        techGrad.addColorStop(1, '#78350f');
-        ctx.fillStyle = techGrad;
-        ctx.fill();
-
-        ctx.strokeStyle = isSelected ? '#fff' : '#fde68a';
-        ctx.lineWidth = isSelected ? 2.2 : 1.4;
-        ctx.stroke();
-
-        // Icon
-        ctx.font = '700 11px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('🛠️', x, y);
-      }
+      const radius = node.type === 'SYSTEM' ? 22 : node.type === 'COMPONENT' ? 17 : 13;
+      ctx.beginPath();
+      if (node.type === 'COMPONENT') ctx.roundRect(x-radius, y-radius, radius*2, radius*2, 8);
+      else ctx.arc(x, y, radius, 0, Math.PI*2);
+      ctx.fillStyle = palette.panel;
+      ctx.fill();
+      ctx.fillStyle = col + (isSelected || isHovered ? '55' : '20');
+      ctx.fill();
+      ctx.strokeStyle = isSelected ? palette.ink : col;
+      ctx.lineWidth = isSelected || isHovered ? 2.5 : 1.5;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '600 12px system-ui';
+      ctx.fillStyle = palette.ink;
+      ctx.fillText(node.type === 'SYSTEM' ? 'SYS' : node.type.slice(0, 1), x, y);
 
       // ── LABEL WITH SLEEK CONTRAST BADGE ──
       if (globalScale > 0.55 || isHovered || isSelected) {
         const label = node.name;
-        const fontSize = Math.max(10, Math.min(13, Math.round(11 / Math.min(1.4, globalScale))));
-        ctx.font = `600 ${fontSize}px 'Plus Jakarta Sans', system-ui, sans-serif`;
+        const fontSize = 12 / globalScale;
+        ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
         const textWidth = ctx.measureText(label).width;
         const padX = 7;
         const padY = 3.5;
         const nodeOffset = node.type === 'SYSTEM' ? 32 : node.type === 'COMPONENT' ? 22 : 19;
         const labelY = y + nodeOffset;
 
-        // Label Pill
+        const box = {
+          left: x - textWidth / 2 - padX, top: labelY,
+          right: x + textWidth / 2 + padX, bottom: labelY + fontSize + padY * 2,
+        };
+        if (!isHovered && !isSelected && (labelBoxes.current.length >= 100 ||
+          labelBoxes.current.some(other => other.left < box.right && other.right > box.left &&
+            other.top < box.bottom && other.bottom > box.top))) {
+          ctx.restore();
+          return;
+        }
+        labelBoxes.current.push(box);
         ctx.beginPath();
         ctx.roundRect(
           x - textWidth / 2 - padX,
@@ -520,18 +444,14 @@ export default function Architecture() {
           fontSize + padY * 2,
           5
         );
-        ctx.fillStyle = isSelected
-          ? 'rgba(30, 41, 59, 0.95)'
-          : isHovered
-          ? 'rgba(15, 23, 42, 0.92)'
-          : 'rgba(8, 10, 15, 0.82)';
+        ctx.fillStyle = palette.base + 'ed';
         ctx.fill();
-        ctx.strokeStyle = isSelected ? '#fff' : isHovered ? col : 'rgba(255, 255, 255, 0.12)';
+        ctx.strokeStyle = isSelected ? palette.ink : isHovered ? col : palette.secondary + '26';
         ctx.lineWidth = isSelected ? 1.5 : 1;
         ctx.stroke();
 
         // Label Text
-        ctx.fillStyle = isSelected ? '#fff' : isHovered ? '#f8fafc' : '#e2e8f0';
+        ctx.fillStyle = isSelected || isHovered ? palette.ink : palette.secondary;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         ctx.fillText(label, x, labelY + padY);
@@ -542,19 +462,16 @@ export default function Architecture() {
     [hoveredNode, highlightedNodeIds, selectedCompId, selectedService, inspectedGenericNode]
   );
 
+  const scene = useMemo(() => ({ nodes, links }), [nodes, links]);
+
   // Link Styling
   const linkColor = useCallback((link: FGLink) => {
     switch (link.type) {
-      case 'COMMUNICATES_WITH':
-        return '#38bdf8'; // Electric Sky Cyan
-      case 'CONTAINS':
-        return 'rgba(167, 139, 250, 0.4)'; // Soft Lavender
-      case 'USES':
-        return 'rgba(245, 158, 11, 0.5)'; // Amber
-      case 'EXPOSES':
-        return 'rgba(16, 185, 129, 0.5)'; // Emerald
-      default:
-        return 'rgba(255, 255, 255, 0.2)';
+      case 'COMMUNICATES_WITH': return palette.accent;
+      case 'CONTAINS': return palette.violet + '99';
+      case 'USES': return palette.warning + 'aa';
+      case 'EXPOSES': return palette.success + 'aa';
+      default: return palette.muted + '80';
     }
   }, []);
 
@@ -575,8 +492,8 @@ export default function Architecture() {
   if (error || !archData) {
     return (
       <div className="page-container">
-        <div style={{ padding: 20, background: 'rgba(244, 63, 94, 0.1)', border: '1px solid rgba(244, 63, 94, 0.3)', borderRadius: 12, color: '#fda4af' }}>
-          ⚠️ Failed to load Architecture: {error || 'Data unavailable'}
+        <div style={{ padding: 20, background: 'color-mix(in srgb, var(--danger) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--danger) 30%, transparent)', borderRadius: 12, color: 'var(--danger-text)' }}>
+          Could not load architecture — {error || 'Data unavailable'}
         </div>
       </div>
     );
@@ -589,24 +506,16 @@ export default function Architecture() {
       {/* ── Page Header ── */}
       <div className="page-header arch-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-            <span style={{ fontSize: 26 }}>🏛️</span>
-            <h1 className="page-title">Architecture Intelligence Explorer</h1>
-            <span style={{ fontSize: 11, fontWeight: 700, background: 'rgba(168, 85, 247, 0.15)', color: '#c084fc', padding: '2px 9px', borderRadius: 999, border: '1px solid rgba(168, 85, 247, 0.3)' }}>
-              System Topology
-            </span>
-          </div>
-          <p className="page-subtitle">
-            Repository topology, inferred connections, service boundaries and technologies
-          </p>
+          <h1 className="page-title">Architecture</h1>
+          <p className="page-subtitle">Explore system boundaries, services, and inferred connections.</p>
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <div className="search-input-wrapper">
-            <span className="search-icon-inside">🔍</span>
+            <span className="search-icon-inside"><Icon name="search" size={16}/></span>
             <input
               type="text"
-              placeholder="Search components, services, APIs…"
+              aria-label="Search architecture" placeholder="Search architecture…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="search-input"
@@ -616,7 +525,7 @@ export default function Architecture() {
             className="btn btn-secondary"
             onClick={() => navigate(`/projects/${projectId}/graph`)}
           >
-            <span>🔭</span> Full Graph
+            <Icon name="graph" size={16}/>Open graph
           </button>
         </div>
       </div>
@@ -624,7 +533,7 @@ export default function Architecture() {
       {/* ── KPI Stats Cards (All Clickable with Interactive Navigation) ── */}
       <div className="arch-stats-grid">
         {/* Systems */}
-        <div
+        <div {...keyboardButton}
           id="kpi-systems"
           className={`arch-stat-card clickable ${activeTab === 'topology' ? 'active' : ''}`}
           onClick={() => {
@@ -632,93 +541,83 @@ export default function Architecture() {
             const sys = archData.nodes.find((n) => n.type === 'SYSTEM');
             if (sys) focusNodeInCanvas(sys.id);
           }}
-          title="Click to view System Hub on Topology Radar"
+          title="Click to view System Hub on Topology"
         >
-          <div className="arch-stat-icon" style={{ background: 'rgba(99, 102, 241, 0.15)', color: '#818cf8' }}>
-            🏢
+          <div className="arch-stat-icon" style={{ background: 'var(--primary-dim)', color: 'var(--primary-light)' }}>
+            <Icon name="overview"/>
           </div>
           <div style={{ flex: 1 }}>
             <div className="arch-stat-val">{stats.total_systems}</div>
             <div className="arch-stat-lbl">Systems</div>
-            <div style={{ fontSize: 11, color: 'var(--primary-light)', fontWeight: 600, marginTop: 4 }}>
-              Radar View ↗
-            </div>
+
           </div>
         </div>
 
         {/* Components */}
-        <div
+        <div {...keyboardButton}
           id="kpi-components"
           className={`arch-stat-card clickable ${activeTab === 'components' ? 'active' : ''}`}
           onClick={() => setActiveTab('components')}
           title="Click to browse Component Catalog"
         >
-          <div className="arch-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#c084fc' }}>
-            🧩
+          <div className="arch-stat-icon" style={{ background: 'color-mix(in srgb, var(--violet) 15%, transparent)', color: 'var(--violet)' }}>
+            <Icon name="architecture"/>
           </div>
           <div style={{ flex: 1 }}>
             <div className="arch-stat-val">{stats.total_components}</div>
             <div className="arch-stat-lbl">Components</div>
-            <div style={{ fontSize: 11, color: '#c084fc', fontWeight: 600, marginTop: 4 }}>
-              Browse Catalog ↗
-            </div>
+
           </div>
         </div>
 
         {/* Services */}
-        <div
+        <div {...keyboardButton}
           id="kpi-services"
           className={`arch-stat-card clickable ${activeTab === 'services' ? 'active' : ''}`}
           onClick={() => setActiveTab('services')}
           title="Click to inspect Services & Microservices Directory"
         >
-          <div className="arch-stat-icon" style={{ background: 'rgba(6, 182, 212, 0.15)', color: '#22d3ee' }}>
-            ⚙️
+          <div className="arch-stat-icon" style={{ background: 'var(--primary-dim)', color: 'var(--primary-light)' }}>
+            <Icon name="dependencies"/>
           </div>
           <div style={{ flex: 1 }}>
             <div className="arch-stat-val">{stats.total_services}</div>
             <div className="arch-stat-lbl">Services</div>
-            <div style={{ fontSize: 11, color: '#22d3ee', fontWeight: 600, marginTop: 4 }}>
-              Directory ↗
-            </div>
+
           </div>
         </div>
 
         {/* Technologies */}
-        <div
+        <div {...keyboardButton}
           id="kpi-tech"
           className={`arch-stat-card clickable ${activeTab === 'techstack' ? 'active' : ''}`}
           onClick={() => setActiveTab('techstack')}
           title="Click to view Technology Stack Matrix"
         >
-          <div className="arch-stat-icon" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24' }}>
-            🛠️
+          <div className="arch-stat-icon" style={{ background: 'color-mix(in srgb, var(--warning) 15%, transparent)', color: 'var(--warning)' }}>
+            <Icon name="projects"/>
           </div>
           <div style={{ flex: 1 }}>
             <div className="arch-stat-val">{stats.total_technologies}</div>
             <div className="arch-stat-lbl">Technologies</div>
-            <div style={{ fontSize: 11, color: '#fbbf24', fontWeight: 600, marginTop: 4 }}>
-              Tech Matrix ↗
-            </div>
+
           </div>
         </div>
 
         {/* Inter-Service Calls */}
-        <div
+        <div {...keyboardButton}
           id="kpi-calls"
           className={`arch-stat-card clickable ${activeTab === 'calls' ? 'active' : ''}`}
           onClick={() => setActiveTab('calls')}
           title="Click to view Inter-Service Communication Flow"
         >
-          <div className="arch-stat-icon" style={{ background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8' }}>
-            ⚡
+          <div className="arch-stat-icon" style={{ background: 'var(--primary-dim)', color: 'var(--primary-light)' }}>
+            <Icon name="graph"/>
           </div>
           <div style={{ flex: 1 }}>
             <div className="arch-stat-val">{stats.total_communications}</div>
-            <div className="arch-stat-lbl">Communication Links</div>
-            <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600, marginTop: 4 }}>
-              Browse Links ↗
-            </div>
+            <div className="arch-stat-lbl">Connections</div>
+
           </div>
         </div>
       </div>
@@ -726,39 +625,39 @@ export default function Architecture() {
       {/* ── Tab Navigation ── */}
       <div className="arch-tabs">
         <button
-          id="tab-topology"
+          id="tab-topology" aria-pressed={activeTab === 'topology'}
           className={`arch-tab-btn ${activeTab === 'topology' ? 'active' : ''}`}
           onClick={() => setActiveTab('topology')}
         >
-          <span>🌐</span> Topology Radar
+          Topology
         </button>
         <button
-          id="tab-components"
+          id="tab-components" aria-pressed={activeTab === 'components'}
           className={`arch-tab-btn ${activeTab === 'components' ? 'active' : ''}`}
           onClick={() => setActiveTab('components')}
         >
-          <span>🧩</span> Components ({components.length})
+          Components ({components.length})
         </button>
         <button
-          id="tab-services"
+          id="tab-services" aria-pressed={activeTab === 'services'}
           className={`arch-tab-btn ${activeTab === 'services' ? 'active' : ''}`}
           onClick={() => setActiveTab('services')}
         >
-          <span>⚙️</span> Services Directory ({allServices.length})
+          Services ({allServices.length})
         </button>
         <button
-          id="tab-calls"
+          id="tab-calls" aria-pressed={activeTab === 'calls'}
           className={`arch-tab-btn ${activeTab === 'calls' ? 'active' : ''}`}
           onClick={() => setActiveTab('calls')}
         >
-          <span>⚡</span> Communication Links ({allCalls.length})
+          Connections ({allCalls.length})
         </button>
         <button
-          id="tab-techstack"
+          id="tab-techstack" aria-pressed={activeTab === 'techstack'}
           className={`arch-tab-btn ${activeTab === 'techstack' ? 'active' : ''}`}
           onClick={() => setActiveTab('techstack')}
         >
-          <span>🛠️</span> Tech Stack ({techStack?.all.length ?? 0})
+          Technologies ({techStack?.all.length ?? 0})
         </button>
       </div>
 
@@ -766,7 +665,8 @@ export default function Architecture() {
           TAB 1: TOPOLOGY RADAR CANVAS
          ───────────────────────────────────────────────────────────── */}
       {activeTab === 'topology' && (
-        <div className="arch-canvas-container">
+        <div className="arch-canvas-container"
+          onPointerDown={() => { initialFit.current = false; }} onWheel={() => { initialFit.current = false; }}>
           {/* Top-Left: Filter Pills */}
           <div className="arch-hud-top-left">
             {['SYSTEM', 'COMPONENT', 'SERVICE', 'TECHNOLOGY'].map((t) => {
@@ -775,7 +675,7 @@ export default function Architecture() {
               const count = archData.nodes.filter((n) => n.type === t).length;
               return (
                 <button
-                  key={t}
+                  key={t} aria-pressed={active}
                   onClick={() => {
                     const next = new Set(activeTypes);
                     if (active) next.delete(t);
@@ -784,11 +684,11 @@ export default function Architecture() {
                   }}
                   style={{
                     background: active ? `${col}26` : 'transparent',
-                    border: `1px solid ${active ? col : 'rgba(255,255,255,0.1)'}`,
-                    color: active ? '#fff' : 'var(--text-muted)',
+                    border: `1px solid ${active ? col : 'var(--border-subtle)'}`,
+                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                     padding: '4px 10px',
                     borderRadius: 999,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: 600,
                     cursor: 'pointer',
                     display: 'flex',
@@ -797,10 +697,10 @@ export default function Architecture() {
                     transition: 'all 0.15s ease',
                   }}
                 >
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: active ? col : 'rgba(255,255,255,0.3)' }} />
-                  <span>{nodeIcon(t)}</span>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: active ? col : 'var(--border-subtle)' }} />
+
                   <span>{t}</span>
-                  <span style={{ fontSize: 10, opacity: 0.75 }}>({count})</span>
+                  <span style={{ fontSize: 12, opacity: 0.75 }}>({count})</span>
                 </button>
               );
             })}
@@ -810,10 +710,10 @@ export default function Architecture() {
           <div className="arch-hud-top-right">
             <button
               className="arch-hud-btn"
-              onClick={() => setShowParticles(!showParticles)}
+              aria-pressed={showParticles} onClick={() => setShowParticles(!showParticles)}
               title="Toggle communication link animation"
             >
-              <span>⚡</span> {showParticles ? 'Link animation on' : 'Link animation off'}
+              {showParticles ? 'Link animation on' : 'Link animation off'}
             </button>
             <button
               className="arch-hud-btn"
@@ -826,42 +726,52 @@ export default function Architecture() {
               }}
               title="Pause or Resume Layout Physics"
             >
-              {isPhysicsPaused ? '▶ Resume Physics' : '⏸ Pause Physics'}
+              <Icon name={isPhysicsPaused ? 'play' : 'pause'} size={15}/>
+              {isPhysicsPaused ? 'Resume physics' : 'Pause physics'}
             </button>
             <button
               className="arch-hud-btn"
-              onClick={() => fgRef.current?.zoomToFit(400, 50)}
+              onClick={() => fgRef.current?.zoomToFit(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200, 50)}
               title="Zoom to Fit Canvas"
             >
-              ⛶ Fit View
+              <Icon name="fit" size={15}/>Fit view
             </button>
           </div>
 
           {/* Force Graph 2D */}
-          <ForceGraph2D
-            ref={fgRef}
-            graphData={{ nodes, links }}
-            nodeCanvasObject={paintNode}
-            linkColor={linkColor}
-            linkWidth={linkWidth}
-            linkCurvature={(link: FGLink) => (link.type === 'COMMUNICATES_WITH' ? 0.2 : 0)}
-            linkDirectionalArrowLength={(link: FGLink) =>
-              link.type === 'COMMUNICATES_WITH' || link.type === 'EXPOSES' ? 5.5 : 0
-            }
-            linkDirectionalArrowRelPos={0.8}
-            linkDirectionalParticles={(link: FGLink) =>
-              showParticles && link.type === 'COMMUNICATES_WITH' ? 5 : 0
-            }
-            linkDirectionalParticleSpeed={0.012}
-            linkDirectionalParticleWidth={3.5}
-            linkDirectionalParticleColor={() => '#38bdf8'}
-            backgroundColor="transparent"
-            onNodeClick={handleNodeClick}
-            onNodeHover={(node) => setHoveredNode(node as FGNode | null)}
-            onLinkClick={(link) => handleInspectLink(link as GraphEdge)}
-            onLinkHover={(link) => setHoveredLink(link as FGLink | null)}
-            cooldownTicks={window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 140}
-          />
+          <div className="arch-stage" ref={host}>
+            <ForceGraph2D
+              width={bounds.width} height={bounds.height}
+              ref={fgRef}
+              graphData={scene}
+              onRenderFramePre={() => { labelBoxes.current.length = 0; }}
+              nodeCanvasObject={paintNode}
+              linkColor={linkColor}
+              linkWidth={linkWidth}
+              linkCurvature={(link: FGLink) => (link.type === 'COMMUNICATES_WITH' ? 0.2 : 0)}
+              linkDirectionalArrowLength={(link: FGLink) =>
+                link.type === 'COMMUNICATES_WITH' || link.type === 'EXPOSES' ? 5.5 : 0
+              }
+              linkDirectionalArrowRelPos={0.8}
+              linkDirectionalParticles={(link: FGLink) =>
+                showParticles && link.type === 'COMMUNICATES_WITH' ? 2 : 0
+              }
+              linkDirectionalParticleSpeed={0.005}
+              linkDirectionalParticleWidth={2}
+              linkDirectionalParticleColor={() => palette.accent}
+              backgroundColor="transparent"
+              onNodeClick={handleNodeClick}
+              onNodeHover={(node) => setHoveredNode(node as FGNode | null)}
+              onLinkClick={(link) => handleInspectLink(link as GraphEdge)}
+              onLinkHover={(link) => setHoveredLink(link as FGLink | null)}
+              onEngineStop={() => {
+                if (!initialFit.current || !bounds.width || !nodes.length) return;
+                initialFit.current = false;
+                fgRef.current?.zoomToFit(window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200, bounds.width < 750 ? 42 : 62);
+              }}
+              cooldownTicks={window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 140}
+            />
+          </div>
 
           {/* Bottom HUD: Live Hover / Focus Inspector */}
           {(hoveredNode || hoveredLink) && (
@@ -870,11 +780,11 @@ export default function Architecture() {
                 <>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ fontSize: 16 }}>{nodeIcon(hoveredNode.type)}</span>
-                    <span style={{ fontWeight: 700, color: '#fff' }}>{hoveredNode.name}</span>
+                    <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{hoveredNode.name}</span>
                     <span
                       style={{
-                        fontSize: 10,
-                        fontWeight: 700,
+                        fontSize: 12,
+                        fontWeight: 600,
                         textTransform: 'uppercase',
                         padding: '2px 6px',
                         borderRadius: 4,
@@ -888,7 +798,7 @@ export default function Architecture() {
                   <span style={{ color: 'var(--text-muted)' }}>|</span>
                   <button
                     className="btn btn-primary btn-sm"
-                    style={{ padding: '3px 10px', fontSize: 11 }}
+                    style={{ padding: '3px 10px', fontSize: 12 }}
                     onClick={() => handleNodeClick(hoveredNode)}
                   >
                     Click to Inspect ↗
@@ -900,7 +810,7 @@ export default function Architecture() {
                     <span style={{ fontSize: 13, color: 'var(--primary-light)' }}>
                       {nodeMap.get(getEntityId(hoveredLink.source))?.name ?? getEntityId(hoveredLink.source)}
                     </span>
-                    <span style={{ color: '#38bdf8', fontWeight: 700 }}>
+                    <span style={{ color: 'var(--primary-light)', fontWeight: 600 }}>
                       ──[{hoveredLink.type}]──►
                     </span>
                     <span style={{ fontSize: 13, color: 'var(--primary-light)' }}>
@@ -910,7 +820,7 @@ export default function Architecture() {
                   <span style={{ color: 'var(--text-muted)' }}>|</span>
                   <button
                     className="btn btn-primary btn-sm"
-                    style={{ padding: '3px 10px', fontSize: 11 }}
+                    style={{ padding: '3px 10px', fontSize: 12 }}
                     onClick={() => handleInspectLink(hoveredLink)}
                   >
                     Inspect Channel ↗
@@ -920,44 +830,26 @@ export default function Architecture() {
             </div>
           )}
 
-          {/* Bottom-Left: Interactive Link Legend */}
-          <div
-            style={{
-              position: 'absolute',
-              bottom: 18,
-              left: 20,
-              zIndex: 10,
-              background: 'rgba(12, 15, 24, 0.85)',
-              backdropFilter: 'blur(20px)',
-              padding: '10px 16px',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-              fontSize: 11,
-              color: 'var(--text-secondary)',
-              display: 'flex',
-              gap: 16,
-              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6)',
-            }}
-          >
-            <div
+          <div className="arch-legend">
+            <div {...keyboardButton}
               style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}
               onClick={() => setActiveTab('calls')}
               title="Click to view all interservice calls"
             >
-              <span style={{ width: 16, height: 3.5, background: '#38bdf8', display: 'inline-block', borderRadius: 2 }} />
-              <span style={{ color: '#fff', fontWeight: 600 }}>COMMUNICATES_WITH (Clickable ↗)</span>
+              <span style={{ width: 16, height: 3.5, background: 'var(--primary-light)', display: 'inline-block', borderRadius: 2 }} />
+              <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>Communicates with ↗</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <span style={{ width: 16, height: 2, background: '#818cf8', display: 'inline-block' }} />
-              <span>CONTAINS</span>
+              <span style={{ width: 16, height: 2, background: 'var(--violet)', display: 'inline-block' }} />
+              <span>Contains</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <span style={{ width: 16, height: 2, borderBottom: '2px dashed #f59e0b', display: 'inline-block' }} />
-              <span>USES</span>
+              <span style={{ width: 16, height: 2, borderBottom: '2px dashed var(--warning)', display: 'inline-block' }} />
+              <span>Uses</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <span style={{ width: 16, height: 2, borderBottom: '2px dotted #10b981', display: 'inline-block' }} />
-              <span>EXPOSES</span>
+              <span style={{ width: 16, height: 2, borderBottom: '2px dotted var(--success)', display: 'inline-block' }} />
+              <span>Exposes</span>
             </div>
           </div>
         </div>
@@ -975,8 +867,8 @@ export default function Architecture() {
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
                 style={{
-                  background: selectedCategory === cat ? 'var(--primary)' : 'var(--bg-raised)',
-                  color: selectedCategory === cat ? '#fff' : 'var(--text-secondary)',
+                  background: selectedCategory === cat ? 'var(--button-blue)' : 'var(--bg-raised)',
+                  color: selectedCategory === cat ? 'var(--on-blue)' : 'var(--text-secondary)',
                   border: '1px solid var(--border-subtle)',
                   borderRadius: 999,
                   padding: '6px 14px',
@@ -997,12 +889,12 @@ export default function Architecture() {
             {filteredComponents.map((comp) => {
               const catColor =
                 comp.category === 'frontend'
-                  ? '#38bdf8'
+                  ? palette.accent
                   : comp.category === 'application'
-                  ? '#a855f7'
+                  ? palette.violet
                   : comp.category === 'service'
-                  ? '#10b981'
-                  : '#818cf8';
+                  ? palette.success
+                  : palette.accent;
 
               // Contained services in this component
               const containedServices = allServices.filter(
@@ -1026,12 +918,12 @@ export default function Architecture() {
                       >
                         {comp.category}
                       </div>
-                      <h3 style={{ fontSize: 18, fontWeight: 700, color: '#fff', wordBreak: 'break-word' }}>
+                      <h3 style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
                         {comp.name}
                       </h3>
                       {comp.folder && (
                         <div style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                          📁 /{comp.folder}
+                          /{comp.folder}
                         </div>
                       )}
                     </div>
@@ -1051,27 +943,27 @@ export default function Architecture() {
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 16, fontWeight: 700, color: '#22d3ee' }}>
+                      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--primary-light)' }}>
                         {comp.service_count}
                       </div>
-                      <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                         Services
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 16, fontWeight: 700, color: '#a78bfa' }}>
+                      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--violet)' }}>
                         {comp.file_count}
                       </div>
-                      <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                         Files
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 16, fontWeight: 700, color: '#fbbf24' }}>
+                      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--warning)' }}>
                         {comp.technologies.length}
                       </div>
-                      <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                        Tech Stack
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                        Technologies
                       </div>
                     </div>
                   </div>
@@ -1079,7 +971,7 @@ export default function Architecture() {
                   {/* Contained Services (Clickable Chips!) */}
                   {containedServices.length > 0 && (
                     <div style={{ marginBottom: 14 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
                         Contained Microservices ({containedServices.length})
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1089,13 +981,13 @@ export default function Architecture() {
                             className="arch-chip-interactive"
                             onClick={() => handleInspectService(svc)}
                             style={{
-                              background: 'rgba(6, 182, 212, 0.15)',
-                              color: '#22d3ee',
-                              border: '1px solid rgba(6, 182, 212, 0.3)',
+                              background: 'var(--primary-dim)',
+                              color: 'var(--primary-light)',
+                              border: '1px solid var(--border-glow)',
                             }}
                             title="Click to inspect this service"
                           >
-                            <span>⚡</span>
+                            <Icon name="dependencies" size={16}/>
                             <span>{svc.name}</span>
                           </button>
                         ))}
@@ -1106,24 +998,24 @@ export default function Architecture() {
                   {/* Technologies Used */}
                   {comp.technologies.length > 0 && (
                     <div style={{ marginBottom: 14 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>
-                        Tech Stack
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
+                        Technologies
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {comp.technologies.map((t) => (
                           <span
                             key={t}
                             style={{
-                              fontSize: 11,
+                              fontSize: 12,
                               padding: '2px 8px',
-                              background: 'rgba(245, 158, 11, 0.1)',
-                              color: '#fbbf24',
-                              border: '1px solid rgba(245, 158, 11, 0.25)',
+                              background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
+                              color: 'var(--warning)',
+                              border: '1px solid color-mix(in srgb, var(--warning) 25%, transparent)',
                               borderRadius: 6,
                               fontWeight: 600,
                             }}
                           >
-                            🛠️ {t}
+                            {t}
                           </span>
                         ))}
                       </div>
@@ -1133,7 +1025,7 @@ export default function Architecture() {
                   {/* Exposed APIs */}
                   {comp.exposes.length > 0 && (
                     <div style={{ marginBottom: 16 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
                         Exposed Endpoints ({comp.exposes.length})
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1141,12 +1033,12 @@ export default function Architecture() {
                           <span
                             key={ep}
                             style={{
-                              fontSize: 11,
+                              fontSize: 12,
                               fontFamily: 'var(--font-mono)',
                               padding: '2px 8px',
-                              background: 'rgba(16, 185, 129, 0.1)',
-                              color: '#34d399',
-                              border: '1px solid rgba(16, 185, 129, 0.25)',
+                              background: 'color-mix(in srgb, var(--success) 10%, transparent)',
+                              color: 'var(--success)',
+                              border: '1px solid color-mix(in srgb, var(--success) 25%, transparent)',
                               borderRadius: 6,
                             }}
                           >
@@ -1154,7 +1046,7 @@ export default function Architecture() {
                           </span>
                         ))}
                         {comp.exposes.length > 3 && (
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)', alignSelf: 'center' }}>
+                          <span style={{ fontSize: 12, color: 'var(--text-muted)', alignSelf: 'center' }}>
                             +{comp.exposes.length - 3} more
                           </span>
                         )}
@@ -1168,7 +1060,7 @@ export default function Architecture() {
                       style={{ flex: 1, justifyContent: 'center' }}
                       onClick={() => handleInspectComponent(comp.id)}
                     >
-                      <span>🔍</span> Inspect Dependencies
+                      <span><Icon name="search" size={16}/></span> Inspect Dependencies
                     </button>
                     <button
                       className="btn btn-secondary"
@@ -1176,7 +1068,7 @@ export default function Architecture() {
                       onClick={() => focusNodeInCanvas(comp.id)}
                       title="Locate on Topology Canvas"
                     >
-                      🌐
+                      <Icon name="graph" />
                     </button>
                   </div>
                 </div>
@@ -1200,14 +1092,14 @@ export default function Architecture() {
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 18 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 360px), 1fr))', gap: 18 }}>
             {filteredServices.map((svc) => {
               const parentComp = serviceParentMap.get(svc.id);
               const outList = serviceOutgoingCalls.get(svc.id) || [];
               const inList = serviceIncomingCallers.get(svc.id) || [];
 
               return (
-                <div
+                <div {...keyboardButton}
                   key={svc.id}
                   className="arch-service-card"
                   onClick={() => handleInspectService(svc)}
@@ -1216,12 +1108,12 @@ export default function Architecture() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                        <span style={{ fontSize: 20 }}>⚙️</span>
-                        <h3 style={{ fontSize: 17, fontWeight: 700, color: '#fff' }}>
+                        <Icon name="dependencies" />
+                        <h3 style={{ fontSize: 17, fontWeight: 600, color: 'var(--text-primary)' }}>
                           {svc.name}
                         </h3>
                       </div>
-                      <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>
+                      <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>
                         ID: {String(svc.properties?.service_name ?? svc.name)}
                       </div>
                     </div>
@@ -1230,7 +1122,7 @@ export default function Architecture() {
                   {/* Parent Component */}
                   {parentComp && (
                     <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Component:</span>
+                      <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Component:</span>
                       <button
                         className="arch-chip-interactive"
                         onClick={(e) => {
@@ -1238,12 +1130,12 @@ export default function Architecture() {
                           handleInspectComponent(parentComp.id);
                         }}
                         style={{
-                          background: 'rgba(168, 85, 247, 0.15)',
-                          color: '#c084fc',
-                          border: '1px solid rgba(168, 85, 247, 0.3)',
+                          background: 'color-mix(in srgb, var(--violet) 15%, transparent)',
+                          color: 'var(--violet)',
+                          border: '1px solid color-mix(in srgb, var(--violet) 30%, transparent)',
                         }}
                       >
-                        <span>🧩</span>
+
                         <span>{parentComp.name}</span>
                       </button>
                     </div>
@@ -1262,18 +1154,18 @@ export default function Architecture() {
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 2 }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 2 }}>
                         Outbound Calls
                       </div>
-                      <div style={{ fontSize: 15, fontWeight: 800, color: '#38bdf8' }}>
+                      <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--primary-light)' }}>
                         {outList.length} targets
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 2 }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 2 }}>
                         Inbound Callers
                       </div>
-                      <div style={{ fontSize: 15, fontWeight: 800, color: '#a78bfa' }}>
+                      <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--violet)' }}>
                         {inList.length} clients
                       </div>
                     </div>
@@ -1282,7 +1174,7 @@ export default function Architecture() {
                   {/* Quick Outbound Calls Preview */}
                   {outList.length > 0 && (
                     <div style={{ marginBottom: 12 }}>
-                      <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 5 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 5 }}>
                         Calls Downstream:
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1290,12 +1182,12 @@ export default function Architecture() {
                           <span
                             key={target.id}
                             style={{
-                              fontSize: 11,
+                              fontSize: 12,
                               padding: '2px 7px',
                               borderRadius: 4,
-                              background: 'rgba(56, 189, 248, 0.1)',
-                              color: '#38bdf8',
-                              border: '1px solid rgba(56, 189, 248, 0.25)',
+                              background: 'var(--primary-dim)',
+                              color: 'var(--primary-light)',
+                              border: '1px solid var(--border-glow)',
                             }}
                           >
                             → {target.name}
@@ -1317,7 +1209,7 @@ export default function Architecture() {
                       }}
                       title="View on Canvas"
                     >
-                      🌐 Focus
+                      Focus
                     </button>
                   </div>
                 </div>
@@ -1349,7 +1241,7 @@ export default function Architecture() {
               const tgtNode = nodeMap.get(tgtId);
 
               return (
-                <div
+                <div {...keyboardButton}
                   key={`${srcId}-${tgtId}-${idx}`}
                   className="arch-call-card"
                   onClick={() => handleInspectLink(call)}
@@ -1362,7 +1254,7 @@ export default function Architecture() {
                         height: 36,
                         borderRadius: 10,
                         background: srcNode ? `${nodeColor(srcNode.type)}22` : 'var(--bg-raised)',
-                        color: srcNode ? nodeColor(srcNode.type) : '#fff',
+                        color: srcNode ? nodeColor(srcNode.type) : 'var(--text-primary)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -1373,10 +1265,10 @@ export default function Architecture() {
                       {srcNode ? nodeIcon(srcNode.type) : '●'}
                     </div>
                     <div>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                         {srcNode?.name ?? srcId}
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                         {srcNode?.type ?? 'UNKNOWN'}
                       </div>
                     </div>
@@ -1384,14 +1276,14 @@ export default function Architecture() {
 
                   {/* Flow Arrow & Protocol */}
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 20px', minWidth: 200 }}>
-                    <span style={{ fontSize: 10, fontWeight: 700, color: '#38bdf8', letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 3 }}>
+                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-light)', marginBottom: 3 }}>
                       {call.properties?.provenance === 'architecture_heuristic' ? 'Inferred' : 'Graph relationship'}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', width: '100%', gap: 4 }}>
-                      <div style={{ height: 2, flex: 1, background: 'linear-gradient(90deg, rgba(56, 189, 248, 0.2), #38bdf8)' }} />
-                      <span style={{ color: '#38bdf8', fontSize: 14, fontWeight: 800 }}>►</span>
+                      <div style={{ height: 2, flex: 1, background: 'linear-gradient(90deg, var(--primary-dim), var(--primary-light))' }} />
+                      <span style={{ color: 'var(--primary-light)', fontSize: 14, fontWeight: 600 }}>►</span>
                     </div>
-                    <span style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                       COMMUNICATES_WITH
                     </span>
                   </div>
@@ -1399,10 +1291,10 @@ export default function Architecture() {
                   {/* Target Entity */}
                   <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12 }}>
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                      <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                         {tgtNode?.name ?? tgtId}
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                         {tgtNode?.type ?? 'UNKNOWN'}
                       </div>
                     </div>
@@ -1412,7 +1304,7 @@ export default function Architecture() {
                         height: 36,
                         borderRadius: 10,
                         background: tgtNode ? `${nodeColor(tgtNode.type)}22` : 'var(--bg-raised)',
-                        color: tgtNode ? nodeColor(tgtNode.type) : '#fff',
+                        color: tgtNode ? nodeColor(tgtNode.type) : 'var(--text-primary)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -1435,7 +1327,7 @@ export default function Architecture() {
          ───────────────────────────────────────────────────────────── */}
       {activeTab === 'techstack' && techStack && (
         <div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: 20 }}>
             {Object.entries(techStack.by_category).map(([category, items]) => (
               <div
                 key={category}
@@ -1448,24 +1340,12 @@ export default function Architecture() {
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 18 }}>
-                      {category === 'web-framework'
-                        ? '🌐'
-                        : category === 'database'
-                        ? '🗄️'
-                        : category === 'cache'
-                        ? '⚡'
-                        : category === 'ui-framework'
-                        ? '🎨'
-                        : category === 'task-queue'
-                        ? '⏱️'
-                        : '🛠️'}
-                    </span>
-                    <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', textTransform: 'capitalize' }}>
+                    <Icon name="architecture" />
+                    <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)', textTransform: 'capitalize' }}>
                       {category.replace('-', ' ')}
                     </h3>
                   </div>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)', background: 'var(--bg-raised)', padding: '2px 8px', borderRadius: 999 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', background: 'var(--bg-raised)', padding: '2px 8px', borderRadius: 999 }}>
                     {items.length}
                   </span>
                 </div>
@@ -1485,26 +1365,26 @@ export default function Architecture() {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                           {tech.name}
                         </span>
-                        <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>
+                        <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>
                           {tech.tech_name}
                         </span>
                       </div>
                       {tech.used_by_components.length > 0 && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Used by:</span>
+                          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Used by:</span>
                           {tech.used_by_components.map((cName) => (
                             <span
                               key={cName}
                               style={{
-                                fontSize: 10.5,
+                                fontSize: 12,
                                 padding: '1px 7px',
                                 borderRadius: 4,
-                                background: 'rgba(99, 102, 241, 0.15)',
+                                background: 'var(--primary-dim)',
                                 color: 'var(--primary-light)',
-                                border: '1px solid rgba(99, 102, 241, 0.3)',
+                                border: '1px solid var(--border-glow)',
                               }}
                             >
                               {cName}
@@ -1525,20 +1405,19 @@ export default function Architecture() {
           DRAWER 1: COMPONENT DEPENDENCY DRILLDOWN
          ───────────────────────────────────────────────────────────── */}
       {selectedCompId && (
-        <div className="arch-drawer-backdrop" onClick={closeAllDrawers}>
-          <div className="arch-drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <Inspector onClose={closeAllDrawers}>
             <div className="drawer-header">
               <div style={{ flex: 1, minWidth: 0 }}>
                 {compDep && (
                   <div
                     className="drawer-type-badge"
                     style={{
-                      background: 'rgba(168, 85, 247, 0.2)',
-                      color: '#c084fc',
-                      border: '1px solid rgba(168, 85, 247, 0.4)',
+                      background: 'color-mix(in srgb, var(--violet) 20%, transparent)',
+                      color: 'var(--violet)',
+                      border: '1px solid color-mix(in srgb, var(--violet) 40%, transparent)',
                     }}
                   >
-                    <span>🧩</span>
+
                     <span>COMPONENT</span>
                   </div>
                 )}
@@ -1546,13 +1425,13 @@ export default function Architecture() {
                   {compDep?.component.name ?? 'Component Dependencies'}
                 </h2>
                 {Boolean(compDep?.component.properties?.folder) && (
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
                     Folder: /{String(compDep?.component.properties?.folder)}
                   </div>
                 )}
               </div>
               <button
-                onClick={closeAllDrawers}
+                aria-label="Close inspector" onClick={closeAllDrawers}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -1582,9 +1461,9 @@ export default function Architecture() {
                   {/* OUTBOUND CALLS */}
                   <div className="glass-card" style={{ padding: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                      <span style={{ fontSize: 16 }}>⚡</span>
-                      <h4 style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
-                        Outbound Communication Links ({compDep.calls.length})
+                      <Icon name="dependencies" size={16}/>
+                      <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
+                        Outbound Connections ({compDep.calls.length})
                       </h4>
                     </div>
                     {compDep.calls.length === 0 ? (
@@ -1594,7 +1473,7 @@ export default function Architecture() {
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                         {compDep.calls.map((target) => (
-                          <div
+                          <div {...keyboardButton}
                             key={target.id}
                             style={{
                               display: 'flex',
@@ -1611,20 +1490,20 @@ export default function Architecture() {
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <span style={{ color: '#38bdf8' }}>→</span>
-                              <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>
+                              <span style={{ color: 'var(--primary-light)' }}>→</span>
+                              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
                                 {target.name}
                               </span>
                             </div>
                             <span
                               style={{
-                                fontSize: 10,
+                                fontSize: 12,
                                 background: `${nodeColor(target.type)}22`,
                                 color: nodeColor(target.type),
                                 padding: '2px 6px',
                                 borderRadius: 4,
                                 textTransform: 'uppercase',
-                                fontWeight: 700,
+                                fontWeight: 600,
                               }}
                             >
                               {target.type}
@@ -1638,8 +1517,8 @@ export default function Architecture() {
                   {/* INBOUND CALLS */}
                   <div className="glass-card" style={{ padding: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                      <span style={{ fontSize: 16 }}>📥</span>
-                      <h4 style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+
+                      <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                         Inbound Callers ({compDep.called_by.length})
                       </h4>
                     </div>
@@ -1650,7 +1529,7 @@ export default function Architecture() {
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                         {compDep.called_by.map((src) => (
-                          <div
+                          <div {...keyboardButton}
                             key={src.id}
                             style={{
                               display: 'flex',
@@ -1667,20 +1546,20 @@ export default function Architecture() {
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <span style={{ color: '#c084fc' }}>←</span>
-                              <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>
+                              <span style={{ color: 'var(--violet)' }}>←</span>
+                              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
                                 {src.name}
                               </span>
                             </div>
                             <span
                               style={{
-                                fontSize: 10,
+                                fontSize: 12,
                                 background: `${nodeColor(src.type)}22`,
                                 color: nodeColor(src.type),
                                 padding: '2px 6px',
                                 borderRadius: 4,
                                 textTransform: 'uppercase',
-                                fontWeight: 700,
+                                fontWeight: 600,
                               }}
                             >
                               {src.type}
@@ -1694,8 +1573,8 @@ export default function Architecture() {
                   {/* TECHNOLOGIES USED */}
                   <div className="glass-card" style={{ padding: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                      <span style={{ fontSize: 16 }}>🛠️</span>
-                      <h4 style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+
+                      <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                         Technologies Bound ({compDep.uses.length})
                       </h4>
                     </div>
@@ -1712,13 +1591,13 @@ export default function Architecture() {
                               fontSize: 12,
                               padding: '4px 10px',
                               borderRadius: 6,
-                              background: 'rgba(245, 158, 11, 0.15)',
-                              color: '#fbbf24',
-                              border: '1px solid rgba(245, 158, 11, 0.3)',
+                              background: 'color-mix(in srgb, var(--warning) 15%, transparent)',
+                              color: 'var(--warning)',
+                              border: '1px solid color-mix(in srgb, var(--warning) 30%, transparent)',
                               fontWeight: 600,
                             }}
                           >
-                            🛠️ {tech.name}
+                            {tech.name}
                           </span>
                         ))}
                       </div>
@@ -1728,8 +1607,8 @@ export default function Architecture() {
                   {/* EXPOSED ENDPOINTS */}
                   <div className="glass-card" style={{ padding: 16 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                      <span style={{ fontSize: 16 }}>🌐</span>
-                      <h4 style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+
+                      <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                         Exposed Endpoints & Interfaces ({compDep.exposes.length})
                       </h4>
                     </div>
@@ -1746,9 +1625,9 @@ export default function Architecture() {
                               fontFamily: 'var(--font-mono)',
                               fontSize: 12,
                               padding: '6px 10px',
-                              background: 'rgba(16, 185, 129, 0.1)',
-                              color: '#34d399',
-                              border: '1px solid rgba(16, 185, 129, 0.25)',
+                              background: 'color-mix(in srgb, var(--success) 10%, transparent)',
+                              color: 'var(--success)',
+                              border: '1px solid color-mix(in srgb, var(--success) 25%, transparent)',
                               borderRadius: 6,
                             }}
                           >
@@ -1763,36 +1642,34 @@ export default function Architecture() {
                 <p style={{ color: 'var(--text-muted)' }}>No details available.</p>
               )}
             </div>
-          </div>
-        </div>
+        </Inspector>
       )}
 
       {/* ─────────────────────────────────────────────────────────────
           DRAWER 2: SERVICE INSPECTOR
          ───────────────────────────────────────────────────────────── */}
       {selectedService && (
-        <div className="arch-drawer-backdrop" onClick={closeAllDrawers}>
-          <div className="arch-drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <Inspector onClose={closeAllDrawers}>
             <div className="drawer-header">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   className="drawer-type-badge"
                   style={{
-                    background: 'rgba(6, 182, 212, 0.2)',
-                    color: '#22d3ee',
-                    border: '1px solid rgba(6, 182, 212, 0.4)',
+                    background: 'var(--primary-dim)',
+                    color: 'var(--primary-light)',
+                    border: '1px solid var(--border-glow)',
                   }}
                 >
-                  <span>⚡</span>
+                  <Icon name="dependencies" size={16}/>
                   <span>SERVICE / MICROSERVICE</span>
                 </div>
                 <h2 className="drawer-node-name">{selectedService.name}</h2>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
                   ID: {selectedService.id}
                 </div>
               </div>
               <button
-                onClick={closeAllDrawers}
+                aria-label="Close inspector" onClick={closeAllDrawers}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -1810,13 +1687,13 @@ export default function Architecture() {
               {/* Host Component */}
               {serviceParentMap.get(selectedService.id) && (
                 <div className="glass-card" style={{ padding: 16 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
                     Parent Architecture Component
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: 18 }}>🧩</span>
-                      <span style={{ fontSize: 15, fontWeight: 700, color: '#fff' }}>
+
+                      <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)' }}>
                         {serviceParentMap.get(selectedService.id)!.name}
                       </span>
                     </div>
@@ -1833,8 +1710,8 @@ export default function Architecture() {
               {/* Outbound Calls */}
               <div className="glass-card" style={{ padding: 16 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                  <span style={{ fontSize: 16 }}>⚡</span>
-                  <h4 style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                  <Icon name="dependencies" size={16}/>
+                  <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                     Calls Outbound to Services ({(serviceOutgoingCalls.get(selectedService.id) || []).length})
                   </h4>
                 </div>
@@ -1845,7 +1722,7 @@ export default function Architecture() {
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {(serviceOutgoingCalls.get(selectedService.id) || []).map((target) => (
-                      <div
+                      <div {...keyboardButton}
                         key={target.id}
                         style={{
                           display: 'flex',
@@ -1860,12 +1737,12 @@ export default function Architecture() {
                         onClick={() => handleInspectService(target)}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ color: '#38bdf8' }}>→</span>
-                          <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>
+                          <span style={{ color: 'var(--primary-light)' }}>→</span>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
                             {target.name}
                           </span>
                         </div>
-                        <span style={{ fontSize: 11, color: 'var(--primary-light)' }}>
+                        <span style={{ fontSize: 12, color: 'var(--primary-light)' }}>
                           Inspect →
                         </span>
                       </div>
@@ -1877,8 +1754,8 @@ export default function Architecture() {
               {/* Inbound Callers */}
               <div className="glass-card" style={{ padding: 16 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                  <span style={{ fontSize: 16 }}>📥</span>
-                  <h4 style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+
+                  <h4 style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                     Invoked Inbound By ({(serviceIncomingCallers.get(selectedService.id) || []).length})
                   </h4>
                 </div>
@@ -1889,7 +1766,7 @@ export default function Architecture() {
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {(serviceIncomingCallers.get(selectedService.id) || []).map((caller) => (
-                      <div
+                      <div {...keyboardButton}
                         key={caller.id}
                         style={{
                           display: 'flex',
@@ -1904,12 +1781,12 @@ export default function Architecture() {
                         onClick={() => handleInspectService(caller)}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ color: '#c084fc' }}>←</span>
-                          <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>
+                          <span style={{ color: 'var(--violet)' }}>←</span>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
                             {caller.name}
                           </span>
                         </div>
-                        <span style={{ fontSize: 11, color: 'var(--primary-light)' }}>
+                        <span style={{ fontSize: 12, color: 'var(--primary-light)' }}>
                           Inspect →
                         </span>
                       </div>
@@ -1924,36 +1801,34 @@ export default function Architecture() {
                 style={{ justifyContent: 'center' }}
                 onClick={() => focusNodeInCanvas(selectedService.id)}
               >
-                <span>🌐</span> Focus on Topology Radar
+                Focus on Topology
               </button>
             </div>
-          </div>
-        </div>
+        </Inspector>
       )}
 
       {/* ─────────────────────────────────────────────────────────────
           DRAWER 3: INTER-SERVICE CALL / LINK INSPECTOR
          ───────────────────────────────────────────────────────────── */}
       {selectedLink && (
-        <div className="arch-drawer-backdrop" onClick={closeAllDrawers}>
-          <div className="arch-drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <Inspector onClose={closeAllDrawers}>
             <div className="drawer-header">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   className="drawer-type-badge"
                   style={{
-                    background: 'rgba(56, 189, 248, 0.2)',
-                    color: '#38bdf8',
-                    border: '1px solid rgba(56, 189, 248, 0.4)',
+                    background: 'var(--primary-dim)',
+                    color: 'var(--primary-light)',
+                    border: '1px solid var(--border-glow)',
                   }}
                 >
-                  <span>⚡</span>
+                  <Icon name="dependencies" size={16}/>
                   <span>{selectedLink.type}</span>
                 </div>
                 <h2 className="drawer-node-name">Inter-Service Communication</h2>
               </div>
               <button
-                onClick={closeAllDrawers}
+                aria-label="Close inspector" onClick={closeAllDrawers}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -1990,7 +1865,7 @@ export default function Architecture() {
                       }}
                     >
                       {/* Source Node Card */}
-                      <div
+                      <div {...keyboardButton}
                         style={{
                           width: '100%',
                           background: 'var(--bg-surface)',
@@ -2012,27 +1887,27 @@ export default function Architecture() {
                             {nodeIcon(src?.type ?? 'SERVICE')}
                           </span>
                           <div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                               Source Client
                             </div>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                               {src?.name ?? srcId}
                             </div>
                           </div>
                         </div>
-                        <span style={{ fontSize: 11, color: 'var(--primary-light)' }}>Inspect ↗</span>
+                        <span style={{ fontSize: 12, color: 'var(--primary-light)' }}>Inspect ↗</span>
                       </div>
 
                       {/* Arrow Flow */}
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                        <span style={{ fontSize: 11, fontWeight: 700, color: '#38bdf8' }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-light)' }}>
                           {selectedLink.properties?.provenance === 'architecture_heuristic' ? 'Inferred relationship' : 'Graph relationship'}
                         </span>
-                        <div style={{ fontSize: 20, color: '#38bdf8' }}>↓</div>
+                        <div style={{ fontSize: 20, color: 'var(--primary-light)' }}>↓</div>
                       </div>
 
                       {/* Target Node Card */}
-                      <div
+                      <div {...keyboardButton}
                         style={{
                           width: '100%',
                           background: 'var(--bg-surface)',
@@ -2054,37 +1929,37 @@ export default function Architecture() {
                             {nodeIcon(tgt?.type ?? 'SERVICE')}
                           </span>
                           <div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                               Target Destination
                             </div>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                               {tgt?.name ?? tgtId}
                             </div>
                           </div>
                         </div>
-                        <span style={{ fontSize: 11, color: 'var(--primary-light)' }}>Inspect ↗</span>
+                        <span style={{ fontSize: 12, color: 'var(--primary-light)' }}>Inspect ↗</span>
                       </div>
                     </div>
 
                     {/* Relationship Metadata */}
                     <div className="glass-card" style={{ padding: 16 }}>
-                      <h4 style={{ fontSize: 13, fontWeight: 700, color: '#fff', marginBottom: 12 }}>
+                      <h4 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 12 }}>
                         Communication Metadata
                       </h4>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
                           <span style={{ color: 'var(--text-muted)' }}>Relationship:</span>
-                          <span style={{ fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>{selectedLink.type}</span>
+                          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>{selectedLink.type}</span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
                           <span style={{ color: 'var(--text-muted)' }}>Provenance:</span>
-                          <span style={{ fontFamily: 'var(--font-mono)', color: '#fff' }}>
+                          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>
                             {String(selectedLink.properties?.provenance ?? 'Unspecified')}
                           </span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
                           <span style={{ color: 'var(--text-muted)' }}>Protocol:</span>
-                          <span style={{ fontFamily: 'var(--font-mono)', color: '#34d399' }}>RESTful JSON / HTTP</span>
+                          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--success)' }}>RESTful JSON / HTTP</span>
                         </div>
                       </div>
                     </div>
@@ -2096,30 +1971,28 @@ export default function Architecture() {
                         style={{ flex: 1, justifyContent: 'center' }}
                         onClick={() => focusNodeInCanvas(srcId)}
                       >
-                        Locate Source 🌐
+                        Locate Source <Icon name="graph" />
                       </button>
                       <button
                         className="btn btn-primary"
                         style={{ flex: 1, justifyContent: 'center' }}
                         onClick={() => focusNodeInCanvas(tgtId)}
                       >
-                        Locate Target 🌐
+                        Locate Target <Icon name="graph" />
                       </button>
                     </div>
                   </>
                 );
               })()}
             </div>
-          </div>
-        </div>
+        </Inspector>
       )}
 
       {/* ─────────────────────────────────────────────────────────────
           DRAWER 4: GENERIC NODE INSPECTOR (SYSTEM, TECHNOLOGY)
          ───────────────────────────────────────────────────────────── */}
       {inspectedGenericNode && (
-        <div className="arch-drawer-backdrop" onClick={closeAllDrawers}>
-          <div className="arch-drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <Inspector onClose={closeAllDrawers}>
             <div className="drawer-header">
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
@@ -2136,7 +2009,7 @@ export default function Architecture() {
                 <h2 className="drawer-node-name">{inspectedGenericNode.name}</h2>
               </div>
               <button
-                onClick={closeAllDrawers}
+                aria-label="Close inspector" onClick={closeAllDrawers}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -2152,7 +2025,7 @@ export default function Architecture() {
 
             <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div className="glass-card" style={{ padding: 16 }}>
-                <h4 style={{ fontSize: 13, fontWeight: 700, color: '#fff', marginBottom: 10 }}>
+                <h4 style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 10 }}>
                   Properties
                 </h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -2170,7 +2043,7 @@ export default function Architecture() {
                       <span style={{ color: 'var(--text-muted)', textTransform: 'capitalize' }}>
                         {key.replace('_', ' ')}:
                       </span>
-                      <span style={{ fontFamily: 'var(--font-mono)', color: '#fff' }}>
+                      <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>
                         {String(val)}
                       </span>
                     </div>
@@ -2183,11 +2056,10 @@ export default function Architecture() {
                 style={{ justifyContent: 'center' }}
                 onClick={() => focusNodeInCanvas(inspectedGenericNode.id)}
               >
-                <span>🌐</span> Focus on Topology Canvas
+                Focus on Topology Canvas
               </button>
             </div>
-          </div>
-        </div>
+        </Inspector>
       )}
     </div>
   );

@@ -7,8 +7,8 @@
   outline-offset: 3px;
 }
 
-.test-stat-mapped { color: #34d399; }
-.test-stat-unmapped { color: #fbbf24; }
+.test-stat-mapped { color: var(--success); }
+.test-stat-unmapped { color: var(--warning); }
 
 .test-workspace {
   display: grid;

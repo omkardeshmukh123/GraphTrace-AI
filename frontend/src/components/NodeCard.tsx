@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import type { GraphNode, GraphEdge, SourceExcerpt } from '../api';
@@ -9,12 +9,13 @@ interface Props {
   allNodes: GraphNode[];
   allEdges: GraphEdge[];
   onNodeClick: (id: string) => void;
+  onExplore?: () => void;
   onClose: () => void;
 }
 
 type DrawerTab = 'overview' | 'properties' | 'relationships' | 'source';
 
-export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClose }: Props) {
+export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClose, onExplore }: Props) {
   const [tab, setTab] = useState<DrawerTab>('overview');
   const [source, setSource] = useState<{ id: string; excerpt: SourceExcerpt } | null>(null);
   const [sourceError, setSourceError] = useState('');
@@ -30,6 +31,14 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
     return () => controller.abort();
   }, [projectId, nodeId, tab]);
 
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!nodeId) return;
+    const previous = document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
+  }, [nodeId]);
+
   if (!node) return null;
 
   const color = nodeColor(node.type);
@@ -43,7 +52,8 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
   const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
 
   return (
-    <div className="node-drawer">
+    <div className="node-drawer" role="region" aria-label="Node details"
+      onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
       {/* Drawer Header */}
       <div className="drawer-header">
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -61,11 +71,12 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
           <h2 className="drawer-node-name" title={node.name}>
             {node.name}
           </h2>
-          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
             ID: {node.id.slice(0, 16)}…
           </div>
         </div>
         <button
+          ref={closeButton} aria-label="Close node details"
           onClick={onClose}
           style={{
             background: 'transparent',
@@ -80,6 +91,9 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
         </button>
       </div>
 
+      {onExplore && <button className="btn btn-primary" style={{ margin: 12 }} onClick={onExplore}>
+        Explore direct connections →
+      </button>}
       {/* Tabs */}
       <div className="drawer-tabs">
         <button className={`drawer-tab-btn ${tab === 'source' ? 'active' : ''}`}
@@ -121,34 +135,34 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
                 className="btn btn-secondary btn-sm"
                 onClick={() => navigate(`/projects/${projectId}/dependencies?nodeId=${encodeURIComponent(node.id)}`)}
               >
-                🕸️ Dependencies
+                Dependencies
               </button>
               {node.type === 'REQUIREMENT' ? (
                 <button
                   className="btn btn-primary btn-sm"
                   onClick={() => navigate(`/projects/${projectId}/traceability?reqId=${encodeURIComponent(node.id)}`)}
                 >
-                  📋 Trace Code
+                  Trace Code
                 </button>
               ) : (
                 <button
                   className="btn btn-secondary btn-sm"
                   onClick={() => navigate(`/projects/${projectId}/ask?query=${encodeURIComponent(`Explain the function and connections of ${node.name}`)}`)}
                 >
-                  💬 Ask AI
+                  Ask AI
                 </button>
               )}
             </div>
 
             {/* Core Info */}
             <div style={{ padding: 14, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 10 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 }}>
                 Source Details
               </div>
               {Boolean(node.properties?.path) && (
                 <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>File Path</div>
-                  <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: '#fff', wordBreak: 'break-all' }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>File Path</div>
+                  <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
                     {String(node.properties.path)}
                     {typeof node.properties.line_start === 'number' && `:${node.properties.line_start}`}
                   </div>
@@ -156,7 +170,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
               )}
               {Boolean(node.properties?.reference) && (
                 <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Reference</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Reference</div>
                   <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>
                     {String(node.properties.reference)}
                   </div>
@@ -164,7 +178,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
               )}
               {Boolean(node.properties?.description) && (
                 <div>
-                  <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Description</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Description</div>
                   <div style={{ fontSize: 13, color: 'var(--text-primary)', marginTop: 2, lineHeight: 1.5 }}>
                     {String(node.properties.description)}
                   </div>
@@ -175,12 +189,12 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
             {/* Connectivity Summary */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div style={{ padding: 12, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>OUTGOING EDGES</div>
-                <div style={{ fontSize: 20, fontWeight: 800, color: '#fff', marginTop: 4 }}>{outgoing.length}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>OUTGOING EDGES</div>
+                <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>{outgoing.length}</div>
               </div>
               <div style={{ padding: 12, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>INCOMING EDGES</div>
-                <div style={{ fontSize: 20, fontWeight: 800, color: '#fff', marginTop: 4 }}>{incoming.length}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>INCOMING EDGES</div>
+                <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>{incoming.length}</div>
               </div>
             </div>
           </div>
@@ -204,10 +218,10 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
                       borderRadius: 8,
                     }}
                   >
-                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                       {key}
                     </div>
-                    <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: '#fff', marginTop: 2, wordBreak: 'break-all' }}>
+                    <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', marginTop: 2, wordBreak: 'break-all' }}>
                       {typeof val === 'object' ? JSON.stringify(val) : String(val)}
                     </div>
                   </div>
@@ -221,7 +235,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* Outgoing */}
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 }}>
                 Outgoing ({outgoing.length})
               </div>
               {outgoing.length === 0 ? (
@@ -231,7 +245,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
                   {outgoing.map((e, idx) => {
                     const targetNode = nodeMap.get(e.target);
                     return (
-                      <div
+                      <button type="button"
                         key={idx}
                         onClick={() => onNodeClick(e.target)}
                         style={{
@@ -247,17 +261,17 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--primary-light)', background: 'var(--primary-dim)', padding: '2px 6px', borderRadius: 4 }}>
+                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-light)', background: 'var(--primary-dim)', padding: '2px 6px', borderRadius: 4 }}>
                             {e.type}
                           </span>
-                          <span style={{ fontSize: 13, color: '#fff' }}>
+                          <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>
                             {targetNode ? targetNode.name : e.target}
                           </span>
                         </div>
-                        <span style={{ fontSize: 11, color: nodeColor(targetNode?.type || '') }}>
+                        <span style={{ fontSize: 12, color: nodeColor(targetNode?.type || '') }}>
                           {targetNode?.type} →
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -266,7 +280,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
 
             {/* Incoming */}
             <div>
-              <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 }}>
                 Incoming ({incoming.length})
               </div>
               {incoming.length === 0 ? (
@@ -276,7 +290,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
                   {incoming.map((e, idx) => {
                     const sourceNode = nodeMap.get(e.source);
                     return (
-                      <div
+                      <button type="button"
                         key={idx}
                         onClick={() => onNodeClick(e.source)}
                         style={{
@@ -292,17 +306,17 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 10, fontWeight: 700, color: '#fb923c', background: 'rgba(251, 146, 60, 0.15)', padding: '2px 6px', borderRadius: 4 }}>
+                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--warning)', background: 'color-mix(in srgb, var(--warning) 15%, transparent)', padding: '2px 6px', borderRadius: 4 }}>
                             {e.type}
                           </span>
-                          <span style={{ fontSize: 13, color: '#fff' }}>
+                          <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>
                             {sourceNode ? sourceNode.name : e.source}
                           </span>
                         </div>
-                        <span style={{ fontSize: 11, color: nodeColor(sourceNode?.type || '') }}>
+                        <span style={{ fontSize: 12, color: nodeColor(sourceNode?.type || '') }}>
                           ← {sourceNode?.type}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>

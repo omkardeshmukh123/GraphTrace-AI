@@ -1,3 +1,5 @@
+import { keyboardButton } from '../keyboard';
+import { Icon } from '../components/Icon';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -72,55 +74,47 @@ function ProjectTraceability() {
       {/* Header */}
       <div className="page-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-            <span style={{ fontSize: 24 }}>📋</span>
-            <h1 className="page-title">Requirement Traceability Matrix</h1>
-            <span style={{ fontSize: 12, fontWeight: 700, background: 'rgba(244, 63, 94, 0.15)', color: '#f43f5e', padding: '2px 8px', borderRadius: 999, border: '1px solid rgba(244, 63, 94, 0.3)' }}>
-              M1 &bull; SRS &rarr; Code
-            </span>
-          </div>
-          <p className="page-subtitle">
-            Bidirectional mapping connecting software specifications to implementation classes, methods, and functions.
-          </p>
+          <h1 className="page-title">Traceability</h1>
+          <p className="page-subtitle">Follow requirements to their implementations and supporting evidence.</p>
         </div>
 
         <button className="btn btn-secondary" onClick={() => navigate(`/projects/${projectId}/graph`)}>
-          <span>🔭</span> Open Graph Explorer
+          <Icon name="graph" size={16}/>Open graph
         </button>
       </div>
 
       {/* Coverage Metric Summary */}
       <div className="stat-grid">
         <div className="stat-card">
-          <div className="stat-icon">📑</div>
-          <div className="stat-label">Total Requirements</div>
+
+          <div className="stat-label">Requirements</div>
           <div className="stat-value">{requirements.length}</div>
           <div className="stat-desc">Parsed from SRS documentation</div>
         </div>
 
         <div className="stat-card">
-          <div className="stat-icon">✅</div>
-          <div className="stat-label">Mapped to Implementation</div>
-          <div className="stat-value" style={{ color: '#34d399' }}>{mappedCount}</div>
+
+          <div className="stat-label">Mapped</div>
+          <div className="stat-value" style={{ color: 'var(--success)' }}>{mappedCount}</div>
           <div className="stat-desc">Linked directly to code entities</div>
         </div>
 
         <div className="stat-card">
-          <div className="stat-icon">⏳</div>
-          <div className="stat-label">Unmapped / Pending</div>
-          <div className="stat-value" style={{ color: '#fbbf24' }}>
+
+          <div className="stat-label">Unmapped</div>
+          <div className="stat-value" style={{ color: 'var(--warning)' }}>
             {requirements.length - mappedCount}
           </div>
           <div className="stat-desc">No direct implementation detected</div>
         </div>
 
         <div className="stat-card">
-          <div className="stat-icon">📊</div>
-          <div className="stat-label">Traceability Coverage</div>
-          <div className="stat-value" style={{ color: coveragePct >= 80 ? '#34d399' : 'var(--primary-light)' }}>
+
+          <div className="stat-label">Mapping coverage</div>
+          <div className="stat-value" style={{ color: coveragePct >= 80 ? 'var(--success)' : 'var(--primary-light)' }}>
             {coveragePct}%
           </div>
-          <div className="stat-desc">Share of requirements with an implementation mapping</div>
+          <div className="stat-desc">Requirements linked to code</div>
         </div>
       </div>
       {projectId && selectedReqId && <MappingReview key={selectedReqId} projectId={projectId}
@@ -128,25 +122,25 @@ function ProjectTraceability() {
 
       {loading && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 12, color: 'var(--text-secondary)' }}>
-          <div className="spinner" /> Loading requirements traceability index…
+          <div className="spinner" /> Loading requirements…
         </div>
       )}
 
       {error && (
-        <div style={{ padding: 18, background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', borderRadius: 10, color: '#fda4af', marginBottom: 20 }}>
-          ⚠️ {error}
+        <div style={{ padding: 18, background: 'color-mix(in srgb, var(--danger) 15%, transparent)', border: '1px solid color-mix(in srgb, var(--danger) 30%, transparent)', borderRadius: 10, color: 'var(--danger-text)', marginBottom: 20 }}>
+          {error}
         </div>
       )}
 
       {!loading && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(340px, 420px) 1fr', gap: 24, alignItems: 'start' }}>
+        <div className="trace-layout">
           {/* Left Column: Requirements List */}
           <div className="glass-card" style={{ padding: 20 }}>
             {/* Filter & Search */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
               <input
                 type="text"
-                className="search-input"
+                className="search-input" aria-label="Search requirements"
                 style={{ width: '100%' }}
                 placeholder="Search requirements by ID or keyword…"
                 value={search}
@@ -157,7 +151,7 @@ function ProjectTraceability() {
                 {(['all', 'mapped', 'unmapped'] as const).map((st) => (
                   <button
                     key={st}
-                    onClick={() => setStatusFilter(st)}
+                    aria-pressed={statusFilter === st} onClick={() => setStatusFilter(st)}
                     style={{
                       flex: 1,
                       padding: '6px 10px',
@@ -168,7 +162,7 @@ function ProjectTraceability() {
                       cursor: 'pointer',
                       background: statusFilter === st ? 'var(--bg-raised)' : 'transparent',
                       borderColor: statusFilter === st ? 'var(--primary)' : 'var(--border-subtle)',
-                      color: statusFilter === st ? '#fff' : 'var(--text-muted)',
+                      color: statusFilter === st ? 'var(--text-primary)' : 'var(--text-muted)',
                       textTransform: 'capitalize'
                     }}
                   >
@@ -190,7 +184,7 @@ function ProjectTraceability() {
                   const ref = r.requirement.properties?.reference || r.requirement.name;
 
                   return (
-                    <div
+                    <div {...keyboardButton}
                       key={r.requirement.id}
                       onClick={() => {
                         setTraceLoading(true);
@@ -212,19 +206,19 @@ function ProjectTraceability() {
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 700, color: 'var(--primary-light)' }}>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 600, color: 'var(--primary-light)' }}>
                           {String(ref)}
                         </span>
                         <span className={r.mapping_status === 'mapped' ? 'badge-mapped' : 'badge-unmapped'}>
                           {r.mapping_status === 'mapped' ? '● Mapped' : '○ Unmapped'}
                         </span>
                       </div>
-                      <div style={{ fontSize: 13.5, fontWeight: 600, color: '#fff', marginBottom: 4 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>
                         {r.requirement.name}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span>Linked Code Entities:</span>
-                        <strong style={{ color: '#fff' }}>{r.implementation_count}</strong>
+                        <span>Code entities</span>
+                        <strong style={{ color: 'var(--text-primary)' }}>{r.implementation_count}</strong>
                       </div>
                     </div>
                   );
@@ -250,7 +244,7 @@ function ProjectTraceability() {
             {!traceLoading && traceData && (
               <div>
                 {/* Requirement Overview Banner */}
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', borderBottom: '1px solid var(--border-subtle)', paddingBottom: 20, marginBottom: 24 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', borderBottom: '1px solid var(--border-subtle)', paddingBottom: 20, marginBottom: 24 }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                       <span className="code-chip" style={{ color: 'var(--primary-light)' }}>
@@ -260,7 +254,7 @@ function ProjectTraceability() {
                         {traceData.mapping_status === 'mapped' ? 'Mapped to code' : 'Unmapped Specification'}
                       </span>
                     </div>
-                    <h2 style={{ fontSize: 20, fontWeight: 800, color: '#fff', margin: '6px 0' }}>
+                    <h2 style={{ fontSize: 20, fontWeight: 600, color: 'var(--text-primary)', margin: '6px 0' }}>
                       {traceData.requirement.name}
                     </h2>
                     {Boolean(traceData.requirement.properties?.description) && (
@@ -275,13 +269,13 @@ function ProjectTraceability() {
                     onClick={() => navigate(`/projects/${projectId}/graph?nodeId=${encodeURIComponent(traceData.requirement.id)}`)}
                     title="Highlight in Graph Observatory"
                   >
-                    🔭 View in Graph
+                    View in Graph
                   </button>
                 </div>
 
-                {/* Linked Code Implementations */}
-                <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 14 }}>
-                  Linked Code Implementations ({traceData.implementation_ids.length})
+                {/* Linked implementations */}
+                <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 14 }}>
+                  Linked implementations ({traceData.implementation_ids.length})
                 </h3>
 
                 {traceData.implementation_ids.length === 0 ? (
@@ -289,12 +283,12 @@ function ProjectTraceability() {
                     No direct code mapping found. Add a manual mapping using the JSON sidecar.
                   </div>
                 ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12, marginBottom: 28 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))', gap: 12, marginBottom: 28 }}>
                     {traceData.implementation_ids.map((implId) => {
                       const node = traceData.nodes.find((n) => n.id === implId);
                       const type = node?.type || 'CODE';
                       return (
-                        <div
+                        <div {...keyboardButton}
                           key={implId}
                           onClick={() => navigate(`/projects/${projectId}/dependencies?nodeId=${encodeURIComponent(implId)}`)}
                           style={{
@@ -309,16 +303,16 @@ function ProjectTraceability() {
                           onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--border-subtle)')}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: nodeColor(type) }}>
+                            <span style={{ fontSize: 12, fontWeight: 600, color: nodeColor(type) }}>
                               {type}
                             </span>
-                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Inspect →</span>
+                            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Inspect →</span>
                           </div>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>
+                          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
                             {node?.name || implId}
                           </div>
                           {Boolean(node?.properties?.path) && (
-                            <div style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: 4 }}>
+                            <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: 4 }}>
                               {String(node?.properties?.path)}
                               {typeof node?.properties?.line_start === 'number' && `:${node.properties.line_start}`}
                             </div>
@@ -332,8 +326,8 @@ function ProjectTraceability() {
                 {/* Evidence Traversal Paths */}
                 {traceData.evidence_paths && traceData.evidence_paths.length > 0 && (
                   <div>
-                    <h3 style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 12 }}>
-                      Graph Evidence Traversal Paths
+                    <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 12 }}>
+                      Evidence paths
                     </h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {traceData.evidence_paths.map((path, idx) => (
@@ -369,7 +363,7 @@ function ProjectTraceability() {
                 {/* Note */}
                 {traceData.note && (
                   <div style={{ marginTop: 24, fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                    💡 Note: {traceData.note}
+                    Note: {traceData.note}
                   </div>
                 )}
               </div>

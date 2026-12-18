@@ -89,11 +89,11 @@ function DocumentCatalog({ projectId }: { projectId: string }) {
   const fallback = report?.search_mode === 'keyword_fallback';
   const pageOffset = report?.offset ?? offset;
 
-  return <main className="page-container test-page docs-page">
+  return <section className="page-container test-page docs-page">
     <header className="page-header">
-      <div><h1 className="page-title">Documentation Intelligence</h1>
+      <div><h1 className="page-title">Documentation</h1>
         <p className="page-subtitle">Find documentation and trace confirmed references to requirements and code.</p></div>
-      <Link className="btn btn-secondary" to={'/projects/' + projectId + '/graph'}>Open Graph Explorer</Link>
+      <Link className="btn btn-secondary" to={'/projects/' + projectId + '/graph'}>Open graph</Link>
     </header>
     <div className="test-workspace docs-workspace">
       <section className="glass-card test-list-panel docs-catalog" aria-label="Document sections">
@@ -188,7 +188,7 @@ function DocumentCatalog({ projectId }: { projectId: string }) {
             : error ? 'The preview will appear after the search loads.' : 'Select a section to read its source and evidence.'}</p>}
       </section>
     </div>
-  </main>;
+  </section>;
 }
 
 function DocumentPreview({ section, report, link }: { section: GraphNode; report: Report; link: (id: string) => string }) {
