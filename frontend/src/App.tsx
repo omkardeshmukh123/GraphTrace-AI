@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import AppShell from './components/AppShell';
 import Home from './pages/Home';
+import Projects from './pages/Projects';
 import './index.css';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -32,6 +33,7 @@ function ProjectRoutes({ openUpload, projectRevision }: { openUpload: () => void
     <Suspense fallback={<section className="page-container"><p role="status">Loading page…</p></section>}>
       <Routes>
         <Route path="/" element={<Home openUpload={openUpload} projectRevision={projectRevision} />} />
+        <Route path="/projects" element={<Projects openUpload={openUpload} projectRevision={projectRevision} />} />
         <Route path="/projects/:projectId" element={<Dashboard />} />
         <Route path="/projects/:projectId/architecture" element={<Architecture />} />
         <Route path="/projects/:projectId/graph" element={<GraphExplorer />} />

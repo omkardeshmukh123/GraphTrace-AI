@@ -8,12 +8,13 @@
 .brand em { color:var(--primary-light); font-style:normal; font-weight:500; }
 .rail .brand { padding-left:6px; overflow:hidden; }
 .rail nav { margin:16px 0 auto; display:grid; gap:4px; }
-.rail nav a,.rail button { padding:10px 12px; border-radius:10px; font-size:14px; font-weight:500; color:var(--text-secondary); white-space:nowrap; overflow:hidden; min-height:42px; }
+.rail nav a,.rail button { position:relative; padding:10px 12px; border-radius:12px; font-size:14px; font-weight:500; color:var(--text-secondary); white-space:nowrap; overflow:hidden; min-height:42px; transition:background var(--ease), color var(--ease), box-shadow var(--ease); }
 .rail nav a:first-child { margin-bottom:16px; }
 .rail nav a:last-child { margin-top:16px; }
 .rail nav a svg,.rail button { color:var(--text-muted); }
 .rail nav a:hover,.rail button:hover { background:var(--bg-raised); color:var(--text-primary); }
-.rail nav [aria-current=page] { background:var(--primary-dim); color:var(--primary-light); }
+.rail nav [aria-current=page] { background:var(--primary-dim); color:var(--primary-light); box-shadow:0 0 20px rgba(59,130,246,.22), inset 0 0 0 1px rgba(96,165,250,.28); }
+.rail nav [aria-current=page]::before { content:''; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:0 4px 4px 0; background:var(--primary-light); box-shadow:0 0 10px var(--primary-light); }
 .rail nav [aria-current=page] svg { color:inherit; }
 .rail a:last-child svg { color:var(--violet); }
 .rail-toggle { margin-top:24px; flex:none; }

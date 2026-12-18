@@ -76,7 +76,7 @@ export default function AppShell({ children }: {
       <aside inert={showUploadModal} className="rail" id="studio-nav">
         {brand}
         <nav aria-label="Project navigation">
-          <Link to="/" title="All projects" onClick={closeMenu}><Icon name="projects" /><span>All projects</span></Link>
+          <Link to="/projects" title="All projects" onClick={closeMenu}><Icon name="projects" /><span>All projects</span></Link>
           {sections.map(([icon, title, path]) =>
             <Link key={icon} to={base + path} aria-label={title} title={title} onClick={closeMenu}
               aria-current={section?.[0] === icon ? 'page' : undefined}>
@@ -96,7 +96,7 @@ export default function AppShell({ children }: {
           <select aria-label="Switch project" value={currentProjectId}
             onChange={event => {
               const id = event.target.value;
-              navigate(id === '__home__' ? '/' : '/projects/' + id + location.pathname.slice(base.length));
+              navigate(id === '__home__' ? '/projects' : '/projects/' + id + location.pathname.slice(base.length));
             }}>
             {!project && <option value={currentProjectId}>{currentProjectId}</option>}
             {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -104,7 +104,13 @@ export default function AppShell({ children }: {
           </select>
         </label>
         {section && <span className="crumb"><Icon name="next" size={14} />{section[1]}</span>}
-      </> : brand}
+      </> : <>
+        {brand}
+        <nav aria-label="Primary navigation" style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 12 }}>
+          <Link to="/" className={`btn btn-sm ${location.pathname === '/' ? 'btn-secondary' : 'btn-ghost'}`}>Home</Link>
+          <Link to="/projects" className={`btn btn-sm ${location.pathname === '/projects' ? 'btn-secondary' : 'btn-ghost'}`}>Projects</Link>
+        </nav>
+      </>}
       <span className="topbar-spacer" />
       {health && <span className="engine-status" data-offline={health.status === 'offline'}>
         {health.status === 'offline' ? 'Backend offline' : health.store === 'neo4j' ? 'Neo4j storage' : 'Local storage'}

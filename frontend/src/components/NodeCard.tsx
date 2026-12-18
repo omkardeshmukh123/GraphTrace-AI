@@ -10,12 +10,16 @@ interface Props {
   allEdges: GraphEdge[];
   onNodeClick: (id: string) => void;
   onExplore?: () => void;
+  onImpact?: () => void;
+  isImpactActive?: boolean;
+  onFocusCamera?: () => void;
+  onStartPath?: () => void;
   onClose: () => void;
 }
 
 type DrawerTab = 'overview' | 'properties' | 'relationships' | 'source';
 
-export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClose, onExplore }: Props) {
+export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClose, onExplore, onImpact, isImpactActive, onFocusCamera, onStartPath }: Props) {
   const [tab, setTab] = useState<DrawerTab>('overview');
   const [source, setSource] = useState<{ id: string; excerpt: SourceExcerpt } | null>(null);
   const [sourceError, setSourceError] = useState('');
@@ -91,9 +95,34 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
         </button>
       </div>
 
-      {onExplore && <button className="btn btn-primary" style={{ margin: 12 }} onClick={onExplore}>
-        Explore direct connections →
-      </button>}
+      {(onExplore || onImpact || onFocusCamera || onStartPath) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '10px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
+          {onImpact && (
+            <button
+              className={`btn btn-sm ${isImpactActive ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={onImpact}
+              title="Highlight potential upstream and downstream impact"
+            >
+              {isImpactActive ? 'End impact' : 'Impact'}
+            </button>
+          )}
+          {onFocusCamera && (
+            <button className="btn btn-sm btn-secondary" onClick={onFocusCamera} title="Center and zoom on this node">
+              Focus
+            </button>
+          )}
+          {onStartPath && (
+            <button className="btn btn-sm btn-secondary" onClick={onStartPath} title="Trace shortest path from this node">
+              Path
+            </button>
+          )}
+          {onExplore && (
+            <button className="btn btn-sm btn-primary" style={{ marginLeft: 'auto' }} onClick={onExplore}>
+              Connections →
+            </button>
+          )}
+        </div>
+      )}
       {/* Tabs */}
       <div className="drawer-tabs">
         <button className={`drawer-tab-btn ${tab === 'source' ? 'active' : ''}`}
