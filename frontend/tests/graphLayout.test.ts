@@ -5,8 +5,8 @@ import type { GraphEdge, GraphNode } from '../src/api.ts';
 
 const sampleNodes: GraphNode[] = [
   { id: 'r1', type: 'REQUIREMENT', name: 'REQ-1', properties: {} },
-  { id: 'f1', type: 'FILE', name: 'auth.py', properties: {} },
-  { id: 'f2', type: 'FILE', name: 'orders.py', properties: {} },
+  { id: 'f1', type: 'FILE', name: 'auth.py', properties: { path: 'auth/auth.py' } },
+  { id: 'f2', type: 'FILE', name: 'orders.py', properties: { path: 'orders/orders.py' } },
   { id: 't1', type: 'TEST_CASE', name: 'test_auth', properties: {} },
 ];
 
@@ -16,17 +16,25 @@ const sampleEdges: GraphEdge[] = [
   { source: 't1', target: 'f1', type: 'TESTS', properties: {} },
 ];
 
-test('computeGraphLayout collapses groups into synthetic hubs and remaps edges', () => {
-  const { nodes, edges, hubs } = computeGraphLayout(sampleNodes, sampleEdges, 'Clustered', new Set(['FILE']));
-  assert.equal(hubs.find((h) => h.type === 'FILE')?.collapsed, true);
+test('computeGraphLayout collapses groups into hub orbs and remaps edges', () => {
+  const { nodes, edges, hubs } = computeGraphLayout(sampleNodes, sampleEdges, 'Clustered', new Set(['FILE']), 'Type');
+  assert.equal(hubs.find((h) => h.key === 'FILE')?.collapsed, true);
   assert.equal(nodes.some((n) => n.id === '__cluster__:FILE'), true);
   assert.equal(nodes.some((n) => n.id === 'f1' || n.id === 'f2'), false);
   assert.equal(edges.some((e) => e.source === 'r1' && e.target === '__cluster__:FILE'), true);
 });
 
-test('computeGraphLayout arranges Layers in architectural order', () => {
-  const { hubs } = computeGraphLayout(sampleNodes, sampleEdges, 'Layers', new Set());
-  assert.deepEqual(hubs.map((h) => h.type), ['REQUIREMENT', 'FILE', 'TEST_CASE']);
+test('computeGraphLayout groups by Module directory in #self mode', () => {
+  const { hubs } = computeGraphLayout(sampleNodes, sampleEdges, 'Clustered', new Set(), 'Module');
+  const keys = hubs.map((h) => h.key);
+  assert.ok(keys.includes('auth/'));
+  assert.ok(keys.includes('orders/'));
+  assert.ok(keys.includes('Requirements'));
+});
+
+test('computeGraphLayout arranges Layers in architectural order when grouped by Type', () => {
+  const { hubs } = computeGraphLayout(sampleNodes, sampleEdges, 'Layers', new Set(), 'Type');
+  assert.deepEqual(hubs.map((h) => h.key), ['REQUIREMENT', 'FILE', 'TEST_CASE']);
   assert.ok(hubs[0].y < hubs[1].y && hubs[1].y < hubs[2].y);
 });
 
