@@ -4,6 +4,16 @@
 
 ---
 
+## Member 4 — Frontend & visualization
+
+[![Launch interactive frontend](https://img.shields.io/badge/Launch-Interactive%20Frontend-087F73?style=for-the-badge)](https://graphtrace-flow-sj-9127.blondbuttercup256.chatgpt.site/)
+
+[Explore GraphTrace V2's own source graph](https://graphtrace-flow-sj-9127.blondbuttercup256.chatgpt.site/#self)
+
+The hosted V2 preview demonstrates the proposed UI, animated knowledge graph and local source visualization. It uses sample or browser-local data and is separate from the team's live FastAPI/Neo4j application. This branch integrates the graph rendering upgrades into the existing React Graph Explorer. See the setup instructions below to run the integrated application.
+
+---
+
 ## Project structure
 
 | Directory | Contents |
