@@ -1,5 +1,6 @@
 import { keyboardButton } from '../keyboard';
 import { Icon } from '../components/Icon';
+import { AlpinePageHeader } from '../components/ui/PagePrimitives';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -96,17 +97,16 @@ export default function Dependencies() {
 
   return (
     <div className="page-container">
-      {/* Header */}
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Dependencies</h1>
-          <p className="page-subtitle">Follow incoming and outgoing links or find the shortest path between entities.</p>
-        </div>
-
-        <button className="btn btn-secondary" onClick={() => navigate(`/projects/${projectId}/graph`)}>
-          <Icon name="graph" size={16}/>Open graph
-        </button>
-      </div>
+      <AlpinePageHeader
+        kicker="GRAPH INTELLIGENCE"
+        title="Dependencies"
+        subtitle="Follow incoming and outgoing links or find the shortest path between entities."
+        actions={
+          <button className="btn btn-secondary btn-sm" onClick={() => navigate(`/projects/${projectId}/graph`)}>
+            <Icon name="graph" size={16} /> Open graph
+          </button>
+        }
+      />
 
       {/* Main Grid: Left Control & Hierarchy, Right Shortest Path */}
       <div className="dep-layout">

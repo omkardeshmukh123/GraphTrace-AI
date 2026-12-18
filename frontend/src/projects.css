@@ -290,7 +290,8 @@
 .gt-mini-inspector code {
   font: 10px var(--font-mono);
   color: #8b949e;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .gt-status-pill {

@@ -3,6 +3,8 @@ import type { GraphEdge, GraphNode } from '../api';
 import { edgePairKey, isInferredEdge } from '../graphLayout';
 import type { GraphLayoutMode, PositionedNode } from '../graphLayout';
 import { nodeColor } from '../nodeColors';
+import { Icon } from './Icon';
+import type { IconName } from './Icon';
 
 export interface FlowGraphHandle {
   zoomIn: () => void;
@@ -10,6 +12,8 @@ export interface FlowGraphHandle {
   zoomReset: () => void;
   fit: () => void;
   focusNode: (id: string, zoom?: number) => void;
+  getCamera: () => { x: number; y: number; z: number };
+  setCamera: (cam: { x: number; y: number; z: number }) => void;
 }
 
 interface Props {
@@ -19,6 +23,7 @@ interface Props {
   motion: boolean;
   showLabels: boolean;
   selectedId: string | null;
+  multiSelectedIds?: Set<string>;
   hoverId: string | null;
   impactIds: Set<string>;
   impactActive: boolean;
@@ -26,10 +31,37 @@ interface Props {
   tracedEdgeKeys: Set<string>;
   focusNeighborsMode: boolean;
   collapsedGroups: Set<string>;
-  onSelectNode: (node: PositionedNode | null) => void;
+  nodeColorOverrides?: Record<string, string>;
+  edgeColorOverrides?: Record<string, string>;
+  dashedEdgeKeys?: Set<string>;
+  nodeSizeScale?: number;
+  edgeVisibility?: number;
+  labelDensity?: number;
+  repulsionStrength?: number;
+  animSpeed?: number;
+  showRelationships?: boolean;
+  showDirectionalFlow?: boolean;
+  showClusterBoundaries?: boolean;
+  colorBy?: 'type' | 'module' | 'impact' | 'verification';
+  onCameraChange?: (cam: { x: number; y: number; z: number }) => void;
+  onSelectNode: (node: PositionedNode | null, additive?: boolean) => void;
+  onDoubleClickNode?: (node: PositionedNode) => void;
+  onContextMenuNode?: (node: PositionedNode | null, screenPos: { x: number; y: number }) => void;
   onHoverNode: (node: PositionedNode | null, screenPos: { x: number; y: number } | null) => void;
   onToggleCollapseGroup: (key: string) => void;
   onZoomChange: (pct: number) => void;
+  onSemanticTierChange?: (tier: string) => void;
+}
+
+function entityIconName(type: string): IconName {
+  const t = type?.toUpperCase() ?? '';
+  if (t === 'REQUIREMENT') return 'traceability';
+  if (t === 'TEST_FILE' || t === 'TEST_CASE' || t === 'TEST_CLASS') return 'tests';
+  if (t === 'DOCUMENT' || t === 'SECTION') return 'document';
+  if (t === 'SERVICE' || t === 'COMPONENT' || t === 'SYSTEM' || t === 'TECHNOLOGY') return 'service';
+  if (t === 'CLASS' || t === 'INTERFACE') return 'class';
+  if (t === 'FUNCTION' || t === 'METHOD') return 'function';
+  return 'file';
 }
 
 interface PointState {
@@ -46,15 +78,6 @@ interface PointState {
 }
 
 const TAU = Math.PI * 2;
-const COORDS: [number, number][] = [
-  [0.49, 0.47],
-  [0.184, 0.207],
-  [0.787, 0.196],
-  [0.174, 0.63],
-  [0.806, 0.647],
-  [0.437, 0.788],
-  [0.517, 0.065],
-];
 
 function rnd(i: number): number {
   const v = Math.sin(i * 12.3 + 1.7) * 1623.23;
@@ -75,6 +98,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
     motion,
     showLabels,
     selectedId,
+    multiSelectedIds,
     hoverId,
     impactIds,
     impactActive,
@@ -82,15 +106,32 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
     tracedEdgeKeys,
     focusNeighborsMode,
     collapsedGroups,
+    nodeColorOverrides,
+    edgeColorOverrides,
+    dashedEdgeKeys,
+    nodeSizeScale = 1,
+    edgeVisibility = 1,
+    labelDensity = 1,
+    repulsionStrength = 1,
+    animSpeed = 1,
+    showRelationships = true,
+    showDirectionalFlow = true,
+    showClusterBoundaries = true,
+    colorBy = 'module',
+    onCameraChange,
     onSelectNode,
+    onDoubleClickNode,
+    onContextMenuNode,
     onHoverNode,
     onToggleCollapseGroup,
     onZoomChange,
+    onSemanticTierChange,
   },
   ref
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const minimapRef = useRef<HTMLCanvasElement>(null);
   const labelsRef = useRef<HTMLDivElement>(null);
 
   const stateRef = useRef({
@@ -113,6 +154,13 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       moved: boolean;
     },
     lastZoomPct: 100,
+    lastTier: 'Modules',
+    lastLayout: layout as GraphLayoutMode,
+    layoutAnim: null as null | {
+      startTime: number;
+      duration: number;
+      starts: Map<string, { x: number; y: number }>;
+    },
   });
 
   // Latest props ref for rAF loop
@@ -123,16 +171,34 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
     motion,
     showLabels,
     selectedId,
+    multiSelectedIds,
     hoverId,
     impactIds,
     impactActive,
     tracedNodeIds,
     tracedEdgeKeys,
     focusNeighborsMode,
+    collapsedGroups,
+    nodeColorOverrides,
+    edgeColorOverrides,
+    dashedEdgeKeys,
+    nodeSizeScale,
+    edgeVisibility,
+    labelDensity,
+    repulsionStrength,
+    animSpeed,
+    showRelationships,
+    showDirectionalFlow,
+    showClusterBoundaries,
+    colorBy,
+    onCameraChange,
     onSelectNode,
+    onDoubleClickNode,
+    onContextMenuNode,
     onHoverNode,
     onToggleCollapseGroup,
     onZoomChange,
+    onSemanticTierChange,
   });
   useEffect(() => {
     propsRef.current = {
@@ -142,16 +208,34 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       motion,
       showLabels,
       selectedId,
+      multiSelectedIds,
       hoverId,
       impactIds,
       impactActive,
       tracedNodeIds,
       tracedEdgeKeys,
       focusNeighborsMode,
+      collapsedGroups,
+      nodeColorOverrides,
+      edgeColorOverrides,
+      dashedEdgeKeys,
+      nodeSizeScale,
+      edgeVisibility,
+      labelDensity,
+      repulsionStrength,
+      animSpeed,
+      showRelationships,
+      showDirectionalFlow,
+      showClusterBoundaries,
+      colorBy,
+      onCameraChange,
       onSelectNode,
+      onDoubleClickNode,
+      onContextMenuNode,
       onHoverNode,
       onToggleCollapseGroup,
       onZoomChange,
+      onSemanticTierChange,
     };
     stateRef.current.dirty = true;
   });
@@ -178,67 +262,63 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
     });
 
     const mobile = W < 610;
-    const top = mobile ? 120 : 84;
-    const bottom = W < 1000 ? 120 : 96;
-    const w = W;
-    const h = Math.max(180, H - top - bottom);
-    const radius = Math.min(w * 0.15, h * 0.25, 145);
+    const padX = mobile ? 36 : 74;
+    const padTop = mobile ? 96 : 76;
+    const padBot = W < 1000 ? 132 : 124;
+    const availW = Math.max(220, W - padX * 2);
+    const availH = Math.max(200, H - padTop - padBot);
 
-    const counts = hubs.map(
-      (hub) => Math.max(1, currentNodes.filter((n) => !n.isClusterHub && (n.clusterKey ?? n.type) === hub.clusterKey).length)
-    );
-    const counters = hubs.map(() => 0);
+    // Compute world bounds from graphLayout.ts fx/fy
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of currentNodes) {
+      const wx = n.fx ?? n.x ?? 0;
+      const wy = n.fy ?? n.y ?? 0;
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wy < minY) minY = wy;
+      if (wy > maxY) maxY = wy;
+    }
+    const spanX = Math.max(120, maxX - minX);
+    const spanY = Math.max(120, maxY - minY);
+    const scale = Math.min(availW / spanX, availH / spanY);
+    const cxWorld = (minX + maxX) / 2;
+    const cyWorld = (minY + maxY) / 2;
+    const cxCanvas = W / 2;
+    const cyCanvas = padTop + availH / 2;
 
-    const layoutIdx = currentLayout === 'Clustered' ? 0 : currentLayout === 'Orbit' ? 1 : 2;
+    const layoutChanged = s.lastLayout !== currentLayout;
+    const starts = new Map<string, { x: number; y: number }>();
+    if (layoutChanged && !paused) {
+      for (const [id, pt] of s.points) {
+        starts.set(id, { x: pt.x, y: pt.y });
+      }
+      s.layoutAnim = {
+        startTime: performance.now(),
+        duration: 850 / Math.max(0.25, propsRef.current.animSpeed),
+        starts,
+      };
+    }
+    s.lastLayout = currentLayout;
 
     for (const n of currentNodes) {
       const gKey = n.clusterKey ?? n.type;
       const g = groupIndex.get(gKey) ?? 0;
       const isHub = Boolean(n.isClusterHub);
-      const idx = isHub ? 0 : (counters[g] = (counters[g] ?? 0) + 1);
-      const count = counts[g] || 1;
-      const a = idx * 2.4 + g * 7;
-      const dist = isHub ? 0 : radius * (g === 0 ? 1.06 : 0.9) * Math.sqrt(idx / count);
-
-      let target: [number, number] = COORDS[g % COORDS.length];
-      if (hubs.length !== 7 && layoutIdx === 0) {
-        target =
-          g === 0
-            ? [0.5, 0.48]
-            : [
-                0.5 + 0.32 * Math.cos(((g - 1) * TAU) / Math.max(1, hubs.length - 1) - Math.PI / 2),
-                0.48 + 0.36 * Math.sin(((g - 1) * TAU) / Math.max(1, hubs.length - 1) - Math.PI / 2),
-              ];
-      }
-      if (layoutIdx === 1) {
-        target = [
-          0.5 + 0.348 * Math.cos((g * TAU) / Math.max(1, hubs.length) - 1.57),
-          0.5 + 0.39 * Math.sin((g * TAU) / Math.max(1, hubs.length) - 1.57),
-        ];
-      }
-      if (layoutIdx === 2) {
-        target = [0.5, (g + 0.5) / Math.max(1, hubs.length)];
-      }
-
-      const dScaled = layoutIdx === 1 ? dist * 0.62 : layoutIdx === 2 ? 0 : dist;
-      let tx = w * target[0] + dScaled * Math.cos(a);
-      let ty = top + h * target[1] + dScaled * Math.sin(a);
-
-      if (!isHub && layoutIdx !== 2) {
-        tx = Math.max(20, Math.min(W - 20, tx));
-        ty = Math.max(top - 8, Math.min(top + h + 16, ty));
-      }
-      if (layoutIdx === 2) {
-        tx = isHub ? w * 0.09 : w * (0.15 + (0.8 * idx) / (count + 1));
-      }
+      const wx = n.fx ?? n.x ?? 0;
+      const wy = n.fy ?? n.y ?? 0;
+      const tx = cxCanvas + (wx - cxWorld) * scale;
+      const ty = cyCanvas + (wy - cyWorld) * scale;
 
       const rootId = hubByGroup.get(gKey)?.id ?? n.id;
       const numericId = hashStr(n.id);
-      const r = isHub ? (g === 0 ? 23 : 16) : 3.6 + rnd(numericId) * 3.4;
+      const r = isHub ? (g === 0 ? 20 : 14) : 3.6 + rnd(numericId) * 3.0;
 
       let p = s.points.get(n.id);
       if (!p) {
-        p = { x: W / 2, y: H / 2, tx, ty, vx: 0, vy: 0, dx: 0, dy: 0, r, root: rootId };
+        p = { x: tx, y: ty, tx, ty, vx: 0, vy: 0, dx: 0, dy: 0, r, root: rootId };
         s.points.set(n.id, p);
       } else {
         p.tx = tx;
@@ -307,6 +387,16 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       },
       fit,
       focusNode,
+      getCamera: () => ({ ...stateRef.current.cam }),
+      setCamera: (cam: { x: number; y: number; z: number }) => {
+        const s = stateRef.current;
+        if (Math.abs(s.cam.x - cam.x) < 0.25 && Math.abs(s.cam.y - cam.y) < 0.25 && Math.abs(s.cam.z - cam.z) < 0.002) {
+          return;
+        }
+        s.cam = { ...cam };
+        s.goal = { ...cam };
+        s.dirty = true;
+      },
     }),
     [zoomBy, fit, focusNode]
   );
@@ -371,6 +461,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
 
     const frame = (t: number) => {
       rafId = requestAnimationFrame(frame);
+      if (typeof document !== 'undefined' && document.hidden) return;
       const s = stateRef.current;
       const pr = propsRef.current;
       const paused = !pr.motion;
@@ -378,61 +469,126 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       if (!s.W || !s.H || t - s.stamp < 22 || (paused && !s.dirty)) return;
       s.stamp = t;
       s.dirty = false;
-      if (!paused) s.clock += 0.016;
+      if (!paused) s.clock += 0.016 * pr.animSpeed;
 
       // Smooth camera interpolation
+      const prevCamX = s.cam.x;
+      const prevCamY = s.cam.y;
+      const prevCamZ = s.cam.z;
       (['x', 'y', 'z'] as const).forEach((k) => {
         s.cam[k] += (s.goal[k] - s.cam[k]) * (paused ? 1 : 0.18);
         if (Math.abs(s.goal[k] - s.cam[k]) < 0.001) s.cam[k] = s.goal[k];
       });
-
-      // Spring-damper physics + pairwise repulsion
-      for (const n of pr.nodes) {
-        const p = s.points.get(n.id);
-        if (!p) continue;
-        if (s.drag?.id === n.id) continue;
-        const root = s.points.get(p.root) ?? p;
-        const tx = p.tx + (!n.isClusterHub ? root.x - root.tx + (root.dx || 0) : 0);
-        const ty = p.ty + (!n.isClusterHub ? root.y - root.ty + (root.dy || 0) : 0);
-        if (paused) {
-          p.x = tx;
-          p.y = ty;
-          continue;
-        }
-        p.vx = 0.79 * (p.vx + 0.054 * (tx - p.x));
-        p.vy = 0.79 * (p.vy + 0.054 * (ty - p.y));
-        p.x += p.vx;
-        p.y += p.vy;
+      if (
+        pr.onCameraChange
+        && (Math.abs(s.cam.x - prevCamX) > 0.15 || Math.abs(s.cam.y - prevCamY) > 0.15 || Math.abs(s.cam.z - prevCamZ) > 0.001)
+      ) {
+        pr.onCameraChange({ ...s.cam });
       }
 
-      if (!paused) {
+      // Smooth 850ms easeInOutCubic layout transition or spring-damper physics
+      const anim = s.layoutAnim;
+      if (anim && !paused) {
+        const raw = Math.min(1, (performance.now() - anim.startTime) / anim.duration);
+        const ease = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+        for (const n of pr.nodes) {
+          const p = s.points.get(n.id);
+          if (!p || s.drag?.id === n.id) continue;
+          const st = anim.starts.get(n.id);
+          if (st) {
+            p.x = st.x + (p.tx - st.x) * ease;
+            p.y = st.y + (p.ty - st.y) * ease;
+            p.vx = 0;
+            p.vy = 0;
+          } else {
+            p.x = p.tx;
+            p.y = p.ty;
+          }
+        }
+        if (raw >= 1) s.layoutAnim = null;
+      } else {
+        for (const n of pr.nodes) {
+          const p = s.points.get(n.id);
+          if (!p) continue;
+          if (s.drag?.id === n.id) continue;
+          const root = s.points.get(p.root) ?? p;
+          const tx = p.tx + (!n.isClusterHub ? root.x - root.tx + (root.dx || 0) : 0);
+          const ty = p.ty + (!n.isClusterHub ? root.y - root.ty + (root.dy || 0) : 0);
+          if (paused) {
+            p.x = tx;
+            p.y = ty;
+            continue;
+          }
+          p.vx = 0.79 * (p.vx + 0.054 * (tx - p.x));
+          p.vy = 0.79 * (p.vy + 0.054 * (ty - p.y));
+          if (Math.abs(tx - p.x) < 0.15 && Math.abs(ty - p.y) < 0.15 && Math.abs(p.vx) < 0.15 && Math.abs(p.vy) < 0.15) {
+            p.x = tx;
+            p.y = ty;
+            p.vx = 0;
+            p.vy = 0;
+          } else {
+            p.x += p.vx;
+            p.y += p.vy;
+          }
+        }
+      }
+
+      // Spatial-hash repulsion (disabled during layoutAnim for crisp easing)
+      if (!paused && !s.layoutAnim) {
+        const cell = 38;
+        const grid = new Map<string, PointState[]>();
         for (let i = 0; i < pr.nodes.length; i++) {
-          const a = s.points.get(pr.nodes[i].id);
-          if (!a) continue;
-          for (let j = i + 1; j < pr.nodes.length; j++) {
-            const b = s.points.get(pr.nodes[j].id);
-            if (!b) continue;
-            const dx = a.x - b.x;
-            const dy = a.y - b.y;
-            const m = a.r + b.r + 8;
-            if (Math.abs(dx) > m || Math.abs(dy) > m) continue;
-            const d = Math.sqrt(dx * dx + dy * dy) || 1;
-            const f = (Math.max(0, m - d) * 0.055) / d;
-            if (a.r < 12) {
-              a.vx += dx * f;
-              a.vy += dy * f;
-            }
-            if (b.r < 12) {
-              b.vx -= dx * f;
-              b.vy -= dy * f;
+          const p = s.points.get(pr.nodes[i].id);
+          if (!p) continue;
+          const key = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
+          const bucket = grid.get(key);
+          if (bucket) bucket.push(p);
+          else grid.set(key, [p]);
+        }
+        for (const a of s.points.values()) {
+          const cx = Math.floor(a.x / cell);
+          const cy = Math.floor(a.y / cell);
+          for (let ox = -1; ox <= 1; ox++) {
+            for (let oy = -1; oy <= 1; oy++) {
+              const neighbors = grid.get(`${cx + ox},${cy + oy}`);
+              if (!neighbors) continue;
+              for (const b of neighbors) {
+                if (a === b) continue;
+                const dx = a.x - b.x;
+                const dy = a.y - b.y;
+                const m = a.r + b.r + 8;
+                if (Math.abs(dx) > m || Math.abs(dy) > m) continue;
+                const d = Math.sqrt(dx * dx + dy * dy) || 1;
+                const f = ((Math.max(0, m - d) * 0.055) / d) * pr.repulsionStrength;
+                if (a.r < 12) {
+                  a.vx += dx * f;
+                  a.vy += dy * f;
+                }
+              }
             }
           }
         }
       }
 
-      // Clear & dot grid
+      // Clear & atmospheric technical grid
       ctx.clearRect(0, 0, s.W, s.H);
-      ctx.fillStyle = '#8697c030';
+      const isAlpine = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'alpine';
+      if (isAlpine) {
+        ctx.strokeStyle = 'rgba(185, 208, 227, 0.045)';
+        ctx.lineWidth = 1;
+        const step = 48;
+        ctx.beginPath();
+        for (let x = ((s.cam.x % step) + step) % step; x < s.W; x += step) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, s.H);
+        }
+        for (let y = ((s.cam.y % step) + step) % step; y < s.H; y += step) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(s.W, y);
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle = isAlpine ? 'rgba(183, 213, 236, 0.14)' : '#8697c030';
       for (let x = ((s.cam.x % 24) + 24) % 24; x < s.W; x += 24) {
         for (let y = ((s.cam.y % 24) + 24) % 24; y < s.H; y += 24) {
           ctx.fillRect(x, y, 1.1, 1.1);
@@ -456,21 +612,51 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
         if (p) pos.set(n.id, screen(p));
       }
 
-      // Ambient radial cluster glows
+      // Orbit layout concentric guide rings
+      if (pr.layout === 'Orbit') {
+        const cx = s.W / 2 + s.cam.x;
+        const cy = (s.H * 0.5) + s.cam.y;
+        const maxR = Math.min(s.W, s.H) * 0.42 * s.cam.z;
+        ctx.save();
+        ctx.strokeStyle = isAlpine ? 'rgba(183, 213, 236, 0.18)' : 'rgba(45, 223, 193, 0.12)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 6]);
+        for (const frac of [0.34, 0.56, 0.78, 0.98]) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, maxR * frac, 0, TAU);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Ambient radial cluster glows (non-Alpine only) + translucent cluster boundaries for expanded clusters
       for (const n of pr.nodes) {
         if (!n.isClusterHub) continue;
         const pt = pos.get(n.id);
         if (!pt) continue;
         const c = n.clusterColor ?? nodeColor(n.type);
-        glow(pt[0], pt[1], Math.min(s.W * 0.24, 196) * Math.sqrt(s.cam.z), c);
+        const glowR = Math.min(s.W * 0.22, 185) * Math.sqrt(s.cam.z);
+        if (!isAlpine) glow(pt[0], pt[1], glowR, c);
+        if (pr.showClusterBoundaries && n.clusterKey && !pr.collapsedGroups.has(n.clusterKey)) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pt[0], pt[1], glowR * 0.72, 0, TAU);
+          ctx.fillStyle = c + '08';
+          ctx.fill();
+          ctx.setLineDash([4, 6]);
+          ctx.strokeStyle = c + '28';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       const traceSet = new Set(pr.tracedNodeIds);
       const isTrace = pr.tracedNodeIds.length > 0;
       const isImpact = pr.impactActive;
 
-      // Quadratic Bezier two-stop gradient edges + #e3f9ff particles
-      for (const e of pr.edges) {
+      // Quadratic Bezier two-stop gradient edges + directional particles
+      if (pr.showRelationships) for (const e of pr.edges) {
         const aId = typeof e.source === 'object' ? (e.source as GraphNode).id : e.source;
         const bId = typeof e.target === 'object' ? (e.target as GraphNode).id : e.target;
         const ptA = pos.get(aId);
@@ -481,6 +667,15 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
 
         const [x, y] = ptA;
         const [u, v] = ptB;
+        // Viewport culling for edges completely outside visible bounds
+        if (
+          (x < -60 && u < -60) ||
+          (x > s.W + 60 && u > s.W + 60) ||
+          (y < -60 && v < -60) ||
+          (y > s.H + 60 && v > s.H + 60)
+        ) {
+          continue;
+        }
         const main = Boolean(nodeA.isClusterHub && nodeB.isClusterHub);
         const bridge = (nodeA.clusterKey ?? nodeA.type) !== (nodeB.clusterKey ?? nodeB.type);
         const lit = active === aId || active === bId;
@@ -488,16 +683,17 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
           pr.tracedEdgeKeys.has(edgePairKey(aId, bId)) ||
           (isImpact && pr.impactIds.has(aId) && pr.impactIds.has(bId));
 
-        const colA = nodeA.clusterColor ?? nodeColor(nodeA.type);
-        const colB = nodeB.clusterColor ?? nodeColor(nodeB.type);
-        const c = hit ? '#ffdc8b' : colA;
+        const colA = pr.nodeColorOverrides?.[aId] ?? (isAlpine ? '#718BA2' : (nodeA.clusterColor ?? nodeColor(nodeA.type)));
+        const colB = pr.nodeColorOverrides?.[bId] ?? (isAlpine ? '#B9D0E3' : (nodeB.clusterColor ?? nodeColor(nodeB.type)));
+        const edgeOverride = pr.edgeColorOverrides?.[edgePairKey(aId, bId)];
+        const c = edgeOverride ?? (hit ? '#FF9857' : colA);
         const idxSum = (nodeIndexById.get(aId) ?? 0) + (nodeIndexById.get(bId) ?? 0);
         const bend = (rnd(idxSum) - 0.5) * (main ? 0.54 : 0.28);
         const cx = (x + u) / 2 + (v - y) * bend;
         const cy = (y + v) / 2 - (u - x) * bend;
-        const inf = isInferredEdge(e);
+        const inf = isInferredEdge(e) || Boolean(pr.dashedEdgeKeys?.has(edgePairKey(aId, bId)));
 
-        ctx.globalAlpha = hit
+        ctx.globalAlpha = (hit
           ? 0.98
           : lit
             ? 0.9
@@ -509,7 +705,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
                   ? 0.72
                   : bridge
                     ? 0.45
-                    : 0.28;
+                    : 0.28) * pr.edgeVisibility;
 
         const grad = ctx.createLinearGradient(x, y, u, v);
         grad.addColorStop(0, c);
@@ -524,7 +720,26 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
         ctx.stroke();
         ctx.setLineDash([]);
 
-        if (!paused && (hit || lit || (e.type !== 'CONTAINS' && (main || (!inf && idxSum % 3 === 0))))) {
+        // Directional arrowhead for semantic/highlighted edges
+        if (e.type !== 'CONTAINS' && (hit || lit || main || s.cam.z >= 0.85)) {
+          const tEnd = 0.86;
+          const hEnd = 1 - tEnd;
+          const ax = hEnd * hEnd * x + 2 * hEnd * tEnd * cx + tEnd * tEnd * u;
+          const ay = hEnd * hEnd * y + 2 * hEnd * tEnd * cy + tEnd * tEnd * v;
+          const tx = 2 * hEnd * (cx - x) + 2 * tEnd * (u - cx);
+          const ty = 2 * hEnd * (cy - y) + 2 * tEnd * (v - cy);
+          const ang = Math.atan2(ty, tx);
+          const aLen = hit ? 7 : 5;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ax - aLen * Math.cos(ang - 0.45), ay - aLen * Math.sin(ang - 0.45));
+          ctx.lineTo(ax - aLen * Math.cos(ang + 0.45), ay - aLen * Math.sin(ang + 0.45));
+          ctx.closePath();
+          ctx.fillStyle = hit ? '#ffdc8b' : colB;
+          ctx.fill();
+        }
+
+        if (pr.showDirectionalFlow && !paused && (hit || lit || (e.type !== 'CONTAINS' && (main || (!inf && idxSum % 3 === 0))))) {
           const f = (s.clock * (hit ? 0.66 : 0.22) + rnd(idxSum)) % 1;
           const h = 1 - f;
           arc(
@@ -538,35 +753,74 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
 
       ctx.globalAlpha = 1;
 
-      // Glowing nodes + concentric halos + pulse rings
+      // Glowing nodes + concentric halos + pulse rings (with viewport culling)
       for (const n of pr.nodes) {
         const pt = pos.get(n.id);
         const p = s.points.get(n.id);
         if (!pt || !p) continue;
         const [x, y] = pt;
-        let r = p.r * Math.pow(s.cam.z, 0.38);
-        const on = active === n.id;
+        if (x < -48 || x > s.W + 48 || y < -48 || y > s.H + 48) continue;
+        let r = p.r * Math.pow(s.cam.z, 0.38) * pr.nodeSizeScale;
+        const on = active === n.id || Boolean(pr.multiSelectedIds?.has(n.id));
         const em = traceSet.has(n.id) || (isImpact && pr.impactIds.has(n.id));
-        const baseColor = n.clusterColor ?? nodeColor(n.type);
-        const c = em ? '#ffbc67' : baseColor;
+        const semanticColor =
+          pr.colorBy === 'type'
+            ? nodeColor(n.type)
+            : pr.colorBy === 'impact'
+              ? (pr.impactIds.has(n.id) ? '#F5B84B' : '#475569')
+              : pr.colorBy === 'verification'
+                ? (n.properties?.verified === false || n.properties?.inferred === true ? '#F5B84B' : '#36E5A7')
+                : (n.clusterColor ?? nodeColor(n.type));
+        const baseColor = pr.nodeColorOverrides?.[n.id] ?? semanticColor;
+        const c = pr.nodeColorOverrides?.[n.id] ? baseColor : (em || on ? '#FF9857' : baseColor);
         if (on) r += 3;
 
         ctx.globalAlpha =
           (active != null && pr.focusNeighborsMode && !neighbors.has(n.id) && !em) ||
           ((isTrace || isImpact) && !em)
-            ? 0.32
+            ? 0.26
             : 1;
 
-        if (n.isClusterHub || em || on) {
-          glow(x, y, r * 3, c);
-          arc(x, y, r + 5, c + '18', c + '75');
-          arc(x, y, r + 10, null, c + '40');
-          if (!paused && (on || em || n.isPrimaryHub)) {
-            const phase = (s.clock * 0.53 + (n.isPrimaryHub ? 0 : 0.2)) % 1;
-            const alphaHex = Math.round((1 - phase) * 132)
+        if (em || on) {
+          glow(x, y, r * 2.5, c);
+          arc(x, y, r + 5, c + '18', c + '88');
+          if (!paused) {
+            const phase = (s.clock * 0.53) % 1;
+            const alphaHex = Math.round((1 - phase) * 120)
               .toString(16)
               .padStart(2, '0');
-            arc(x, y, r + 9 + phase * 25, null, c + alphaHex, 1.3);
+            arc(x, y, r + 7 + phase * 20, null, c + alphaHex, 1.3);
+          }
+        } else if (n.isClusterHub) {
+          const isCollapsed = Boolean(n.clusterKey && pr.collapsedGroups.has(n.clusterKey));
+          arc(x, y, r + 4, isAlpine ? 'rgba(185, 208, 227, 0.08)' : c + '14', isAlpine ? 'rgba(185, 208, 227, 0.35)' : c + '65');
+          // Living Cluster: subtle boundary + representative satellite entities for collapsed modules
+          if (isCollapsed && (n.collapsedCount ?? 0) > 1) {
+            const satCount = Math.min(5, n.collapsedCount ?? 0);
+            const orbitR = r + 15;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, orbitR + 6, 0, TAU);
+            ctx.setLineDash([2, 4]);
+            ctx.strokeStyle = isAlpine ? 'rgba(185, 208, 227, 0.22)' : c + '35';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.setLineDash([]);
+            for (let si = 0; si < satCount; si += 1) {
+              const ang = (si * TAU) / satCount - Math.PI / 2 + (paused ? 0 : s.clock * 0.12);
+              const sx = x + orbitR * Math.cos(ang);
+              const sy = y + orbitR * Math.sin(ang);
+              ctx.beginPath();
+              ctx.moveTo(x, y);
+              ctx.lineTo(sx, sy);
+              ctx.strokeStyle = isAlpine ? 'rgba(185, 208, 227, 0.18)' : c + '28';
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(sx, sy, 2.3, 0, TAU);
+              ctx.fillStyle = isAlpine ? '#B9D0E3' : c;
+              ctx.fill();
+            }
+            ctx.restore();
           }
         }
 
@@ -576,7 +830,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
         grad.addColorStop(1, c + '80');
 
         ctx.shadowColor = c;
-        ctx.shadowBlur = n.isClusterHub ? 18 : 7;
+        ctx.shadowBlur = n.isClusterHub ? 10 : 4;
         arc(x, y, r, grad, c + 'da', 1);
         ctx.shadowBlur = 0;
       }
@@ -606,8 +860,22 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
           if (x > -10 && x < s.W + 10) {
             x = Math.max(bw / 2 + 4, Math.min(s.W - bw / 2 - 4, x));
           }
-          for (let attempt = 0; attempt < 4 && used.some(([u, v, w]) => Math.abs(x - u) < (w + bw) / 2 + 2 && Math.abs(cy - v) < bh + 2); attempt++) {
-            cy += !n.isClusterHub ? -bh - 3 : bh + 3;
+          const pad = Math.max(2, Math.round(4 + (1 - pr.labelDensity) * 32));
+          if (
+            !n.isClusterHub
+            && id !== active
+            && pr.labelDensity < 0.95
+            && used.some(([u, v, w]) => Math.abs(x - u) < (w + bw) / 2 + pad && Math.abs(cy - v) < bh + pad)
+          ) {
+            el.style.opacity = '0';
+            continue;
+          }
+          for (
+            let attempt = 0;
+            attempt < 10 && used.some(([u, v, w]) => Math.abs(x - u) < (w + bw) / 2 + 4 && Math.abs(cy - v) < bh + 4);
+            attempt++
+          ) {
+            cy += !n.isClusterHub ? -bh - 4 : bh + 4;
           }
           used.push([x, cy, bw]);
           el.style.left = `${x}px`;
@@ -622,6 +890,60 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       if (pct !== s.lastZoomPct) {
         s.lastZoomPct = pct;
         pr.onZoomChange(pct);
+      }
+      const tier =
+        s.cam.z < 0.75
+          ? 'Modules'
+          : s.cam.z < 1.25
+            ? 'Files'
+            : s.cam.z < 1.85
+              ? 'Classes'
+              : 'Functions';
+      if (tier !== s.lastTier) {
+        s.lastTier = tier;
+        pr.onSemanticTierChange?.(tier);
+      }
+
+      // Render compact interactive minimap
+      const mm = minimapRef.current;
+      const mctx = mm?.getContext('2d');
+      if (mm && mctx && s.W > 0 && s.H > 0) {
+        const mw = mm.width;
+        const mh = mm.height;
+        mctx.clearRect(0, 0, mw, mh);
+        let minX = 0;
+        let maxX = s.W;
+        let minY = 0;
+        let maxY = s.H;
+        for (const p of s.points.values()) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const spanX = Math.max(1, maxX - minX + 40);
+        const spanY = Math.max(1, maxY - minY + 40);
+        const scale = Math.min((mw - 8) / spanX, (mh - 8) / spanY);
+        const ox = (mw - spanX * scale) / 2 - (minX - 20) * scale;
+        const oy = (mh - spanY * scale) / 2 - (minY - 20) * scale;
+
+        for (const n of pr.nodes) {
+          const p = s.points.get(n.id);
+          if (!p) continue;
+          mctx.beginPath();
+          mctx.arc(p.x * scale + ox, p.y * scale + oy, n.isClusterHub ? 2.8 : 1.3, 0, TAU);
+          mctx.fillStyle = n.clusterColor ?? nodeColor(n.type);
+          mctx.fill();
+        }
+
+        // Viewport rectangle in world coords
+        const vx0 = ((0 - s.W / 2 - s.cam.x) / s.cam.z + s.W / 2) * scale + ox;
+        const vy0 = ((0 - s.H / 2 - s.cam.y) / s.cam.z + s.H / 2) * scale + oy;
+        const vw = (s.W / s.cam.z) * scale;
+        const vh = (s.H / s.cam.z) * scale;
+        mctx.strokeStyle = '#60A5FA';
+        mctx.lineWidth = 1;
+        mctx.strokeRect(vx0, vy0, vw, vh);
       }
     };
 
@@ -730,7 +1052,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       propsRef.current.onHoverNode(node, { x: e.clientX - r.left, y: e.clientY - r.top });
     };
 
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
       const s = stateRef.current;
       if (!s.drag) return;
       const { id, moved } = s.drag;
@@ -744,15 +1066,56 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
           placeNodes();
         }
       }
-      if (!moved) {
+      if (!moved && e.button === 0) {
         if (id != null) {
           const node = nodeById.get(id) ?? null;
-          if (node) propsRef.current.onSelectNode(node);
+          if (node) propsRef.current.onSelectNode(node, e.shiftKey || e.metaKey || e.ctrlKey);
         } else {
-          propsRef.current.onSelectNode(null);
+          propsRef.current.onSelectNode(null, false);
         }
       }
       s.dirty = true;
+    };
+
+    const onDblClick = (e: MouseEvent) => {
+      const r = canvas.getBoundingClientRect();
+      const s = stateRef.current;
+      let best: string | null = null;
+      let d = 1e9;
+      for (const n of propsRef.current.nodes) {
+        const p = s.points.get(n.id);
+        if (!p) continue;
+        const [x, y] = screen(p);
+        const dist = Math.hypot(x + r.left - e.clientX, y + r.top - e.clientY);
+        if (dist < Math.max(14, p.r * Math.pow(s.cam.z, 0.38) + 8) && dist < d) {
+          d = dist;
+          best = n.id;
+        }
+      }
+      if (best) {
+        const node = nodeById.get(best);
+        if (node) propsRef.current.onDoubleClickNode?.(node);
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect();
+      const s = stateRef.current;
+      let best: string | null = null;
+      let d = 1e9;
+      for (const n of propsRef.current.nodes) {
+        const p = s.points.get(n.id);
+        if (!p) continue;
+        const [x, y] = screen(p);
+        const dist = Math.hypot(x + r.left - e.clientX, y + r.top - e.clientY);
+        if (dist < Math.max(14, p.r * Math.pow(s.cam.z, 0.38) + 8) && dist < d) {
+          d = dist;
+          best = n.id;
+        }
+      }
+      const node = best ? nodeById.get(best) ?? null : null;
+      propsRef.current.onContextMenuNode?.(node, { x: e.clientX - r.left, y: e.clientY - r.top });
     };
 
     const onLeave = () => propsRef.current.onHoverNode(null, null);
@@ -766,6 +1129,8 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
     field.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onCancel);
+    canvas.addEventListener('dblclick', onDblClick);
+    field.addEventListener('contextmenu', onContextMenu);
 
     return () => {
       field.removeEventListener('wheel', onWheel);
@@ -774,6 +1139,8 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       field.removeEventListener('pointerleave', onLeave);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onCancel);
+      canvas.removeEventListener('dblclick', onDblClick);
+      field.removeEventListener('contextmenu', onContextMenu);
     };
   }, [nodeById, placeNodes, zoomBy]);
 
@@ -819,14 +1186,46 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
               data-node={n.id}
               className="v2-node-pill"
               style={{ opacity: 1, pointerEvents: 'auto', cursor: 'pointer' }}
-              onClick={() => onSelectNode(n)}
+              onClick={(e) => onSelectNode(n, e.shiftKey || e.metaKey || e.ctrlKey)}
             >
-              <code>&lt;/&gt;</code>
+              <Icon name={entityIconName(n.type)} size={12} />
               <span>{n.name}</span>
             </button>
           );
         })}
       </div>
+      <canvas
+        ref={minimapRef}
+        width={138}
+        height={88}
+        className="v2-minimap"
+        aria-label="Graph minimap"
+        title="Click to pan viewport"
+        onClick={(e) => {
+          const mm = minimapRef.current;
+          const s = stateRef.current;
+          if (!mm || !s.W || !s.H) return;
+          const rect = mm.getBoundingClientRect();
+          const mx = e.clientX - rect.left;
+          const my = e.clientY - rect.top;
+          let minX = 0, maxX = s.W, minY = 0, maxY = s.H;
+          for (const p of s.points.values()) {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+          }
+          const spanX = Math.max(1, maxX - minX + 40);
+          const spanY = Math.max(1, maxY - minY + 40);
+          const scale = Math.min((mm.width - 8) / spanX, (mm.height - 8) / spanY);
+          const ox = (mm.width - spanX * scale) / 2 - (minX - 20) * scale;
+          const oy = (mm.height - spanY * scale) / 2 - (minY - 20) * scale;
+          const wx = (mx - ox) / scale;
+          const wy = (my - oy) / scale;
+          s.goal = { ...s.goal, x: (s.W / 2 - wx) * s.goal.z, y: (s.H / 2 - wy) * s.goal.z };
+          s.dirty = true;
+        }}
+      />
     </div>
   );
 });

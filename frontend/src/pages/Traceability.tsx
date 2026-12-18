@@ -1,5 +1,6 @@
 import { keyboardButton } from '../keyboard';
 import { Icon } from '../components/Icon';
+import { AlpinePageHeader } from '../components/ui/PagePrimitives';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -71,17 +72,16 @@ function ProjectTraceability() {
 
   return (
     <div className="page-container">
-      {/* Header */}
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Traceability</h1>
-          <p className="page-subtitle">Follow requirements to their implementations and supporting evidence.</p>
-        </div>
-
-        <button className="btn btn-secondary" onClick={() => navigate(`/projects/${projectId}/graph`)}>
-          <Icon name="graph" size={16}/>Open graph
-        </button>
-      </div>
+      <AlpinePageHeader
+        kicker="REQUIREMENTS MATRIX"
+        title="Traceability"
+        subtitle="Follow requirements to their implementations and supporting evidence."
+        actions={
+          <button className="btn btn-secondary btn-sm" onClick={() => navigate(`/projects/${projectId}/graph`)}>
+            <Icon name="graph" size={16} /> Open graph
+          </button>
+        }
+      />
 
       {/* Coverage Metric Summary */}
       <div className="stat-grid">

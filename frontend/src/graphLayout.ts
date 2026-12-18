@@ -1,17 +1,17 @@
 import type { GraphEdge, GraphNode } from './api';
 
-export type GraphLayoutMode = 'Clustered' | 'Orbit' | 'Layers';
+export type GraphLayoutMode = 'Radial' | 'Orbit' | 'Hex' | 'Force' | 'Clustered' | 'Layers';
 export type GraphGroupMode = 'Module' | 'Type';
 
 export const MODULE_PALETTE = [
-  '#53f5ce', // mint
-  '#ad91ff', // violet
-  '#ffb65f', // amber
-  '#55beff', // sky blue
-  '#ff80aa', // rose
-  '#85e890', // lime
-  '#e5a1ff', // lavender
-  '#fbbf24', // gold
+  '#8CB8D4', // Alpine blue
+  '#B9D0E3', // Ice blue
+  '#A8D5DA', // Glacier teal
+  '#8BC5B0', // Muted mint
+  '#E6BDD0', // Soft rose
+  '#E7B47D', // Warm amber
+  '#B5C8DB', // Slate mist
+  '#C8D8E5', // Frost
 ];
 
 export interface PositionedNode extends GraphNode {
@@ -66,23 +66,31 @@ export function formatTypeLabel(type: string): string {
 export function getModuleGroup(node: GraphNode): string {
   const rawPath = typeof node.properties?.path === 'string' ? node.properties.path.trim() : '';
   if (rawPath) {
-    const clean = rawPath.replaceAll('\\', '/').replace(/^\.\//, '');
+    const clean = rawPath.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
     const parts = clean.split('/').filter(Boolean);
     if (parts.length >= 2) {
-      // Skip generic root wrappers like sample_project or src
       const first = parts[0].toLowerCase();
-      if ((first === 'sample_project' || first === 'src' || first === 'app') && parts.length >= 3) {
-        return `${parts[1]}/`;
+      if ((first === 'sample_project' || first === 'app') && parts.length >= 3) {
+        return parts[1].toLowerCase();
       }
-      return `${parts[0]}/`;
+      if (first === 'src' && parts.length >= 3) {
+        return parts[1].toLowerCase();
+      }
+      return first;
     }
-    if (parts.length === 1) return parts[0];
+    if (parts.length === 1) {
+      const single = parts[0].replace(/\/+$/, '');
+      if (/^(src|frontend|tests|docs|backend)$/i.test(single)) {
+        return single.toLowerCase();
+      }
+      return single;
+    }
   }
 
   const t = node.type?.toUpperCase() ?? '';
   if (t === 'REQUIREMENT') return 'Requirements';
   if (t === 'DOCUMENT' || t === 'SECTION') return 'Docs';
-  if (t.startsWith('TEST_')) return 'Tests';
+  if (t.startsWith('TEST_')) return 'tests';
   if (t === 'SYSTEM' || t === 'PROJECT' || t === 'COMPONENT' || t === 'SERVICE' || t === 'TECHNOLOGY') {
     return 'Architecture';
   }
@@ -195,16 +203,93 @@ export function computeGraphLayout(
       if (typeof n.y === 'number') { n.y -= midY; n.fy = n.y; }
     }
     for (const h of hubs) h.y -= midY;
+  } else if (layout === 'Hex') {
+    // Axial hex spiral coordinates for module hubs + local hex packing for children
+    const hexDirs: Array<[number, number]> = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+    const hexSpiral = (count: number): Array<[number, number]> => {
+      const coords: Array<[number, number]> = [[0, 0]];
+      let ring = 1;
+      while (coords.length < count) {
+        let q = -ring;
+        let r = ring;
+        for (let side = 0; side < 6 && coords.length < count; side++) {
+          for (let step = 0; step < ring && coords.length < count; step++) {
+            coords.push([q, r]);
+            q += hexDirs[side][0];
+            r += hexDirs[side][1];
+          }
+        }
+        ring += 1;
+      }
+      return coords;
+    };
+
+    const hexCenters = hexSpiral(keys.length);
+    const hexRadius = Math.max(150, 95 + Math.sqrt(Math.max(1, ...keys.map(k => (collapsedGroups.has(k) ? 1 : groupsMap.get(k)!.length)))) * 22);
+
+    keys.forEach((key, gIdx) => {
+      const members = groupsMap.get(key)!;
+      const color = MODULE_PALETTE[gIdx % MODULE_PALETTE.length];
+      const isCollapsed = collapsedGroups.has(key) && members.length > 0;
+      const [q, r] = hexCenters[gIdx];
+      const hubX = hexRadius * Math.sqrt(3) * (q + r / 2);
+      const hubY = hexRadius * 1.5 * r;
+      const hubId = `__cluster__:${key}`;
+      const clusterR = isCollapsed ? 48 : Math.max(66, 28 * Math.sqrt(members.length) + 28);
+
+      hubs.push({
+        key,
+        label: groupBy === 'Module' ? key : formatTypeLabel(key),
+        color,
+        x: hubX,
+        y: hubY,
+        radius: clusterR,
+        count: members.length,
+        collapsed: isCollapsed,
+      });
+
+      positioned.push({
+        id: hubId,
+        type: 'MODULE',
+        name: groupBy === 'Module' ? key : formatTypeLabel(key),
+        properties: { hub: true, collapsed: isCollapsed, count: members.length },
+        x: hubX,
+        y: hubY,
+        fx: hubX,
+        fy: hubY,
+        isClusterHub: true,
+        isPrimaryHub: gIdx === 0,
+        collapsedCount: isCollapsed ? members.length : undefined,
+        clusterKey: key,
+        clusterColor: color,
+      });
+
+      if (isCollapsed) {
+        for (const m of members) collapsedMap.set(m.id, hubId);
+      } else {
+        const localCoords = hexSpiral(members.length + 1).slice(1);
+        const cellStep = 26;
+        members.forEach((node, idx) => {
+          const [lq, lr] = localCoords[idx];
+          const fx = hubX + cellStep * Math.sqrt(3) * (lq + lr / 2);
+          const fy = hubY + cellStep * 1.5 * lr;
+          positioned.push({ ...node, x: fx, y: fy, fx, fy, clusterKey: key, clusterColor: color });
+          extraHubEdges.push({ source: hubId, target: node.id, type: 'CONTAINS', properties: {} });
+        });
+      }
+    });
   } else {
-    // Clustered (#self style: group 0 near center, others radially) or Orbit (all on ring)
+    // Radial / Clustered / Orbit / Force base distribution
     const maxCount = Math.max(1, ...keys.map((k) => (collapsedGroups.has(k) ? 1 : groupsMap.get(k)!.length)));
     const clusterSpread = Math.sqrt(maxCount) * 32;
     const ringRadius =
       keys.length === 1
         ? 0
         : layout === 'Orbit'
-          ? Math.max(250, keys.length * 46)
-          : Math.max(230, (clusterSpread * 1.45) / Math.sin(Math.PI / Math.max(2, keys.length - 1)));
+          ? Math.max(220, keys.length * 40)
+          : Math.max(250, (clusterSpread * 1.55) / Math.sin(Math.PI / Math.max(2, keys.length - 1)));
+
+    const orbitRingNodes: Record<number, PositionedNode[]> = { 1: [], 2: [], 3: [] };
 
     keys.forEach((key, gIdx) => {
       const members = groupsMap.get(key)!;
@@ -213,7 +298,7 @@ export function computeGraphLayout(
 
       let hubX = 0;
       let hubY = 0;
-      if (layout === 'Clustered' && keys.length > 2) {
+      if ((layout === 'Clustered' || layout === 'Radial' || layout === 'Force') && keys.length > 2) {
         if (gIdx === 0) {
           hubX = 0;
           hubY = 0;
@@ -224,8 +309,8 @@ export function computeGraphLayout(
         }
       } else if (keys.length > 1) {
         const angle = (gIdx * 2 * Math.PI) / keys.length - Math.PI / 2;
-        hubX = ringRadius * Math.cos(angle);
-        hubY = ringRadius * Math.sin(angle);
+        hubX = (layout === 'Orbit' ? 185 : ringRadius) * Math.cos(angle);
+        hubY = (layout === 'Orbit' ? 185 : ringRadius) * Math.sin(angle);
       }
 
       const clusterR = isCollapsed ? 48 : Math.max(62, 30 * Math.sqrt(members.length) + 26);
@@ -261,18 +346,34 @@ export function computeGraphLayout(
       if (isCollapsed) {
         for (const m of members) collapsedMap.set(m.id, hubId);
       } else if (layout === 'Orbit') {
+        members.forEach((node) => {
+          const t = node.type?.toUpperCase() ?? '';
+          const tier = t === 'FILE' || t === 'CLASS' || t === 'INTERFACE' || t === 'SERVICE'
+            ? 1
+            : t === 'FUNCTION' || t === 'METHOD'
+              ? 2
+              : 3;
+          const pNode: PositionedNode = { ...node, x: hubX, y: hubY, fx: hubX, fy: hubY, clusterKey: key, clusterColor: color };
+          orbitRingNodes[tier].push(pNode);
+          positioned.push(pNode);
+          extraHubEdges.push({ source: hubId, target: node.id, type: 'CONTAINS', properties: {} });
+        });
+      } else if (layout === 'Radial') {
+        const baseAngle = gIdx === 0 ? 0 : ((gIdx - 1) * 2 * Math.PI) / Math.max(1, keys.length - 1) - Math.PI / 2;
         members.forEach((node, idx) => {
-          const ring = Math.floor(idx / 12);
-          const countInRing = Math.min(12, members.length - ring * 12);
-          const theta = (idx % 12) * ((2 * Math.PI) / Math.max(1, countInRing));
-          const r = 46 + ring * 32;
+          const ring = Math.floor(idx / 10);
+          const span = gIdx === 0 ? Math.PI * 2 : Math.PI * 0.68;
+          const countInRing = Math.min(10, members.length - ring * 10);
+          const frac = countInRing <= 1 ? 0 : (idx % 10) / (countInRing - 1) - 0.5;
+          const theta = baseAngle + frac * span;
+          const r = 52 + ring * 38;
           const fx = hubX + r * Math.cos(theta);
           const fy = hubY + r * Math.sin(theta);
           positioned.push({ ...node, x: fx, y: fy, fx, fy, clusterKey: key, clusterColor: color });
           extraHubEdges.push({ source: hubId, target: node.id, type: 'CONTAINS', properties: {} });
         });
       } else {
-        // Clustered: golden-angle spiral around hub orb
+        // Clustered / Force initial golden-angle spiral
         members.forEach((node, idx) => {
           const theta = idx * 2.399963229728653 + gIdx * 1.1;
           const r = 36 + 24 * Math.sqrt(idx + 0.5);
@@ -283,6 +384,80 @@ export function computeGraphLayout(
         });
       }
     });
+
+    // Distribute Orbit concentric rings evenly around (0,0)
+    if (layout === 'Orbit') {
+      const radii: Record<number, number> = { 1: 315, 2: 445, 3: 565 };
+      for (const tier of [1, 2, 3] as const) {
+        const list = orbitRingNodes[tier];
+        const r = radii[tier];
+        list.forEach((n, idx) => {
+          const theta = (idx * 2 * Math.PI) / Math.max(1, list.length) - Math.PI / 2;
+          n.x = r * Math.cos(theta);
+          n.y = r * Math.sin(theta);
+          n.fx = n.x;
+          n.fy = n.y;
+        });
+      }
+    }
+
+    // Force-directed settling pass (deterministic, bounded spatial repulsion + edge attraction)
+    if (layout === 'Force' && positioned.length > 1 && positioned.length <= 2500) {
+      const posById = new Map(positioned.map(n => [n.id, n]));
+      const cell = 72;
+      for (let iter = 0; iter < 24; iter++) {
+        const grid = new Map<string, PositionedNode[]>();
+        for (const n of positioned) {
+          const gx = Math.floor((n.fx ?? 0) / cell);
+          const gy = Math.floor((n.fy ?? 0) / cell);
+          const k = `${gx},${gy}`;
+          const b = grid.get(k);
+          if (b) b.push(n);
+          else grid.set(k, [n]);
+        }
+        for (const a of positioned) {
+          const ax = a.fx ?? 0;
+          const ay = a.fy ?? 0;
+          const gx = Math.floor(ax / cell);
+          const gy = Math.floor(ay / cell);
+          let vx = -ax * 0.015;
+          let vy = -ay * 0.015;
+          for (let ox = -1; ox <= 1; ox++) {
+            for (let oy = -1; oy <= 1; oy++) {
+              for (const b of grid.get(`${gx + ox},${gy + oy}`) ?? []) {
+                if (a === b) continue;
+                const dx = ax - (b.fx ?? 0);
+                const dy = ay - (b.fy ?? 0);
+                const distSq = dx * dx + dy * dy + 1;
+                if (distSq < cell * cell) {
+                  const rep = (a.isClusterHub || b.isClusterHub ? 950 : 280) / distSq;
+                  vx += dx * rep;
+                  vy += dy * rep;
+                }
+              }
+            }
+          }
+          if (!a.isPrimaryHub) {
+            a.fx = ax + Math.max(-18, Math.min(18, vx));
+            a.fy = ay + Math.max(-18, Math.min(18, vy));
+          }
+        }
+        for (const e of filteredEdges) {
+          const s = posById.get(e.source);
+          const t = posById.get(e.target);
+          if (!s || !t || s === t) continue;
+          const dx = (t.fx ?? 0) - (s.fx ?? 0);
+          const dy = (t.fy ?? 0) - (s.fy ?? 0);
+          const pull = 0.025;
+          if (!s.isPrimaryHub) { s.fx = (s.fx ?? 0) + dx * pull; s.fy = (s.fy ?? 0) + dy * pull; }
+          if (!t.isPrimaryHub) { t.fx = (t.fx ?? 0) - dx * pull; t.fy = (t.fy ?? 0) - dy * pull; }
+        }
+      }
+      for (const n of positioned) {
+        n.x = n.fx;
+        n.y = n.fy;
+      }
+    }
   }
 
   // Remap edges if any endpoints were collapsed into cluster hubs

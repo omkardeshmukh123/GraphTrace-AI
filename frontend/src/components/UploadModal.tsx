@@ -2,6 +2,7 @@ import { Icon } from './Icon';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { ProjectSummary } from '../api';
+import { extractZipToRetainedSource } from '../sourceStore';
 
 interface Props {
   open: boolean;
@@ -25,6 +26,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
   const [jobRetry, setJobRetry] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const uploadKey = useRef('');
+  const pendingZipRef = useRef<File | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const notifySuccess = useEffectEvent(onSuccess);
 
@@ -52,6 +54,14 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         if (controller.signal.aborted) return;
         setJobStage(job.stage);
         if (job.state === 'completed' && job.project_id) {
+          if (pendingZipRef.current) {
+            try {
+              await extractZipToRetainedSource(job.project_id, pendingZipRef.current);
+            } catch {
+              // Non-fatal: backend analysis succeeded even if browser ZIP retention failed.
+            }
+            pendingZipRef.current = null;
+          }
           api.invalidateProjectReads();
           const project = await api.getProject(job.project_id,
             AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]));
@@ -116,6 +126,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         if (reqFile) fd.append('requirements', reqFile);
         if (mappingsFile) fd.append('mappings', mappingsFile);
         if (!uploadKey.current) uploadKey.current = crypto.randomUUID();
+        pendingZipRef.current = file;
         const job = await api.startAnalysis(fd, uploadKey.current);
         sessionStorage.setItem('graphtrace.analysisJob', job.id);
         setJobId(job.id);

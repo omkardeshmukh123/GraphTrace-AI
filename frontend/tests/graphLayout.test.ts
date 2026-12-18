@@ -24,11 +24,18 @@ test('computeGraphLayout collapses groups into hub orbs and remaps edges', () =>
   assert.equal(edges.some((e) => e.source === 'r1' && e.target === '__cluster__:FILE'), true);
 });
 
-test('computeGraphLayout groups by Module directory in #self mode', () => {
-  const { hubs } = computeGraphLayout(sampleNodes, sampleEdges, 'Clustered', new Set(), 'Module');
+test('computeGraphLayout normalizes Module directory names without duplicate slashes', () => {
+  const mixed: GraphNode[] = [
+    ...sampleNodes,
+    { id: 'f3', type: 'FILE', name: 'src', properties: { path: 'src' } },
+    { id: 'f4', type: 'FILE', name: 'app.py', properties: { path: 'src/app.py' } },
+  ];
+  const { hubs } = computeGraphLayout(mixed, sampleEdges, 'Clustered', new Set(), 'Module');
   const keys = hubs.map((h) => h.key);
-  assert.ok(keys.includes('auth/'));
-  assert.ok(keys.includes('orders/'));
+  assert.ok(keys.includes('auth'));
+  assert.ok(keys.includes('orders'));
+  assert.ok(keys.includes('src'));
+  assert.ok(!keys.includes('src/'));
   assert.ok(keys.includes('Requirements'));
 });
 

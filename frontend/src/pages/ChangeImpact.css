@@ -1,0 +1,256 @@
+.impact-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px var(--gutter) 28px;
+  max-width: 1600px;
+  margin: 0 auto;
+}
+
+.impact-page.impact-fullscreen .impact-workspace {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  height: 100dvh;
+  background: var(--bg-base);
+}
+
+.impact-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.impact-header h1 {
+  font-size: 24px;
+}
+
+.impact-header p {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.impact-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.impact-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.impact-metric {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.impact-metric span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.impact-metric strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.impact-workspace {
+  display: grid;
+  grid-template-columns: 270px 1fr 310px;
+  gap: 12px;
+  height: 520px;
+  min-height: 420px;
+}
+
+.impact-left,
+.impact-right,
+.impact-center {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.impact-left,
+.impact-right {
+  padding: 12px;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.impact-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.impact-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.impact-graph-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.impact-wave-label {
+  font: 600 11.5px var(--font-mono);
+  color: var(--primary-light);
+  padding: 0 6px;
+}
+
+.impact-canvas-host {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  background: var(--bg-canvas);
+}
+
+.impact-bottom {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.impact-bottom-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 10px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.impact-bottom-tabs button {
+  padding: 6px 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  border-radius: 6px;
+}
+
+.impact-bottom-tabs button.active {
+  background: var(--primary-dim);
+  color: var(--primary-light);
+}
+
+.impact-table-wrap {
+  overflow-x: auto;
+  max-height: 260px;
+}
+
+.impact-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.impact-table th,
+.impact-table td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.impact-table th {
+  font: 600 11px var(--font-mono);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  background: var(--bg-sidebar);
+}
+
+.impact-table tr:hover td {
+  background: var(--bg-raised);
+}
+
+.impact-split-host {
+  overflow: hidden;
+}
+
+.impact-split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+}
+
+.impact-split-pane {
+  position: relative;
+  min-width: 0;
+  min-height: 240px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.impact-split-label {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  z-index: 5;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: var(--frost);
+  border: 1px solid var(--border-subtle);
+  font: 600 11px var(--font-mono);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+@media (max-width: 1120px) {
+  .impact-summary-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .impact-workspace {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .impact-center {
+    height: 440px;
+  }
+  .impact-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .impact-shell {
+    overflow-x: hidden;
+  }
+  .impact-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .impact-graph-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .impact-center {
+    height: 360px;
+  }
+}

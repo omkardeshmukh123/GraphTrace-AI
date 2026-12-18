@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import type { GraphNode, GraphEdge, SourceExcerpt } from '../api';
-import { nodeColor, nodeIcon } from '../nodeColors';
+import { nodeColor } from '../nodeColors';
+import { formatTypeLabel, isInferredEdge } from '../graphLayout';
+import { Icon } from './Icon';
 
 interface Props {
   node: GraphNode | null;
@@ -17,21 +19,47 @@ interface Props {
   onClose: () => void;
 }
 
-type DrawerTab = 'overview' | 'properties' | 'relationships' | 'source';
+type DrawerTab = 'overview' | 'source' | 'dependencies' | 'impact' | 'evidence';
 
-export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClose, onExplore, onImpact, isImpactActive, onFocusCamera, onStartPath }: Props) {
+function relationshipStatus(edge: GraphEdge): 'verified' | 'inferred' | 'candidate' {
+  const props = edge.properties ?? {};
+  if (props.manually_verified === true || props.verified === true) return 'verified';
+  if (isInferredEdge(edge)) return 'inferred';
+  if (typeof props.confidence === 'number' && props.confidence < 0.9) return 'candidate';
+  return 'verified';
+}
+
+export default function NodeCard({
+  node,
+  allNodes,
+  allEdges,
+  onNodeClick,
+  onClose,
+  onExplore,
+  onImpact,
+  isImpactActive,
+  onFocusCamera,
+  onStartPath,
+}: Props) {
   const [tab, setTab] = useState<DrawerTab>('overview');
   const [source, setSource] = useState<{ id: string; excerpt: SourceExcerpt } | null>(null);
   const [sourceError, setSourceError] = useState('');
+  const [width, setWidth] = useState(380);
   const navigate = useNavigate();
   const { projectId } = useParams();
   const nodeId = node?.id;
+
   useEffect(() => {
     if (tab !== 'source' || !projectId || !nodeId) return;
     const controller = new AbortController();
-    api.sourceExcerpt(projectId, nodeId, controller.signal)
-      .then(excerpt => { if (!controller.signal.aborted) setSource({ id: nodeId, excerpt }); })
-      .catch(() => { if (!controller.signal.aborted) setSourceError(nodeId); });
+    api
+      .sourceExcerpt(projectId, nodeId, controller.signal)
+      .then((excerpt) => {
+        if (!controller.signal.aborted) setSource({ id: nodeId, excerpt });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSourceError(nodeId);
+      });
     return () => controller.abort();
   }, [projectId, nodeId, tab]);
 
@@ -40,58 +68,133 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
     if (!nodeId) return;
     const previous = document.activeElement;
     closeButton.current?.focus({ preventScroll: true });
-    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true }); };
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
   }, [nodeId]);
+
+  const nodeMap = useMemo(() => new Map(allNodes.map((n) => [n.id, n])), [allNodes]);
+
+  const { outgoing, incoming, directImpact, transitiveImpact, affectedTests, connectedReqs, relatedDocs } = useMemo(() => {
+    if (!node) {
+      return {
+        outgoing: [] as GraphEdge[],
+        incoming: [] as GraphEdge[],
+        directImpact: [] as GraphNode[],
+        transitiveImpact: [] as GraphNode[],
+        affectedTests: [] as GraphNode[],
+        connectedReqs: [] as GraphNode[],
+        relatedDocs: [] as GraphNode[],
+      };
+    }
+    const out = allEdges.filter((e) => e.source === node.id);
+    const inc = allEdges.filter((e) => e.target === node.id);
+
+    const directIds = new Set<string>();
+    for (const e of [...out, ...inc]) {
+      const other = e.source === node.id ? e.target : e.source;
+      if (other !== node.id) directIds.add(other);
+    }
+
+    const transIds = new Set<string>();
+    for (const dId of directIds) {
+      for (const e of allEdges) {
+        const other = e.source === dId ? e.target : e.target === dId ? e.source : null;
+        if (other && other !== node.id && !directIds.has(other)) {
+          transIds.add(other);
+        }
+      }
+    }
+
+    const allImpacted = [...directIds, ...transIds].map((id) => nodeMap.get(id)).filter(Boolean) as GraphNode[];
+    return {
+      outgoing: out,
+      incoming: inc,
+      directImpact: [...directIds].map((id) => nodeMap.get(id)).filter(Boolean) as GraphNode[],
+      transitiveImpact: [...transIds].map((id) => nodeMap.get(id)).filter(Boolean) as GraphNode[],
+      affectedTests: allImpacted.filter((n) => n.type.startsWith('TEST_')),
+      connectedReqs: allImpacted.filter((n) => n.type === 'REQUIREMENT'),
+      relatedDocs: allImpacted.filter((n) => n.type === 'DOCUMENT' || n.type === 'SECTION'),
+    };
+  }, [node, allEdges, nodeMap]);
 
   if (!node) return null;
 
   const color = nodeColor(node.type);
-  const icon = nodeIcon(node.type);
   const excerpt = source?.id === node.id ? source.excerpt : undefined;
 
-  // Categorize relationships
-  const outgoing = allEdges.filter((e) => e.source === node.id);
-  const incoming = allEdges.filter((e) => e.target === node.id);
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(290, Math.min(620, startW + (startX - ev.clientX)));
+      setWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
-  const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const renderEdgeButton = (edge: GraphEdge, direction: 'in' | 'out') => {
+    const otherId = direction === 'out' ? edge.target : edge.source;
+    const other = nodeMap.get(otherId);
+    const status = relationshipStatus(edge);
+    return (
+      <button
+        key={`${edge.source}-${edge.target}-${edge.type}-${direction}`}
+        type="button"
+        className="inspector-edge-row"
+        onClick={() => onNodeClick(otherId)}
+      >
+        <span className="v2-dot" style={{ background: nodeColor(other?.type ?? '') }} />
+        <span className="inspector-edge-main">
+          <strong>{other?.name ?? otherId}</strong>
+          <small>
+            {direction === 'out' ? '→' : '←'} {edge.type}
+          </small>
+        </span>
+        <span className={`evidence-pill ${status}`}>{status}</span>
+      </button>
+    );
+  };
 
   return (
-    <div className="node-drawer" role="region" aria-label="Node details"
-      onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
-      {/* Drawer Header */}
+    <div
+      className="node-drawer"
+      role="region"
+      aria-label="Node details"
+      style={{ width }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onClose();
+      }}
+    >
+      <div className="drawer-resizer" onPointerDown={startResize} title="Drag to resize inspector" />
+
       <div className="drawer-header">
         <div style={{ flex: 1, minWidth: 0 }}>
           <div
             className="drawer-type-badge"
             style={{
-              background: `${color}22`,
-              color: color,
+              background: `${color}20`,
+              color,
               border: `1px solid ${color}44`,
             }}
           >
-            <span>{icon}</span>
-            <span>{node.type}</span>
+            <span>{formatTypeLabel(node.type)}</span>
           </div>
           <h2 className="drawer-node-name" title={node.name}>
             {node.name}
           </h2>
-          <div style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
-            ID: {node.id.slice(0, 16)}…
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginTop: 3 }}>
+            {node.id}
           </div>
         </div>
-        <button
-          ref={closeButton} aria-label="Close node details"
-          onClick={onClose}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--text-muted)',
-            fontSize: 20,
-            cursor: 'pointer',
-            padding: 4,
-          }}
-        >
-          ✕
+        <button ref={closeButton} aria-label="Close node details" onClick={onClose} className="btn-icon">
+          <Icon name="close" size={18} />
         </button>
       </div>
 
@@ -103,6 +206,7 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
               onClick={onImpact}
               title="Highlight potential upstream and downstream impact"
             >
+              <Icon name="zap" size={13} />
               {isImpactActive ? 'End impact' : 'Impact'}
             </button>
           )}
@@ -116,240 +220,278 @@ export default function NodeCard({ node, allNodes, allEdges, onNodeClick, onClos
               Path
             </button>
           )}
+          <button
+            className="btn btn-sm btn-secondary"
+            onClick={() => navigate(`/projects/${projectId}/editor?nodeId=${encodeURIComponent(node.id)}`)}
+            title="Open matching file in Code Editor"
+          >
+            <Icon name="editor" size={13} /> Editor
+          </button>
           {onExplore && (
             <button className="btn btn-sm btn-primary" style={{ marginLeft: 'auto' }} onClick={onExplore}>
-              Connections →
+              Map <Icon name="arrowRight" size={13} />
             </button>
           )}
         </div>
       )}
-      {/* Tabs */}
-      <div className="drawer-tabs">
-        <button className={`drawer-tab-btn ${tab === 'source' ? 'active' : ''}`}
-          onClick={() => { setSourceError(''); setTab('source'); }}>Source</button>
-        <button
-          className={`drawer-tab-btn ${tab === 'overview' ? 'active' : ''}`}
-          onClick={() => setTab('overview')}
-        >
-          Overview
-        </button>
-        <button
-          className={`drawer-tab-btn ${tab === 'properties' ? 'active' : ''}`}
-          onClick={() => setTab('properties')}
-        >
-          Properties ({Object.keys(node.properties || {}).length})
-        </button>
-        <button
-          className={`drawer-tab-btn ${tab === 'relationships' ? 'active' : ''}`}
-          onClick={() => setTab('relationships')}
-        >
-          Connections ({outgoing.length + incoming.length})
-        </button>
+
+      <div className="drawer-tabs" role="tablist">
+        {(
+          [
+            ['overview', 'Overview'],
+            ['source', 'Source code'],
+            ['dependencies', `Deps (${outgoing.length + incoming.length})`],
+            ['impact', 'Impact'],
+            ['evidence', 'Evidence'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={tab === key}
+            className={`drawer-tab-btn ${tab === key ? 'active' : ''}`}
+            onClick={() => {
+              if (key === 'source') setSourceError('');
+              setTab(key);
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* Body */}
       <div className="drawer-body">
-        {tab === 'source' && (excerpt?.status === 'available' ? <section aria-label="Retained source">
-          <code>{excerpt.path}:{excerpt.line_start}–{excerpt.line_end}</code>
-          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{excerpt.text}</pre>
-          {excerpt.truncated && <p>This source excerpt is truncated.</p>}
-        </section> : sourceError === node.id ? <p role="alert">Could not load source.</p>
-          : excerpt ? <p>Source is unavailable for this entity in the stored snapshot.</p>
-            : <p role="status">Loading source…</p>)}
         {tab === 'overview' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Quick Actions */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <button
                 className="btn btn-secondary btn-sm"
                 onClick={() => navigate(`/projects/${projectId}/dependencies?nodeId=${encodeURIComponent(node.id)}`)}
               >
-                Dependencies
+                Full dependencies
               </button>
               {node.type === 'REQUIREMENT' ? (
                 <button
                   className="btn btn-primary btn-sm"
                   onClick={() => navigate(`/projects/${projectId}/traceability?reqId=${encodeURIComponent(node.id)}`)}
                 >
-                  Trace Code
+                  Trace code
                 </button>
               ) : (
                 <button
                   className="btn btn-secondary btn-sm"
-                  onClick={() => navigate(`/projects/${projectId}/ask?query=${encodeURIComponent(`Explain the function and connections of ${node.name}`)}`)}
+                  onClick={() =>
+                    navigate(`/projects/${projectId}/ask?query=${encodeURIComponent(`Explain the function and connections of ${node.name}`)}`)
+                  }
                 >
                   Ask AI
                 </button>
               )}
             </div>
 
-            {/* Core Info */}
-            <div style={{ padding: 14, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 10 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 }}>
-                Source Details
-              </div>
+            <div className="inspector-card-box">
+              <div className="inspector-box-title">Metadata</div>
               {Boolean(node.properties?.path) && (
-                <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>File Path</div>
-                  <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
+                <div className="inspector-kv">
+                  <span>File path</span>
+                  <code>
                     {String(node.properties.path)}
                     {typeof node.properties.line_start === 'number' && `:${node.properties.line_start}`}
-                  </div>
+                  </code>
                 </div>
               )}
               {Boolean(node.properties?.reference) && (
-                <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Reference</div>
-                  <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: 'var(--primary-light)' }}>
-                    {String(node.properties.reference)}
-                  </div>
+                <div className="inspector-kv">
+                  <span>Reference</span>
+                  <code>{String(node.properties.reference)}</code>
                 </div>
               )}
               {Boolean(node.properties?.description) && (
-                <div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Description</div>
-                  <div style={{ fontSize: 13, color: 'var(--text-primary)', marginTop: 2, lineHeight: 1.5 }}>
-                    {String(node.properties.description)}
-                  </div>
+                <div className="inspector-kv">
+                  <span>Description</span>
+                  <p>{String(node.properties.description)}</p>
                 </div>
+              )}
+              {!node.properties?.path && !node.properties?.reference && !node.properties?.description && (
+                <p style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>No additional metadata recorded.</p>
               )}
             </div>
 
-            {/* Connectivity Summary */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <div style={{ padding: 12, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>OUTGOING EDGES</div>
-                <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>{outgoing.length}</div>
+              <div className="inspector-stat">
+                <span>OUTGOING</span>
+                <strong>{outgoing.length}</strong>
               </div>
-              <div style={{ padding: 12, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 8 }}>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>INCOMING EDGES</div>
-                <div style={{ fontSize: 20, fontWeight: 600, color: 'var(--text-primary)', marginTop: 4 }}>{incoming.length}</div>
+              <div className="inspector-stat">
+                <span>INCOMING</span>
+                <strong>{incoming.length}</strong>
               </div>
             </div>
           </div>
         )}
 
-        {tab === 'properties' && (
-          <div>
-            {Object.keys(node.properties || {}).length === 0 ? (
-              <div style={{ color: 'var(--text-muted)', textAlign: 'center', padding: 30 }}>
-                No extra properties found.
+        {tab === 'source' && (
+          <div className="inspector-source-wrap">
+            {excerpt?.status === 'available' ? (
+              <section aria-label="Retained source">
+                <div className="inspector-source-path">
+                  <Icon name="file" size={14} />
+                  <code>
+                    {excerpt.path}:{excerpt.line_start}–{excerpt.line_end}
+                  </code>
+                </div>
+                <div className="inspector-code-block">
+                  {excerpt.text.split('\n').map((line, idx) => (
+                    <div key={idx} className="inspector-code-line">
+                      <span className="line-no">{excerpt.line_start + idx}</span>
+                      <code>{line || ' '}</code>
+                    </div>
+                  ))}
+                </div>
+                {excerpt.truncated && <p className="inspector-note">Source excerpt is truncated to configured bounds.</p>}
+              </section>
+            ) : sourceError === node.id ? (
+              <div className="inspector-unavailable">
+                <strong>Source unavailable</strong>
+                <p>No live source endpoint responded (static preview or unavailable snapshot).</p>
+              </div>
+            ) : excerpt ? (
+              <div className="inspector-unavailable">
+                <strong>Source unavailable</strong>
+                <p>Source code is not retained for this entity in the stored snapshot.</p>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {Object.entries(node.properties || {}).map(([key, val]) => (
-                  <div
-                    key={key}
-                    style={{
-                      padding: '10px 12px',
-                      background: 'var(--bg-surface)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 8,
-                    }}
-                  >
-                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                      {key}
-                    </div>
-                    <div style={{ fontSize: 12.5, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', marginTop: 2, wordBreak: 'break-all' }}>
-                      {typeof val === 'object' ? JSON.stringify(val) : String(val)}
-                    </div>
-                  </div>
+              <p role="status" style={{ color: 'var(--text-muted)' }}>
+                Loading source…
+              </p>
+            )}
+          </div>
+        )}
+
+        {tab === 'dependencies' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <div className="inspector-box-title">Outgoing ({outgoing.length})</div>
+              <div className="inspector-edge-list">
+                {outgoing.length ? outgoing.map((e) => renderEdgeButton(e, 'out')) : <p className="inspector-note">No outgoing edges.</p>}
+              </div>
+            </div>
+            <div>
+              <div className="inspector-box-title">Incoming ({incoming.length})</div>
+              <div className="inspector-edge-list">
+                {incoming.length ? incoming.map((e) => renderEdgeButton(e, 'in')) : <p className="inspector-note">No incoming edges.</p>}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'impact' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="inspector-note-banner">
+              <strong>What could be affected if I change this?</strong>
+              <p>Potential review candidates up to dependency depth 2 using real graph edges. Not a confirmed failure.</p>
+              {onImpact && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isImpactActive ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ marginTop: 8 }}
+                  onClick={onImpact}
+                >
+                  <Icon name="zap" size={13} />
+                  {isImpactActive ? 'Hide canvas highlight' : 'Highlight affected graph'}
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+              <div className="inspector-stat">
+                <span>TESTS</span>
+                <strong>{affectedTests.length}</strong>
+              </div>
+              <div className="inspector-stat">
+                <span>REQS</span>
+                <strong>{connectedReqs.length}</strong>
+              </div>
+              <div className="inspector-stat">
+                <span>DOCS</span>
+                <strong>{relatedDocs.length}</strong>
+              </div>
+            </div>
+
+            <div>
+              <div className="inspector-box-title">Direct dependencies — Depth 1 ({directImpact.length})</div>
+              <div className="inspector-edge-list">
+                {directImpact.length ? (
+                  directImpact.map((n) => (
+                    <button key={n.id} type="button" className="inspector-edge-row" onClick={() => onNodeClick(n.id)}>
+                      <span className="v2-dot" style={{ background: nodeColor(n.type) }} />
+                      <span className="inspector-edge-main">
+                        <strong>{n.name}</strong>
+                        <small>{formatTypeLabel(n.type)}</small>
+                      </span>
+                      <span className="evidence-pill candidate">depth 1</span>
+                    </button>
+                  ))
+                ) : (
+                  <p className="inspector-note">No direct dependencies in current view.</p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <div className="inspector-box-title">Indirect dependents — Depth 2 ({transitiveImpact.length})</div>
+              <div className="inspector-edge-list">
+                {transitiveImpact.slice(0, 20).map((n) => (
+                  <button key={n.id} type="button" className="inspector-edge-row" onClick={() => onNodeClick(n.id)}>
+                    <span className="v2-dot" style={{ background: nodeColor(n.type) }} />
+                    <span className="inspector-edge-main">
+                      <strong>{n.name}</strong>
+                      <small>{formatTypeLabel(n.type)}</small>
+                    </span>
+                    <span className="evidence-pill inferred">depth 2</span>
+                  </button>
                 ))}
+                {!transitiveImpact.length && <p className="inspector-note">No indirect depth-2 candidates.</p>}
+              </div>
+            </div>
+
+            {affectedTests.length > 0 && (
+              <div>
+                <div className="inspector-box-title">Potentially affected tests ({affectedTests.length})</div>
+                <div className="inspector-edge-list">
+                  {affectedTests.map((n) => (
+                    <button key={n.id} type="button" className="inspector-edge-row" onClick={() => onNodeClick(n.id)}>
+                      <span className="v2-dot" style={{ background: nodeColor(n.type) }} />
+                      <span className="inspector-edge-main">
+                        <strong>{n.name}</strong>
+                        <small>{formatTypeLabel(n.type)}</small>
+                      </span>
+                      <span className="evidence-pill verified">test</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
         )}
 
-        {tab === 'relationships' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Outgoing */}
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 }}>
-                Outgoing ({outgoing.length})
-              </div>
-              {outgoing.length === 0 ? (
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>None</div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {outgoing.map((e, idx) => {
-                    const targetNode = nodeMap.get(e.target);
-                    return (
-                      <button type="button"
-                        key={idx}
-                        onClick={() => onNodeClick(e.target)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          background: 'var(--bg-surface)',
-                          border: '1px solid var(--border-subtle)',
-                          borderRadius: 8,
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary-light)', background: 'var(--primary-dim)', padding: '2px 6px', borderRadius: 4 }}>
-                            {e.type}
-                          </span>
-                          <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>
-                            {targetNode ? targetNode.name : e.target}
-                          </span>
-                        </div>
-                        <span style={{ fontSize: 12, color: nodeColor(targetNode?.type || '') }}>
-                          {targetNode?.type} →
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+        {tab === 'evidence' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="inspector-card-box">
+              <div className="inspector-box-title">Relationship provenance</div>
+              <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                {outgoing.length + incoming.length === 0
+                  ? 'Unmapped: no relationships connect this entity in the current graph view.'
+                  : `${[...outgoing, ...incoming].filter((e) => relationshipStatus(e) === 'verified').length} verified · ${
+                      [...outgoing, ...incoming].filter((e) => relationshipStatus(e) === 'inferred').length
+                    } inferred · ${
+                      [...outgoing, ...incoming].filter((e) => relationshipStatus(e) === 'candidate').length
+                    } candidate`}
+              </p>
             </div>
-
-            {/* Incoming */}
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 8 }}>
-                Incoming ({incoming.length})
-              </div>
-              {incoming.length === 0 ? (
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>None</div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {incoming.map((e, idx) => {
-                    const sourceNode = nodeMap.get(e.source);
-                    return (
-                      <button type="button"
-                        key={idx}
-                        onClick={() => onNodeClick(e.source)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          background: 'var(--bg-surface)',
-                          border: '1px solid var(--border-subtle)',
-                          borderRadius: 8,
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--warning)', background: 'color-mix(in srgb, var(--warning) 15%, transparent)', padding: '2px 6px', borderRadius: 4 }}>
-                            {e.type}
-                          </span>
-                          <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>
-                            {sourceNode ? sourceNode.name : e.source}
-                          </span>
-                        </div>
-                        <span style={{ fontSize: 12, color: nodeColor(sourceNode?.type || '') }}>
-                          ← {sourceNode?.type}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+            <div className="inspector-edge-list">
+              {outgoing.map((e) => renderEdgeButton(e, 'out'))}
+              {incoming.map((e) => renderEdgeButton(e, 'in'))}
             </div>
           </div>
         )}

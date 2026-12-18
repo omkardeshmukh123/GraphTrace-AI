@@ -1,0 +1,31 @@
+{
+  "fixture": "sample_project",
+  "files": {
+    "authentication.md": 15,
+    "requirements.md": 32,
+    "architecture.md": 54,
+    "requirements.txt": 7,
+    "mappings.json": 34,
+    "README.md": 62,
+    "docker-compose.yml": 27,
+    "frontend/payment_service.js": 65,
+    "frontend/checkout_flow.js": 46,
+    "frontend/api_client.js": 56,
+    "frontend/package.json": 13,
+    "frontend/auth_context.js": 54,
+    "tests/test_user_repository.py": 30,
+    "tests/test_auth.py": 26,
+    "tests/test_inventory.py": 28,
+    "tests/test_orders.py": 24,
+    "src/auth_service.py": 46,
+    "src/api_gateway.py": 58,
+    "src/product_repository.py": 41,
+    "src/inventory_service.py": 49,
+    "src/controllers.py": 98,
+    "src/notification_service.py": 43,
+    "src/order_service.py": 48,
+    "src/payment_gateway.py": 73,
+    "src/audit_logger.py": 50,
+    "src/user_repository.py": 33
+  }
+}

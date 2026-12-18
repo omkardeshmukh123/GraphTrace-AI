@@ -1,257 +1,352 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
-import type { ProjectSummary } from '../api';
+import type { GraphNode, GraphView, ProjectSummary } from '../api';
+import { GraphTraceBrand } from '../components/GraphTraceBrand';
 import { Icon } from '../components/Icon';
+import HomeInteractiveSections from '../components/home/HomeInteractiveSections';
+import { nodeColor } from '../nodeColors';
+import './Home.css';
+
+interface HeroNodePos {
+  node: GraphNode;
+  x: number;
+  y: number;
+  r: number;
+  degree: number;
+}
+
+const NAV_SECTIONS = [
+  ['problem', 'Problem'],
+  ['pipeline', 'Pipeline'],
+  ['graph-demo', 'Graph'],
+  ['code-demo', 'Code'],
+  ['impact-demo', 'Impact'],
+  ['faq', 'FAQ'],
+] as const;
 
 export default function Home({ openUpload, projectRevision }: { openUpload: () => void; projectRevision: number }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [sampleGraph, setSampleGraph] = useState<GraphView | null>(null);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [transitioning, setTransitioning] = useState(false);
+  const [activeNav, setActiveNav] = useState<string>('');
+  const [scrollY, setScrollY] = useState(0);
+
+  const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [snowPaused, setSnowPaused] = useState(reduced);
+  const snowRef = useRef<HTMLCanvasElement>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
     let active = true;
     api.listProjects()
-      .then(result => {
-        if (active) setProjects(result);
+      .then((result) => {
+        if (!active) return;
+        setProjects(result);
+        const preferred = result.find((p) => p.id === 'ecommerce-platform') ?? result.find((p) => p.id === 'demo') ?? result[0];
+        if (preferred) {
+          void api.getGraph(preferred.id).then((g) => {
+            if (active) setSampleGraph(g);
+          }).catch(() => {});
+        }
       })
       .catch(() => {});
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [projectRevision]);
 
-  const sampleProjectId = projects.find(p => p.id === 'ecommerce-platform')?.id ?? projects.find(p => p.id === 'demo')?.id;
+  // Parallax + active section tracking
+  useEffect(() => {
+    const onScroll = () => setScrollY(window.scrollY);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) setActiveNav(e.target.id);
+        }
+      },
+      { threshold: 0.3 }
+    );
+    for (const [id] of NAV_SECTIONS) {
+      const el = document.getElementById(id);
+      if (el) obs.observe(el);
+    }
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      obs.disconnect();
+    };
+  }, []);
+
+  const sampleProject = projects.find((p) => p.id === 'ecommerce-platform') ?? projects.find((p) => p.id === 'demo') ?? projects[0];
+  const activeId = sampleProject?.id ?? 'ecommerce-platform';
+  const nodeCount = sampleProject?.node_count ?? 144;
+  const relCount = sampleProject?.relationship_count ?? 260;
+
+  // Curated interactive subset from real sample repository relationships
+  const heroGraph = useMemo(() => {
+    const nodes = sampleGraph?.nodes ?? [];
+    const rels = sampleGraph?.relationships ?? [];
+    if (!nodes.length) return { nodes: [] as HeroNodePos[], edges: [] as Array<{ from: HeroNodePos; to: HeroNodePos; type: string }> };
+
+    const degree = new Map<string, number>();
+    for (const r of rels) {
+      degree.set(r.source, (degree.get(r.source) ?? 0) + 1);
+      degree.set(r.target, (degree.get(r.target) ?? 0) + 1);
+    }
+
+    const pickByTypes = (types: string[], limit: number) =>
+      nodes
+        .filter((n) => types.includes(n.type))
+        .sort((a, b) => (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0))
+        .slice(0, limit);
+
+    const core = pickByTypes(['PROJECT', 'SYSTEM', 'SERVICE'], 2);
+    const modules = pickByTypes(['COMPONENT', 'FILE', 'CLASS'], 5);
+    const funcs = pickByTypes(['FUNCTION', 'METHOD'], 4);
+    const reqs = pickByTypes(['REQUIREMENT'], 3);
+    const testsDocs = pickByTypes(['TEST_CASE', 'TEST_FILE', 'DOCUMENT'], 3);
+
+    const chosenMap = new Map<string, GraphNode>();
+    for (const n of [...core, ...modules, ...funcs, ...reqs, ...testsDocs]) {
+      chosenMap.set(n.id, n);
+    }
+    const chosen = [...chosenMap.values()];
+    const cx = 360;
+    const cy = 270;
+
+    const positioned: HeroNodePos[] = chosen.map((node, idx) => {
+      if (idx === 0) {
+        return { node, x: cx, y: cy, r: 16, degree: degree.get(node.id) ?? 0 };
+      }
+      const ring = idx <= 6 ? 1 : 2;
+      const ringCount = ring === 1 ? Math.min(6, chosen.length - 1) : Math.max(1, chosen.length - 7);
+      const idxInRing = ring === 1 ? idx - 1 : idx - 7;
+      const angle = (idxInRing * 2 * Math.PI) / ringCount - Math.PI / 2 + (ring === 2 ? 0.25 : 0);
+      const rx = ring === 1 ? 158 : 268;
+      const ry = ring === 1 ? 118 : 198;
+      return {
+        node,
+        x: cx + rx * Math.cos(angle),
+        y: cy + ry * Math.sin(angle),
+        r: ring === 1 ? 10.5 : 8,
+        degree: degree.get(node.id) ?? 0,
+      };
+    });
+
+    const posMap = new Map(positioned.map((p) => [p.node.id, p]));
+    const edges = rels
+      .filter((r) => posMap.has(r.source) && posMap.has(r.target) && r.source !== r.target)
+      .slice(0, 26)
+      .map((r) => ({ from: posMap.get(r.source)!, to: posMap.get(r.target)!, type: r.type }));
+
+    if (edges.length < 4 && positioned.length > 1) {
+      for (let i = 1; i < positioned.length; i += 1) {
+        edges.push({ from: positioned[0], to: positioned[i], type: 'CONTAINS' });
+      }
+    }
+
+    return { nodes: positioned, edges };
+  }, [sampleGraph]);
+
+  const activeHeroId = hoveredNodeId ?? heroGraph.nodes[0]?.node.id ?? null;
+  const hoveredHero = heroGraph.nodes.find((p) => p.node.id === hoveredNodeId) ?? null;
+
+  const navigateWithTransition = (to: string) => {
+    if (reduced) {
+      navigate(to);
+      return;
+    }
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => void };
+    setTransitioning(true);
+    window.setTimeout(() => {
+      if (typeof doc.startViewTransition === 'function') {
+        doc.startViewTransition(() => navigate(to));
+      } else {
+        navigate(to);
+      }
+    }, 280);
+  };
+
+  // Subtle ambient snowfall canvas (pauses when offscreen or hidden)
+  useEffect(() => {
+    const canvas = snowRef.current;
+    if (!canvas || snowPaused) return;
+    const pen = canvas.getContext('2d');
+    if (!pen) return;
+
+    let raf = 0;
+    let tick = 0;
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      if (document.hidden || window.scrollY > window.innerHeight) return;
+      const w = canvas.clientWidth || window.innerWidth;
+      const h = canvas.clientHeight || window.innerHeight;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      pen.clearRect(0, 0, w, h);
+      pen.fillStyle = '#EDF5FA';
+      tick += 0.4;
+      for (let i = 1; i < 95; i += 1) {
+        pen.globalAlpha = 0.2 + (i % 5) * 0.1;
+        pen.beginPath();
+        const x = (w * 1.618 * i + tick * 0.25 + 16 * Math.sin(tick * 0.006 + i)) % w;
+        const y = (h * 0.75487 * i + tick * (0.38 + (i % 5) * 0.16)) % h;
+        pen.arc(x, y, 0.5 + (i % 4) * 0.3, 0, Math.PI * 2);
+        pen.fill();
+      }
+    };
+    draw();
+    return () => cancelAnimationFrame(raf);
+  }, [snowPaused]);
 
   return (
-    <div className="page-container projects-page concept-home">
-      {/* 1. Hero Section */}
-      <section className="gt-hero">
-        <div className="gt-hero-copy">
-          <div className="gt-kicker">SOFTWARE INTELLIGENCE, WITH EVIDENCE</div>
-          <h1>
-            Your system is a graph.
-            <span>Now you can see it.</span>
-          </h1>
-          <p>
-            GraphTrace connects requirements, code, tests, and documentation—then gives you a clear path from a question to the evidence in your project.
-          </p>
-          <div className="actions">
-            {sampleProjectId ? (
-              <button className="btn gt-btn-primary" onClick={() => navigate(`/projects/${sampleProjectId}/graph`)}>
-                Explore the sample project ↗
-              </button>
-            ) : (
-              <button className="btn gt-btn-primary" onClick={openUpload}>
-                <Icon name="upload" size={16} />Import project
-              </button>
+    <div className="home-product-page">
+      {/* STICKY SINGLE HOMEPAGE NAVIGATION BAR */}
+      <header className="alpine-bar">
+        <div className="alpine-bar-brand">
+          <GraphTraceBrand />
+        </div>
+        <nav className="alpine-section-nav" aria-label="Homepage sections">
+          {NAV_SECTIONS.map(([id, label]) => (
+            <a key={id} href={`#${id}`} className={activeNav === id ? 'active' : ''}>
+              {label}
+            </a>
+          ))}
+        </nav>
+        <button type="button" className="alpine-navbtn" onClick={() => navigateWithTransition('/projects')}>
+          View projects
+        </button>
+        <button type="button" className="alpine-launch" onClick={() => navigateWithTransition(`/projects/${activeId}`)}>
+          Open workspace <Icon name="arrowUpRight" size={15} />
+        </button>
+      </header>
+
+      {/* SECTION 01 — FULL-VIEWPORT HERO */}
+      <section className={`alpine-intro ${transitioning ? 'transitioning' : ''}`}>
+        <div
+          className="alpine-scenery"
+          style={{
+            backgroundImage: `url(${import.meta.env.BASE_URL}alpine-bg.png)`,
+            transform: reduced ? 'none' : `translateY(${Math.min(80, scrollY * 0.18)}px) scale(1.04)`,
+          }}
+        />
+        <div className="alpine-shade" />
+        <div className="alpine-frost" />
+        <canvas ref={snowRef} className="alpine-snow" aria-hidden="true" />
+
+        <div className="alpine-stage">
+          {/* LEFT ~42%: FROSTED GLASS INTRODUCTION */}
+          <div className="alpine-left-pane">
+            <div className="alpine-topic">SOFTWARE INTELLIGENCE</div>
+            <h1 className="alpine-title" aria-label="GraphTrace">
+              <span className="one">GRAPH</span>
+              <span className="two">TRACE</span>
+            </h1>
+            <div className="alpine-copy-block">
+              <h2>See how your software connects.</h2>
+              <p>
+                GraphTrace Studio transforms source code, requirements, tests and documentation into an interactive software knowledge graph.
+              </p>
+              <div className="alpine-story-actions">
+                <button
+                  type="button"
+                  className="alpine-enter"
+                  onClick={() => navigateWithTransition(`/projects/${activeId}/graph`)}
+                >
+                  <span>Explore sample project</span> <Icon name="arrowRight" size={16} />
+                </button>
+                <button type="button" className="alpine-secondary-cta" onClick={openUpload}>
+                  Upload repository
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* RIGHT ~58%: INTERACTIVE KNOWLEDGE GRAPH HERO */}
+          <div className="alpine-right-graph" aria-label="Interactive repository knowledge graph preview">
+            <svg className="alpine-hero-svg" viewBox="0 0 720 540" role="img" aria-label="Sample repository topology">
+              {heroGraph.edges.map((e, i) => {
+                const isActive = activeHeroId === e.from.node.id || activeHeroId === e.to.node.id;
+                return (
+                  <line
+                    key={`${e.from.node.id}-${e.to.node.id}-${i}`}
+                    x1={e.from.x}
+                    y1={e.from.y}
+                    x2={e.to.x}
+                    y2={e.to.y}
+                    className={`alpine-hero-edge ${isActive ? 'active' : ''}`}
+                  />
+                );
+              })}
+              {heroGraph.nodes.map((item) => {
+                const isActive = activeHeroId === item.node.id;
+                const fill = isActive ? '#FF9857' : nodeColor(item.node.type);
+                const shortLabel = item.node.name.includes(':') ? item.node.name.split(':')[0] : item.node.name;
+                return (
+                  <g
+                    key={item.node.id}
+                    className="alpine-hero-node"
+                    onMouseEnter={() => setHoveredNodeId(item.node.id)}
+                    onMouseLeave={() => setHoveredNodeId(null)}
+                    onClick={() => navigateWithTransition(`/projects/${activeId}/graph?nodeId=${encodeURIComponent(item.node.id)}`)}
+                  >
+                    {isActive && (
+                      <circle cx={item.x} cy={item.y} r={item.r + 7} fill="none" stroke="rgba(255, 152, 87, 0.45)" strokeWidth="1.5" />
+                    )}
+                    <circle
+                      cx={item.x}
+                      cy={item.y}
+                      r={item.r}
+                      fill={fill}
+                      stroke="#EDF5FA"
+                      strokeOpacity={isActive ? 0.95 : 0.45}
+                      strokeWidth={isActive ? 2 : 1}
+                    />
+                    <text
+                      x={item.x}
+                      y={item.y + item.r + 15}
+                      textAnchor="middle"
+                      fill={isActive ? '#EDF5FA' : '#B9D0E3'}
+                      fontSize="11.5"
+                      fontFamily="var(--font-mono)"
+                    >
+                      {shortLabel.length > 22 ? `${shortLabel.slice(0, 21)}…` : shortLabel}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+
+            {hoveredHero && (
+              <div className="alpine-hero-tooltip" role="status">
+                <small>{hoveredHero.node.type}</small>
+                <strong>{hoveredHero.node.name}</strong> · {hoveredHero.degree} connections (click to inspect)
+              </div>
             )}
-            <button className="btn btn-secondary" onClick={() => navigate('/projects')}>
-              <Icon name="projects" size={16} />View projects
-            </button>
-            <a className="btn btn-ghost" href="#method">See how it works</a>
-          </div>
-          <div className="gt-proofline">
-            <span><b>01</b> Map artifacts</span>
-            <span><b>02</b> Follow relationships</span>
-            <span><b>03</b> Verify evidence</span>
           </div>
         </div>
 
-        <div className="gt-hero-visual">
-          <div className="gt-product-frame">
-            <div className="gt-framebar">
-              <div className="gt-dots" aria-hidden="true">
-                <i /><i /><i />
-                <span>GRAPHTRACE / AUTH SERVICE</span>
-              </div>
-              <span>SAMPLE GRAPH · 126 NODES</span>
-            </div>
-
-            <div className="gt-hero-app">
-              <div className="gt-mini-rail" aria-hidden="true">
-                <div className="gt-mini-brand">G</div>
-                <span className="gt-rail-icon">⌂</span>
-                <span className="gt-rail-icon active">◉</span>
-                <span className="gt-rail-icon">⤳</span>
-                <span className="gt-rail-icon">⌁</span>
-                <span className="gt-rail-icon">✳</span>
-              </div>
-
-              <div className="gt-hero-map">
-                <div className="gt-map-top">
-                  <span>TRACE PATH / REQ-014</span>
-                  <span className="gt-ready">● GRAPH READY</span>
-                </div>
-                <div className="gt-map-canvas">
-                  <svg viewBox="0 0 570 270" aria-label="Sample requirement trace graph">
-                    <defs>
-                      <marker id="gt-arrow-hot" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#58a6ff" />
-                      </marker>
-                      <marker id="gt-arrow-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6e7681" />
-                      </marker>
-                    </defs>
-
-                    <path d="M 116 92 C 150 92, 165 72, 198 72" fill="none" stroke="#58a6ff" strokeWidth="1.8" markerEnd="url(#gt-arrow-hot)" />
-                    <path d="M 294 72 C 330 72, 342 122, 376 122" fill="none" stroke="#58a6ff" strokeWidth="1.8" markerEnd="url(#gt-arrow-hot)" />
-                    <path d="M 468 122 C 492 122, 496 68, 480 56" fill="none" stroke="#58a6ff" strokeWidth="1.6" markerEnd="url(#gt-arrow-hot)" />
-                    <path d="M 246 96 C 246 138, 222 168, 196 186" fill="none" stroke="#d29922" strokeWidth="1.3" strokeDasharray="4 4" />
-                    <path d="M 294 84 C 335 128, 348 188, 376 196" fill="none" stroke="#6e7681" strokeWidth="1.2" markerEnd="url(#gt-arrow-dim)" />
-                    <path d="M 422 146 C 422 162, 422 168, 422 176" fill="none" stroke="#6e7681" strokeWidth="1.2" markerEnd="url(#gt-arrow-dim)" />
-
-                    <g transform="translate(22,68)">
-                      <rect width="94" height="48" rx="6" fill="#172332" stroke="#6485b1" />
-                      <text x="10" y="21" fill="#e6edf3" fontSize="9.5" fontFamily="var(--font-mono)" fontWeight="600">REQ-014</text>
-                      <text x="10" y="36" fill="#58a6ff" fontSize="7.5" fontFamily="var(--font-mono)">REQUIREMENT</text>
-                    </g>
-
-                    <g transform="translate(198,48)">
-                      <rect width="98" height="48" rx="6" fill="#1d2a23" stroke="#5ea889" />
-                      <text x="10" y="21" fill="#e6edf3" fontSize="9.5" fontFamily="var(--font-mono)" fontWeight="600">ResetController</text>
-                      <text x="10" y="36" fill="#3fb950" fontSize="7.5" fontFamily="var(--font-mono)">API ENDPOINT</text>
-                    </g>
-
-                    <g transform="translate(376,98)">
-                      <rect width="98" height="48" rx="6" fill="#172332" stroke="#58a6ff" strokeWidth="1.8" />
-                      <text x="10" y="21" fill="#e6edf3" fontSize="9.5" fontFamily="var(--font-mono)" fontWeight="600">TokenService</text>
-                      <text x="10" y="36" fill="#58a6ff" fontSize="7.5" fontFamily="var(--font-mono)">FUNCTION</text>
-                    </g>
-
-                    <g transform="translate(454,18)">
-                      <rect width="96" height="44" rx="6" fill="#2b2419" stroke="#a38350" />
-                      <text x="10" y="20" fill="#e6edf3" fontSize="9.5" fontFamily="var(--font-mono)" fontWeight="600">test_expiry</text>
-                      <text x="10" y="34" fill="#d29922" fontSize="7.5" fontFamily="var(--font-mono)">TEST</text>
-                    </g>
-
-                    <g transform="translate(114,186)">
-                      <rect width="94" height="46" rx="6" fill="#292132" stroke="#9271a8" />
-                      <text x="10" y="20" fill="#e6edf3" fontSize="9.5" fontFamily="var(--font-mono)" fontWeight="600">Auth Guide</text>
-                      <text x="10" y="35" fill="#bc8cff" fontSize="7.5" fontFamily="var(--font-mono)">DOCUMENT</text>
-                    </g>
-
-                    <g transform="translate(376,176)">
-                      <rect width="98" height="46" rx="6" fill="#161b22" stroke="#6e7681" />
-                      <text x="10" y="20" fill="#e6edf3" fontSize="9.5" fontFamily="var(--font-mono)" fontWeight="600">TokenStore</text>
-                      <text x="10" y="35" fill="#8b949e" fontSize="7.5" fontFamily="var(--font-mono)">CLASS</text>
-                    </g>
-                  </svg>
-                  <div className="gt-map-caption">SELECTED PATH · 3 HOPS · 1 LINK NEEDS REVIEW</div>
-                </div>
-              </div>
-
-              <aside className="gt-mini-inspector">
-                <div className="gt-insp-kicker">SELECTED ENTITY / FUNCTION</div>
-                <strong>TokenService</strong>
-                <code>src/auth/token_service.py · lines 42–58</code>
-                <span className="gt-status-pill">● CANDIDATE LINK</span>
-                <div className="gt-insp-block">
-                  <span>CONNECTED EVIDENCE</span>
-                  <p><b>IMPLEMENTS</b> REQ-014 · Reset token expiry</p>
-                  <p><b>TESTED BY</b> test_expiry · line 88</p>
-                </div>
-                <div className="gt-insp-block">
-                  <span>RELATIONSHIP BASIS</span>
-                  <p>Static call + matching token flow</p>
-                </div>
-              </aside>
-            </div>
-          </div>
-
-          <div className="gt-signal">
-            <b>PATH FOUND</b>
-            <span>REQ → FUNCTION → TEST</span>
-          </div>
-
-          <div className="gt-hero-caption">
-            <span>Trace a requirement across your project</span>
-            <span>Every line leads somewhere ↗</span>
-          </div>
+        <div className="alpine-base">
+          <span>{(sampleProject?.name ?? 'CLOUDSCALE').toUpperCase()} &nbsp; / &nbsp; {nodeCount} ENTITIES · {relCount} LINKS</span>
+          <a href="#problem" className="alpine-scroll-cue">Scroll to explore ↓</a>
+          <button type="button" onClick={() => setSnowPaused((p) => !p)}>
+            <Icon name={snowPaused ? 'play' : 'pause'} size={13} /> {snowPaused ? 'Resume snow' : 'Pause snow'}
+          </button>
         </div>
       </section>
 
-      {/* 2. 4-Column Value-Prop Metrics Band */}
-      <section className="gt-metrics-band" aria-label="Platform pillars">
-        <div>
-          <strong>One connected model</strong>
-          <span>REQUIREMENTS · CODE · TESTS · DOCS</span>
-        </div>
-        <div>
-          <strong>Evidence first</strong>
-          <span>PATHS AND SOURCE LOCATIONS</span>
-        </div>
-        <div>
-          <strong>Graph powered</strong>
-          <span>EXPLORE BEYOND FILE BOUNDARIES</span>
-        </div>
-        <div>
-          <strong>Honest by design</strong>
-          <span>INFERRED LINKS NEED REVIEW</span>
-        </div>
-      </section>
-
-      {/* 3. How It Works Bento Section */}
-      <section id="method" className="gt-section">
-        <div className="gt-section-top">
-          <div>
-            <div className="gt-kicker">A CLEARER WAY TO UNDERSTAND SOFTWARE</div>
-            <h2>From scattered artifacts to a traceable system.</h2>
-          </div>
-          <p>
-            Start with the repository. GraphTrace maps the relationships across it, so teams can investigate a requirement or change without losing the path back to source.
-          </p>
-        </div>
-
-        <div className="gt-story-grid">
-          <article className="gt-story-card">
-            <div className="gt-card-meta">
-              <span>LIVE PRODUCT FLOW / 01</span>
-              <span>REQUIREMENT TRACE</span>
-            </div>
-            <h3>Follow one requirement. See the whole story.</h3>
-            <p>
-              Move from the original requirement through the implementation and its tests. Inspect each relationship and the source location behind it.
-            </p>
-            <div className="gt-trace-strip">
-              <span className="gt-chip req">REQ-014</span>
-              <i>→</i>
-              <span className="gt-chip">ResetController</span>
-              <i>→</i>
-              <span className="gt-chip">TokenService</span>
-              <i>→</i>
-              <span className="gt-chip test">test_expiry</span>
-            </div>
-          </article>
-
-          <div className="gt-side-stack">
-            <article className="gt-mini-card">
-              <div className="gt-card-meta">
-                <span>CHANGE REVIEW / 02</span>
-                <span>↗</span>
-              </div>
-              <h3>See what may be connected.</h3>
-              <p>
-                Use graph paths to find components worth reviewing after a change. Distinguish direct links from inferred candidates.
-              </p>
-            </article>
-
-            <article className="gt-mini-card">
-              <div className="gt-card-meta">
-                <span>ASK WITH CONTEXT / 03</span>
-                <span>⌘</span>
-              </div>
-              <h3>Ask a project question. Inspect the answer.</h3>
-              <p>
-                Retrieve relevant graph evidence, then show the paths and source references used to form an explanation.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. Product Principle Banner */}
-      <section id="why" className="gt-principle">
-        <p>“The graph is the source of project context. The AI helps explain what the graph and source can support.”</p>
-        <span>GRAPHTRACE PRODUCT PRINCIPLE</span>
-      </section>
+      {/* SECTIONS 02–11 */}
+      <HomeInteractiveSections
+        activeId={activeId}
+        sampleProject={sampleProject}
+        sampleGraph={sampleGraph}
+        openUpload={openUpload}
+        onNavigateWithTransition={navigateWithTransition}
+      />
     </div>
   );
 }

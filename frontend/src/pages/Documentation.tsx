@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { AlpinePageHeader } from '../components/ui/PagePrimitives';
 import { api } from '../api';
 import type { GraphNode } from '../api';
 import './Tests.css';
@@ -90,11 +91,12 @@ function DocumentCatalog({ projectId }: { projectId: string }) {
   const pageOffset = report?.offset ?? offset;
 
   return <section className="page-container test-page docs-page">
-    <header className="page-header">
-      <div><h1 className="page-title">Documentation</h1>
-        <p className="page-subtitle">Find documentation and trace confirmed references to requirements and code.</p></div>
-      <Link className="btn btn-secondary" to={'/projects/' + projectId + '/graph'}>Open graph</Link>
-    </header>
+    <AlpinePageHeader
+      kicker="KNOWLEDGE BASE"
+      title="Documentation"
+      subtitle="Find documentation and trace confirmed references to requirements and code."
+      actions={<Link className="btn btn-secondary btn-sm" to={'/projects/' + projectId + '/graph'}>Open graph</Link>}
+    />
     <div className="test-workspace docs-workspace">
       <section className="glass-card test-list-panel docs-catalog" aria-label="Document sections">
         <div className="test-filters docs-modes" role="group" aria-label="Search mode">

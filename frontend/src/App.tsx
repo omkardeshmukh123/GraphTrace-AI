@@ -9,6 +9,8 @@ import './index.css';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Architecture = lazy(() => import('./pages/Architecture'));
 const GraphExplorer = lazy(() => import('./pages/GraphExplorer'));
+const CodeEditor = lazy(() => import('./pages/CodeEditor'));
+const ChangeImpact = lazy(() => import('./pages/ChangeImpact'));
 const Traceability = lazy(() => import('./pages/Traceability'));
 const Dependencies = lazy(() => import('./pages/Dependencies'));
 const AskAI = lazy(() => import('./pages/AskAI'));
@@ -37,6 +39,8 @@ function ProjectRoutes({ openUpload, projectRevision }: { openUpload: () => void
         <Route path="/projects/:projectId" element={<Dashboard />} />
         <Route path="/projects/:projectId/architecture" element={<Architecture />} />
         <Route path="/projects/:projectId/graph" element={<GraphExplorer />} />
+        <Route path="/projects/:projectId/editor" element={<CodeEditor />} />
+        <Route path="/projects/:projectId/change-impact" element={<ChangeImpact />} />
         <Route path="/projects/:projectId/traceability" element={<Traceability />} />
         <Route path="/projects/:projectId/dependencies" element={<Dependencies />} />
         <Route path="/projects/:projectId/ask" element={<AskAI />} />

@@ -1,0 +1,302 @@
+import type { GraphEdge, GraphNode, GraphView } from './api';
+
+function isInferred(edge: GraphEdge): boolean {
+  const props = edge.properties ?? {};
+  if (props.inferred === true) return true;
+  if (typeof props.confidence === 'number' && props.confidence < 1) return true;
+  return /inferred|may_/i.test(edge.type);
+}
+
+export type ImpactStatus = 'verified' | 'inferred' | 'candidate';
+
+export interface ImpactStep {
+  fromId: string;
+  toId: string;
+  edgeType: string;
+  status: ImpactStatus;
+}
+
+export interface ImpactedEntity {
+  node: GraphNode;
+  depth: number;
+  seedId: string;
+  seedName: string;
+  path: ImpactStep[];
+  reason: string;
+  status: ImpactStatus;
+}
+
+export interface TestRecommendation {
+  testNode: GraphNode;
+  testFile: string;
+  relatedEntityName: string;
+  distance: number;
+  relationship: string;
+  reason: string;
+  direct: boolean;
+}
+
+export interface ImpactAnalysisResult {
+  seedIds: string[];
+  maxDepth: number;
+  limit: number;
+  truncated: boolean;
+  directDependents: ImpactedEntity[];
+  transitiveDependents: ImpactedEntity[];
+  affectedTests: TestRecommendation[];
+  connectedRequirements: ImpactedEntity[];
+  relatedDocs: ImpactedEntity[];
+  allImpactedIds: Set<string>;
+}
+
+export interface GraphDiffResult {
+  addedNodes: GraphNode[];
+  removedNodes: GraphNode[];
+  modifiedNodes: GraphNode[];
+  addedEdges: GraphEdge[];
+  removedEdges: GraphEdge[];
+  changedRequirements: GraphNode[];
+  changedTests: GraphNode[];
+}
+
+function edgeStatus(edge: GraphEdge): ImpactStatus {
+  const props = edge.properties ?? {};
+  if (props.manually_verified === true || props.verified === true) return 'verified';
+  if (isInferred(edge)) return 'inferred';
+  if (typeof props.confidence === 'number' && props.confidence < 0.9) return 'candidate';
+  return 'verified';
+}
+
+// Determine dependent propagation: if A depends on B (A -> CALLS/IMPORTS/TESTS/IMPLEMENTS -> B),
+// then changing B affects A. Also for CONTAINS/DEFINES (parent -> child), parent/child context links.
+function buildDependentAdjacency(edges: GraphEdge[]): Map<string, { targetId: string; edge: GraphEdge; label: string }[]> {
+  const adj = new Map<string, { targetId: string; edge: GraphEdge; label: string }[]>();
+  const push = (from: string, to: string, edge: GraphEdge, label: string) => {
+    const list = adj.get(from) ?? [];
+    list.push({ targetId: to, edge, label });
+    adj.set(from, list);
+  };
+
+  for (const e of edges) {
+    const s = e.source;
+    const t = e.target;
+    if (s === t) continue;
+    const typeUpper = e.type.toUpperCase();
+
+    if (typeUpper === 'CONTAINS' || typeUpper === 'DEFINES') {
+      // Child change impacts parent file/module, and parent file change impacts child symbols
+      push(t, s, e, `contained in`);
+      push(s, t, e, `contains`);
+    } else {
+      // s depends on t (e.g. s CALLS t, s IMPORTS t, s TESTS t, s IMPLEMENTS t) => change in t affects s
+      push(t, s, e, e.type);
+    }
+  }
+  return adj;
+}
+
+export function analyzeImpact(
+  seedIds: string[],
+  allNodes: GraphNode[],
+  allEdges: GraphEdge[],
+  maxDepth = 3,
+  limit = 200
+): ImpactAnalysisResult {
+  const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const validSeeds = seedIds.filter((id) => nodeMap.has(id));
+  const adj = buildDependentAdjacency(allEdges);
+
+  const visited = new Set<string>(validSeeds);
+  const queue: { id: string; depth: number; seedId: string; path: ImpactStep[] }[] = validSeeds.map((id) => ({
+    id,
+    depth: 0,
+    seedId: id,
+    path: [],
+  }));
+
+  const impacted: ImpactedEntity[] = [];
+  let truncated = false;
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.depth >= maxDepth) continue;
+
+    for (const next of adj.get(cur.id) ?? []) {
+      if (visited.has(next.targetId)) continue;
+      const targetNode = nodeMap.get(next.targetId);
+      if (!targetNode) continue;
+
+      if (impacted.length >= limit) {
+        truncated = true;
+        break;
+      }
+
+      visited.add(next.targetId);
+      const stepStatus = edgeStatus(next.edge);
+      const nextPath: ImpactStep[] = [
+        ...cur.path,
+        { fromId: cur.id, toId: next.targetId, edgeType: next.edge.type, status: stepStatus },
+      ];
+      const nextDepth = cur.depth + 1;
+      const seedNode = nodeMap.get(cur.seedId);
+      const prevNode = nodeMap.get(cur.id);
+
+      const overallStatus: ImpactStatus = nextPath.some((s) => s.status === 'inferred')
+        ? 'inferred'
+        : nextPath.some((s) => s.status === 'candidate')
+          ? 'candidate'
+          : 'verified';
+
+      const reason =
+        next.label === 'contained in'
+          ? `${targetNode.name} contains ${prevNode?.name ?? cur.id}`
+          : next.label === 'contains'
+            ? `${targetNode.name} is defined inside ${prevNode?.name ?? cur.id}`
+            : `${targetNode.name} ${next.edge.type.toLowerCase().replaceAll('_', ' ')} ${prevNode?.name ?? cur.id}`;
+
+      const entry: ImpactedEntity = {
+        node: targetNode,
+        depth: nextDepth,
+        seedId: cur.seedId,
+        seedName: seedNode?.name ?? cur.seedId,
+        path: nextPath,
+        reason,
+        status: overallStatus,
+      };
+      impacted.push(entry);
+      queue.push({ id: next.targetId, depth: nextDepth, seedId: cur.seedId, path: nextPath });
+    }
+    if (truncated) break;
+  }
+
+  const directDependents = impacted.filter((i) => i.depth === 1);
+  const transitiveDependents = impacted.filter((i) => i.depth >= 2);
+  const connectedRequirements = impacted.filter((i) => i.node.type === 'REQUIREMENT');
+  const relatedDocs = impacted.filter((i) => i.node.type === 'DOCUMENT' || i.node.type === 'SECTION');
+
+  const affectedTests: TestRecommendation[] = impacted
+    .filter((i) => i.node.type.startsWith('TEST_'))
+    .map((i) => ({
+      testNode: i.node,
+      testFile: String(i.node.properties?.path ?? 'Unknown test file'),
+      relatedEntityName: i.seedName,
+      distance: i.depth,
+      relationship: i.path[i.path.length - 1]?.edgeType ?? 'TESTS',
+      reason: i.reason,
+      direct: i.depth === 1,
+    }));
+
+  return {
+    seedIds: validSeeds,
+    maxDepth,
+    limit,
+    truncated,
+    directDependents,
+    transitiveDependents,
+    affectedTests,
+    connectedRequirements,
+    relatedDocs,
+    allImpactedIds: visited,
+  };
+}
+
+export function diffGraphs(before: GraphView, after: GraphView): GraphDiffResult {
+  const beforeMap = new Map(before.nodes.map((n) => [n.id, n]));
+  const afterMap = new Map(after.nodes.map((n) => [n.id, n]));
+
+  const addedNodes = after.nodes.filter((n) => !beforeMap.has(n.id));
+  const removedNodes = before.nodes.filter((n) => !afterMap.has(n.id));
+  const modifiedNodes = after.nodes.filter((n) => {
+    const prev = beforeMap.get(n.id);
+    if (!prev) return false;
+    return prev.name !== n.name || JSON.stringify(prev.properties) !== JSON.stringify(n.properties);
+  });
+
+  const edgeKey = (e: GraphEdge) => `${e.source}|${e.target}|${e.type}`;
+  const beforeEdges = new Set(before.relationships.map(edgeKey));
+  const afterEdges = new Set(after.relationships.map(edgeKey));
+
+  const addedEdges = after.relationships.filter((e) => !beforeEdges.has(edgeKey(e)));
+  const removedEdges = before.relationships.filter((e) => !afterEdges.has(edgeKey(e)));
+
+  const changedRequirements = [...addedNodes, ...removedNodes, ...modifiedNodes].filter(
+    (n) => n.type === 'REQUIREMENT'
+  );
+  const changedTests = [...addedNodes, ...removedNodes, ...modifiedNodes].filter((n) =>
+    n.type.startsWith('TEST_')
+  );
+
+  return {
+    addedNodes,
+    removedNodes,
+    modifiedNodes,
+    addedEdges,
+    removedEdges,
+    changedRequirements,
+    changedTests,
+  };
+}
+
+export function buildImpactReportJson(
+  projectId: string,
+  projectName: string,
+  mode: string,
+  modifiedFiles: string[],
+  result: ImpactAnalysisResult
+) {
+  return {
+    report_type: 'graphtrace_change_impact',
+    generated_at: new Date().toISOString(),
+    project: { id: projectId, name: projectName },
+    analysis_mode: mode,
+    depth_limit: result.maxDepth,
+    truncated: result.truncated,
+    modified_files: modifiedFiles,
+    seed_entities: result.seedIds,
+    summary: {
+      direct_dependents: result.directDependents.length,
+      transitive_dependents: result.transitiveDependents.length,
+      affected_tests: result.affectedTests.length,
+      connected_requirements: result.connectedRequirements.length,
+      related_docs: result.relatedDocs.length,
+    },
+    direct_impact: result.directDependents.map((d) => ({
+      id: d.node.id,
+      name: d.node.name,
+      type: d.node.type,
+      distance: d.depth,
+      status: d.status,
+      reason: d.reason,
+      path: d.path,
+    })),
+    indirect_impact: result.transitiveDependents.map((d) => ({
+      id: d.node.id,
+      name: d.node.name,
+      type: d.node.type,
+      distance: d.depth,
+      status: d.status,
+      reason: d.reason,
+      path: d.path,
+    })),
+    recommended_tests: result.affectedTests.map((t) => ({
+      id: t.testNode.id,
+      name: t.testNode.name,
+      file: t.testFile,
+      distance: t.distance,
+      relationship: t.relationship,
+      reason: t.reason,
+    })),
+    connected_requirements: result.connectedRequirements.map((r) => ({
+      id: r.node.id,
+      name: r.node.name,
+      distance: r.depth,
+      status: r.status,
+      reason: r.reason,
+    })),
+    limitations: [
+      'Potential impact represents graph-based review candidates, not confirmed runtime failures.',
+      'Draft edits use baseline graph relationships unless re-parsed by the backend analyzer.',
+      ...(result.truncated ? [`Results truncated at configured limit (${result.limit} entities).`] : []),
+    ],
+  };
+}

@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { AlpinePageHeader } from '../components/ui/PagePrimitives';
 import { api } from '../api';
 import type { GraphEdge, GraphNode } from '../api';
 import './Tests.css';
@@ -117,13 +118,12 @@ function ProjectTests({ projectId }: { projectId: string }) {
 
   return (
     <section className="page-container test-page">
-      <header className="page-header">
-        <div>
-          <h1 className="page-title">Tests</h1>
-          <p className="page-subtitle">Browse pytest definitions and trace their static references to code.</p>
-        </div>
-        <Link className="btn btn-secondary" to={`/projects/${projectId}/graph`}>Open graph</Link>
-      </header>
+      <AlpinePageHeader
+        kicker="VERIFICATION SUITE"
+        title="Tests"
+        subtitle="Browse pytest definitions and trace their static references to code."
+        actions={<Link className="btn btn-secondary btn-sm" to={`/projects/${projectId}/graph`}>Open graph</Link>}
+      />
 
       {loadError && <div className="test-panel" role="alert">
         <p>Could not load tests. {loadError}</p>

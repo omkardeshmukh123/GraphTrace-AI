@@ -1,10 +1,14 @@
 import { Icon } from './Icon';
-import { sections } from '../navigation';
+import { intelligenceSections, sections, workspaceSections } from '../navigation';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import type { ProjectSummary } from '../api';
 import UploadModal from './UploadModal';
+import CommandPalette from './CommandPalette';
+import { GraphTraceBrand } from './GraphTraceBrand';
+import { THEME_LIST, useTheme } from '../themeStore';
+import type { ThemeId } from '../themeStore';
 
 export default function AppShell({ children }: {
   children: (openUpload: () => void, projectRevision: number) => React.ReactNode;
@@ -19,8 +23,20 @@ export default function AppShell({ children }: {
   const [health, setHealth] = useState<{ status: string; store: string } | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
   const [projectRevision, setProjectRevision] = useState(0);
   const openUpload = () => setShowUploadModal(true);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth({ status: 'offline', store: 'none' }));
@@ -40,15 +56,19 @@ export default function AppShell({ children }: {
     }
   }
 
-  const [compact, setCompact] = useState(false);
+  const [compactOverride, setCompactOverride] = useState<boolean | null>(null);
+  const compact = compactOverride ?? location.pathname.endsWith('/editor');
   const [mobile, setMobile] = useState(false);
+  const [themeId, setThemeId] = useTheme();
   const project = projects.find(item => item.id === currentProjectId);
   const base = '/projects/' + currentProjectId;
   const section = sections.find(([, , path]) => location.pathname === base + path);
-  const brand = <Link onClick={() => setMobile(false)} className="brand" to="/" aria-label="GraphTrace Studio projects">
-    <img src={`${import.meta.env.BASE_URL}studio.svg`} width="32" height="32" alt="" />
-    <span>GraphTrace <em>Studio</em></span>
-  </Link>;
+  const isLanding = location.pathname === '/';
+  const brand = (
+    <Link onClick={() => setMobile(false)} className="brand" to="/" aria-label="GraphTrace Studio home">
+      <GraphTraceBrand compact={Boolean(currentProjectId && compact)} />
+    </Link>
+  );
   const closeMenu = () => setMobile(false);
   useEffect(() => {
     if (!mobile) return;
@@ -69,6 +89,22 @@ export default function AppShell({ children }: {
     };
   }, [mobile]);
 
+  if (isLanding) {
+    return (
+      <div className="app-shell landing-shell">
+        <main className="main-content">{children(openUpload, projectRevision)}</main>
+        <UploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onSuccess={handleUploadSuccess} />
+        <CommandPalette
+          open={showPalette}
+          onClose={() => setShowPalette(false)}
+          currentProjectId={currentProjectId}
+          projects={projects}
+          onOpenUpload={openUpload}
+        />
+      </div>
+    );
+  }
+
   return <div className={['app-shell', currentProjectId ? 'workspace' : 'library',
     compact ? 'compact' : '', mobile ? 'menu-open' : ''].join(' ')}>
     {currentProjectId && <>
@@ -77,14 +113,21 @@ export default function AppShell({ children }: {
         {brand}
         <nav aria-label="Project navigation">
           <Link to="/projects" title="All projects" onClick={closeMenu}><Icon name="projects" /><span>All projects</span></Link>
-          {sections.map(([icon, title, path]) =>
+          <div className="rail-group-label"><span>WORKSPACE</span></div>
+          {workspaceSections.map(([icon, title, path]) =>
+            <Link key={icon} to={base + path} aria-label={title} title={title} onClick={closeMenu}
+              aria-current={section?.[0] === icon ? 'page' : undefined}>
+              <Icon name={icon} /><span>{title}</span>
+            </Link>)}
+          <div className="rail-group-label"><span>INTELLIGENCE</span></div>
+          {intelligenceSections.map(([icon, title, path]) =>
             <Link key={icon} to={base + path} aria-label={title} title={title} onClick={closeMenu}
               aria-current={section?.[0] === icon ? 'page' : undefined}>
               <Icon name={icon} /><span>{title}</span>
             </Link>)}
         </nav>
         <button className="rail-toggle" aria-expanded={!compact} title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-          onClick={() => setCompact(value => !value)}><Icon name="panel" /><span>Collapse sidebar</span></button>
+          onClick={() => setCompactOverride(!compact)}><Icon name="panel" /><span>Collapse sidebar</span></button>
         <button className="menu-close" onClick={closeMenu}><Icon name="close" />Close navigation</button>
       </aside>
     </>}
@@ -106,20 +149,47 @@ export default function AppShell({ children }: {
         {section && <span className="crumb"><Icon name="next" size={14} />{section[1]}</span>}
       </> : <>
         {brand}
-        <nav aria-label="Primary navigation" style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 12 }}>
-          <Link to="/" className={`btn btn-sm ${location.pathname === '/' ? 'btn-secondary' : 'btn-ghost'}`}>Home</Link>
-          <Link to="/projects" className={`btn btn-sm ${location.pathname === '/projects' ? 'btn-secondary' : 'btn-ghost'}`}>Projects</Link>
-        </nav>
+        <span className="crumb"><Icon name="next" size={14} />Projects</span>
       </>}
       <span className="topbar-spacer" />
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm cmd-trigger"
+        onClick={() => setShowPalette(true)}
+        aria-label="Open command palette"
+        title="Search everything (Cmd+K / Ctrl+K)"
+      >
+        <Icon name="search" size={14} />
+        <span className="cmd-trigger-text">Search</span>
+        <kbd>⌘K</kbd>
+      </button>
+      <label className="theme-picker" title="Select color theme">
+        <span className="theme-dot" />
+        <select
+          aria-label="Theme selector"
+          value={themeId}
+          onChange={event => setThemeId(event.target.value as ThemeId)}
+        >
+          {THEME_LIST.map(t => (
+            <option key={t.id} value={t.id}>{t.label}</option>
+          ))}
+        </select>
+      </label>
       {health && <span className="engine-status" data-offline={health.status === 'offline'}>
         {health.status === 'offline' ? 'Backend offline' : health.store === 'neo4j' ? 'Neo4j storage' : 'Local storage'}
       </span>}
-      <button className="btn btn-primary import-action" onClick={openUpload}>
-        <Icon name="plus" size={16} />Upload Project
+      <button className="btn btn-primary import-action" onClick={openUpload} aria-label="Upload Project">
+        <Icon name="plus" size={16} /><span className="import-label">Upload Project</span>
       </button>
     </header>
-    <main className="main-content" inert={mobile || showUploadModal}>{children(openUpload, projectRevision)}</main>
+    <main key={location.pathname} className="main-content page-enter" inert={mobile || showUploadModal}>{children(openUpload, projectRevision)}</main>
     <UploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onSuccess={handleUploadSuccess} />
+    <CommandPalette
+      open={showPalette}
+      onClose={() => setShowPalette(false)}
+      currentProjectId={currentProjectId}
+      projects={projects}
+      onOpenUpload={openUpload}
+    />
   </div>;
 }
