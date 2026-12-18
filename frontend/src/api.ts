@@ -34,15 +34,29 @@ function receive(entry: CachedRead, signal?: AbortSignal | null) {
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
-    ...init,
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`);
+  const isBrowser = typeof window !== 'undefined';
+  const isGet = !init?.method || init.method === 'GET';
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      headers: { 'Content-Type': 'application/json', ...init?.headers },
+      ...init,
+    });
+    if (!res.ok) {
+      if (isBrowser && isGet && (res.status === 404 || res.status === 502)) {
+        const fallback = await handleStaticFallback(path).catch(() => null);
+        if (fallback !== null) return fallback as T;
+      }
+      const body = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`);
+    }
+    return res.json();
+  } catch (err) {
+    if (isBrowser && isGet && !(err instanceof ApiError)) {
+      const fallback = await handleStaticFallback(path).catch(() => null);
+      if (fallback !== null) return fallback as T;
+    }
+    throw err;
   }
-  return res.json();
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -388,4 +402,118 @@ export const api = {
   getTechnologies: (projectId: string) =>
     req<TechStackView>(`/projects/${projectId}/technologies`),
 };
+
+/* ── Static Demo Fallback (used on GitHub Pages when no FastAPI backend is present) ── */
+interface RawArtifactGraph {
+  project_id: string;
+  project_name: string;
+  source?: string;
+  nodes: GraphNode[];
+  relationships: GraphEdge[];
+}
+
+const STATIC_FIXTURES: Record<string, string> = {
+  demo: 'demo_graph.json',
+  'ecommerce-platform': 'sample_ecommerce_graph.json',
+};
+const staticCache = new Map<string, Promise<RawArtifactGraph>>();
+
+function staticBaseUrl(): string {
+  return (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+}
+
+function loadStaticFixture(projectId: string): Promise<RawArtifactGraph> {
+  const existing = staticCache.get(projectId);
+  if (existing) return existing;
+  const file = STATIC_FIXTURES[projectId];
+  if (!file) return Promise.reject(new Error(`Project ${projectId} not found`));
+  const promise = fetch(`${staticBaseUrl()}demo-data/${file}`).then((res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json() as Promise<RawArtifactGraph>;
+  });
+  staticCache.set(projectId, promise);
+  return promise;
+}
+
+function toStaticSummary(g: RawArtifactGraph): ProjectSummary {
+  const counts: Record<string, number> = {};
+  for (const n of g.nodes) counts[n.type] = (counts[n.type] ?? 0) + 1;
+  return {
+    id: g.project_id,
+    name: g.project_name,
+    node_count: g.nodes.length,
+    relationship_count: g.relationships.length,
+    counts,
+    status: 'ready',
+    source: g.source ?? 'static_demo',
+  };
+}
+
+async function handleStaticFallback(path: string): Promise<unknown> {
+  const [cleanPath, queryStr = ''] = path.split('?');
+  const params = new URLSearchParams(queryStr);
+
+  if (cleanPath === '/health') {
+    return { status: 'ok', store: 'static', parser_configured: false };
+  }
+  if (cleanPath === '/projects') {
+    const graphs = await Promise.all(Object.keys(STATIC_FIXTURES).map(loadStaticFixture));
+    return graphs.map(toStaticSummary);
+  }
+  const m = cleanPath.match(/^\/projects\/([^/]+)(\/.*)?$/);
+  if (!m) return null;
+  const projectId = decodeURIComponent(m[1]);
+  const sub = m[2] ?? '';
+  const graph = await loadStaticFixture(projectId);
+
+  if (!sub) return toStaticSummary(graph);
+  if (sub === '/graph' || sub === '/graph/preview') {
+    const nodeType = params.get('node_type');
+    const nodes = nodeType ? graph.nodes.filter((n) => n.type === nodeType) : graph.nodes;
+    const ids = new Set(nodes.map((n) => n.id));
+    const relationships = graph.relationships.filter((e) => ids.has(e.source) && ids.has(e.target));
+    return { project_id: graph.project_id, nodes, relationships, truncated: false } satisfies GraphView;
+  }
+  if (sub === '/entities') {
+    const q = (params.get('search') ?? '').toLowerCase();
+    const entities = graph.nodes.filter(
+      (n) =>
+        n.name.toLowerCase().includes(q) ||
+        String(n.properties?.path ?? '').toLowerCase().includes(q) ||
+        String(n.properties?.reference ?? '').toLowerCase().includes(q)
+    );
+    return { entities: entities.slice(0, 40), total: entities.length, has_more: entities.length > 40 };
+  }
+  if (sub === '/requirements') {
+    return graph.nodes
+      .filter((n) => n.type === 'REQUIREMENT')
+      .map((n) => {
+        const linked = graph.relationships.filter((e) => e.source === n.id || e.target === n.id);
+        return {
+          id: n.id,
+          name: n.name,
+          reference: String(n.properties?.reference ?? n.id),
+          description: String(n.properties?.description ?? ''),
+          status: linked.length ? 'mapped' : 'unmapped',
+          implemented_by_count: linked.length,
+        };
+      });
+  }
+  if (sub === '/tests') {
+    return {
+      files: graph.nodes.filter((n) => n.type === 'TEST_FILE'),
+      cases: graph.nodes.filter((n) => n.type === 'TEST_CASE'),
+    };
+  }
+  if (sub === '/architecture') {
+    return {
+      system: graph.nodes.find((n) => n.type === 'SYSTEM') ?? null,
+      components: graph.nodes.filter((n) => n.type === 'COMPONENT' || n.type === 'SERVICE'),
+      technologies: graph.nodes.filter((n) => n.type === 'TECHNOLOGY'),
+      total_nodes: graph.nodes.length,
+      total_edges: graph.relationships.length,
+    };
+  }
+  return null;
+}
 

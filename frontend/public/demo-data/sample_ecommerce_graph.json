@@ -1,0 +1,3742 @@
+{
+  "schema_version": "1.0",
+  "project_id": "ecommerce-platform",
+  "nodes": [
+    {
+      "id": "ecommerce-platform",
+      "type": "PROJECT",
+      "name": "CloudScale E-Commerce Platform",
+      "properties": {
+        "source": "repository",
+        "description": "Enterprise microservice platform with auth, orders, payments, inventory, and audit logging.",
+        "test_analysis": "pytest_static",
+        "documentation_analysis": "static"
+      }
+    },
+    {
+      "id": "readme",
+      "type": "DOCUMENT",
+      "name": "README.md",
+      "properties": {
+        "path": "README.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "id": "arch-doc",
+      "type": "DOCUMENT",
+      "name": "architecture.md",
+      "properties": {
+        "path": "architecture.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "1eb0240db3ea3e01411ffd868cb654a7a55daeb10f772b96226231d7dd97bc91"
+      }
+    },
+    {
+      "id": "req-doc",
+      "type": "DOCUMENT",
+      "name": "requirements.md",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e"
+      }
+    },
+    {
+      "id": "req-001",
+      "type": "REQUIREMENT",
+      "name": "REQ-001: User Authentication & JWT Session Security",
+      "properties": {
+        "reference": "REQ-001",
+        "category": "security",
+        "actor": "Customer"
+      }
+    },
+    {
+      "id": "req-002",
+      "type": "REQUIREMENT",
+      "name": "REQ-002: Order Placement & State Machine Verification",
+      "properties": {
+        "reference": "REQ-002",
+        "category": "core",
+        "actor": "Customer"
+      }
+    },
+    {
+      "id": "req-003",
+      "type": "REQUIREMENT",
+      "name": "REQ-003: Payment Gateway Processing & Idempotency",
+      "properties": {
+        "reference": "REQ-003",
+        "category": "finance",
+        "actor": "Payment Gateway"
+      }
+    },
+    {
+      "id": "req-004",
+      "type": "REQUIREMENT",
+      "name": "REQ-004: Inventory Reservation & Warehouse Stock Control",
+      "properties": {
+        "reference": "REQ-004",
+        "category": "warehouse",
+        "actor": "Fulfillment"
+      }
+    },
+    {
+      "id": "req-005",
+      "type": "REQUIREMENT",
+      "name": "REQ-005: Multi-Channel Customer Notification Dispatch",
+      "properties": {
+        "reference": "REQ-005",
+        "category": "communications",
+        "actor": "Customer"
+      }
+    },
+    {
+      "id": "req-006",
+      "type": "REQUIREMENT",
+      "name": "REQ-006: Audit Logging & Security Compliance Tracking",
+      "properties": {
+        "reference": "REQ-006",
+        "category": "compliance",
+        "actor": "Auditor"
+      }
+    },
+    {
+      "id": "req-007",
+      "type": "REQUIREMENT",
+      "name": "REQ-007: Shopping Cart State Management & Total Calculation",
+      "properties": {
+        "reference": "REQ-007",
+        "category": "frontend",
+        "actor": "Shopper"
+      }
+    },
+    {
+      "id": "req-008",
+      "type": "REQUIREMENT",
+      "name": "REQ-008: API Gateway Routing & Rate Limiting",
+      "properties": {
+        "reference": "REQ-008",
+        "category": "infrastructure",
+        "actor": "Client"
+      }
+    },
+    {
+      "id": "sys-ecommerce",
+      "type": "SYSTEM",
+      "name": "CloudScale E-Commerce Platform",
+      "properties": {
+        "category": "system",
+        "description": "Core distributed e-commerce system"
+      }
+    },
+    {
+      "id": "comp-frontend",
+      "type": "COMPONENT",
+      "name": "Frontend App",
+      "properties": {
+        "category": "presentation",
+        "folder": "frontend"
+      }
+    },
+    {
+      "id": "comp-backend",
+      "type": "COMPONENT",
+      "name": "Backend Services",
+      "properties": {
+        "category": "application",
+        "folder": "src"
+      }
+    },
+    {
+      "id": "comp-tests",
+      "type": "COMPONENT",
+      "name": "Test Suite",
+      "properties": {
+        "category": "quality",
+        "folder": "tests"
+      }
+    },
+    {
+      "id": "comp-api-surface",
+      "type": "COMPONENT",
+      "name": "REST API Surface",
+      "properties": {
+        "category": "api",
+        "route_file_count": 5
+      }
+    },
+    {
+      "id": "svc-api-gw",
+      "type": "SERVICE",
+      "name": "APIGateway",
+      "properties": {
+        "service_name": "api_gateway"
+      }
+    },
+    {
+      "id": "svc-auth",
+      "type": "SERVICE",
+      "name": "AuthService",
+      "properties": {
+        "service_name": "auth_service"
+      }
+    },
+    {
+      "id": "svc-orders",
+      "type": "SERVICE",
+      "name": "OrderService",
+      "properties": {
+        "service_name": "order_service"
+      }
+    },
+    {
+      "id": "svc-inventory",
+      "type": "SERVICE",
+      "name": "InventoryService",
+      "properties": {
+        "service_name": "inventory_service"
+      }
+    },
+    {
+      "id": "svc-payments",
+      "type": "SERVICE",
+      "name": "PaymentGateway",
+      "properties": {
+        "service_name": "payment_gateway"
+      }
+    },
+    {
+      "id": "svc-notifications",
+      "type": "SERVICE",
+      "name": "NotificationService",
+      "properties": {
+        "service_name": "notification_service"
+      }
+    },
+    {
+      "id": "svc-audit",
+      "type": "SERVICE",
+      "name": "AuditLogger",
+      "properties": {
+        "service_name": "audit_logger"
+      }
+    },
+    {
+      "id": "tech-fastapi",
+      "type": "TECHNOLOGY",
+      "name": "FastAPI",
+      "properties": {
+        "tech_name": "fastapi",
+        "category": "web-framework"
+      }
+    },
+    {
+      "id": "tech-react",
+      "type": "TECHNOLOGY",
+      "name": "React",
+      "properties": {
+        "tech_name": "react",
+        "category": "ui-framework"
+      }
+    },
+    {
+      "id": "tech-vite",
+      "type": "TECHNOLOGY",
+      "name": "Vite",
+      "properties": {
+        "tech_name": "vite",
+        "category": "build-tool"
+      }
+    },
+    {
+      "id": "tech-neo4j",
+      "type": "TECHNOLOGY",
+      "name": "Neo4j",
+      "properties": {
+        "tech_name": "neo4j",
+        "category": "graph-database"
+      }
+    },
+    {
+      "id": "tech-postgres",
+      "type": "TECHNOLOGY",
+      "name": "PostgreSQL",
+      "properties": {
+        "tech_name": "postgresql",
+        "category": "relational-db"
+      }
+    },
+    {
+      "id": "tech-redis",
+      "type": "TECHNOLOGY",
+      "name": "Redis",
+      "properties": {
+        "tech_name": "redis",
+        "category": "cache"
+      }
+    },
+    {
+      "id": "pkg-src",
+      "type": "PACKAGE",
+      "name": "src",
+      "properties": {
+        "path": "src"
+      }
+    },
+    {
+      "id": "pkg-frontend",
+      "type": "PACKAGE",
+      "name": "frontend",
+      "properties": {
+        "path": "frontend"
+      }
+    },
+    {
+      "id": "pkg-tests",
+      "type": "PACKAGE",
+      "name": "tests",
+      "properties": {
+        "path": "tests"
+      }
+    },
+    {
+      "id": "file-controllers",
+      "type": "FILE",
+      "name": "controllers.py",
+      "properties": {
+        "path": "src/controllers.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-auth-service",
+      "type": "FILE",
+      "name": "auth_service.py",
+      "properties": {
+        "path": "src/auth_service.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-order-service",
+      "type": "FILE",
+      "name": "order_service.py",
+      "properties": {
+        "path": "src/order_service.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-inventory-service",
+      "type": "FILE",
+      "name": "inventory_service.py",
+      "properties": {
+        "path": "src/inventory_service.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-payment-gateway",
+      "type": "FILE",
+      "name": "payment_gateway.py",
+      "properties": {
+        "path": "src/payment_gateway.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-notification-service",
+      "type": "FILE",
+      "name": "notification_service.py",
+      "properties": {
+        "path": "src/notification_service.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-audit-logger",
+      "type": "FILE",
+      "name": "audit_logger.py",
+      "properties": {
+        "path": "src/audit_logger.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-api-gateway",
+      "type": "FILE",
+      "name": "api_gateway.py",
+      "properties": {
+        "path": "src/api_gateway.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-user-repo",
+      "type": "FILE",
+      "name": "user_repository.py",
+      "properties": {
+        "path": "src/user_repository.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-product-repo",
+      "type": "FILE",
+      "name": "product_repository.py",
+      "properties": {
+        "path": "src/product_repository.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-api-client-js",
+      "type": "FILE",
+      "name": "api_client.js",
+      "properties": {
+        "path": "frontend/api_client.js",
+        "language": "JavaScript"
+      }
+    },
+    {
+      "id": "file-payment-service-js",
+      "type": "FILE",
+      "name": "payment_service.js",
+      "properties": {
+        "path": "frontend/payment_service.js",
+        "language": "JavaScript"
+      }
+    },
+    {
+      "id": "file-checkout-flow-js",
+      "type": "FILE",
+      "name": "checkout_flow.js",
+      "properties": {
+        "path": "frontend/checkout_flow.js",
+        "language": "JavaScript"
+      }
+    },
+    {
+      "id": "file-auth-context-js",
+      "type": "FILE",
+      "name": "auth_context.js",
+      "properties": {
+        "path": "frontend/auth_context.js",
+        "language": "JavaScript"
+      }
+    },
+    {
+      "id": "file-test-auth",
+      "type": "FILE",
+      "name": "test_auth.py",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-test-orders",
+      "type": "FILE",
+      "name": "test_orders.py",
+      "properties": {
+        "path": "tests/test_orders.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "file-test-inventory",
+      "type": "FILE",
+      "name": "test_inventory.py",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "language": "Python"
+      }
+    },
+    {
+      "id": "class-auth-ctrl",
+      "type": "CLASS",
+      "name": "AuthController",
+      "properties": {
+        "path": "src/controllers.py",
+        "reference": "src/controllers.py::AuthController"
+      }
+    },
+    {
+      "id": "class-order-ctrl",
+      "type": "CLASS",
+      "name": "OrderController",
+      "properties": {
+        "path": "src/controllers.py",
+        "reference": "src/controllers.py::OrderController"
+      }
+    },
+    {
+      "id": "class-pay-ctrl",
+      "type": "CLASS",
+      "name": "PaymentController",
+      "properties": {
+        "path": "src/controllers.py",
+        "reference": "src/controllers.py::PaymentController"
+      }
+    },
+    {
+      "id": "class-inv-ctrl",
+      "type": "CLASS",
+      "name": "InventoryController",
+      "properties": {
+        "path": "src/controllers.py",
+        "reference": "src/controllers.py::InventoryController"
+      }
+    },
+    {
+      "id": "class-auth-svc",
+      "type": "CLASS",
+      "name": "AuthService",
+      "properties": {
+        "path": "src/auth_service.py",
+        "reference": "src/auth_service.py::AuthService"
+      }
+    },
+    {
+      "id": "class-jwt-svc",
+      "type": "CLASS",
+      "name": "JWTService",
+      "properties": {
+        "path": "src/auth_service.py",
+        "reference": "src/auth_service.py::JWTService"
+      }
+    },
+    {
+      "id": "class-order-svc",
+      "type": "CLASS",
+      "name": "OrderService",
+      "properties": {
+        "path": "src/order_service.py",
+        "reference": "src/order_service.py::OrderService"
+      }
+    },
+    {
+      "id": "class-order-repo",
+      "type": "CLASS",
+      "name": "OrderRepository",
+      "properties": {
+        "path": "src/order_service.py",
+        "reference": "src/order_service.py::OrderRepository"
+      }
+    },
+    {
+      "id": "class-inv-svc",
+      "type": "CLASS",
+      "name": "InventoryService",
+      "properties": {
+        "path": "src/inventory_service.py",
+        "reference": "src/inventory_service.py::InventoryService"
+      }
+    },
+    {
+      "id": "class-wh-client",
+      "type": "CLASS",
+      "name": "WarehouseClient",
+      "properties": {
+        "path": "src/inventory_service.py",
+        "reference": "src/inventory_service.py::WarehouseClient"
+      }
+    },
+    {
+      "id": "class-pay-gw",
+      "type": "CLASS",
+      "name": "PaymentGateway",
+      "properties": {
+        "path": "src/payment_gateway.py",
+        "reference": "src/payment_gateway.py::PaymentGateway"
+      }
+    },
+    {
+      "id": "class-stripe-client",
+      "type": "CLASS",
+      "name": "StripeClient",
+      "properties": {
+        "path": "src/payment_gateway.py",
+        "reference": "src/payment_gateway.py::StripeClient"
+      }
+    },
+    {
+      "id": "class-paypal-client",
+      "type": "CLASS",
+      "name": "PayPalClient",
+      "properties": {
+        "path": "src/payment_gateway.py",
+        "reference": "src/payment_gateway.py::PayPalClient"
+      }
+    },
+    {
+      "id": "class-notif-disp",
+      "type": "CLASS",
+      "name": "NotificationDispatcher",
+      "properties": {
+        "path": "src/notification_service.py",
+        "reference": "src/notification_service.py::NotificationDispatcher"
+      }
+    },
+    {
+      "id": "class-audit-logger",
+      "type": "CLASS",
+      "name": "AuditLogger",
+      "properties": {
+        "path": "src/audit_logger.py",
+        "reference": "src/audit_logger.py::AuditLogger"
+      }
+    },
+    {
+      "id": "class-sec-auditor",
+      "type": "CLASS",
+      "name": "SecurityAuditor",
+      "properties": {
+        "path": "src/audit_logger.py",
+        "reference": "src/audit_logger.py::SecurityAuditor"
+      }
+    },
+    {
+      "id": "class-api-gw",
+      "type": "CLASS",
+      "name": "APIGateway",
+      "properties": {
+        "path": "src/api_gateway.py",
+        "reference": "src/api_gateway.py::APIGateway"
+      }
+    },
+    {
+      "id": "class-rate-limiter",
+      "type": "CLASS",
+      "name": "RateLimiter",
+      "properties": {
+        "path": "src/api_gateway.py",
+        "reference": "src/api_gateway.py::RateLimiter"
+      }
+    },
+    {
+      "id": "class-user-repo",
+      "type": "CLASS",
+      "name": "UserRepository",
+      "properties": {
+        "path": "src/user_repository.py",
+        "reference": "src/user_repository.py::UserRepository"
+      }
+    },
+    {
+      "id": "class-product-repo",
+      "type": "CLASS",
+      "name": "ProductRepository",
+      "properties": {
+        "path": "src/product_repository.py",
+        "reference": "src/product_repository.py::ProductRepository"
+      }
+    },
+    {
+      "id": "class-cart-mgr",
+      "type": "CLASS",
+      "name": "CartManager",
+      "properties": {
+        "path": "frontend/payment_service.js",
+        "reference": "frontend/payment_service.js::CartManager"
+      }
+    },
+    {
+      "id": "class-checkout-flow",
+      "type": "CLASS",
+      "name": "CheckoutFlow",
+      "properties": {
+        "path": "frontend/checkout_flow.js",
+        "reference": "frontend/checkout_flow.js::CheckoutFlow"
+      }
+    },
+    {
+      "id": "class-auth-ctx",
+      "type": "CLASS",
+      "name": "AuthContext",
+      "properties": {
+        "path": "frontend/auth_context.js",
+        "reference": "frontend/auth_context.js::AuthContext"
+      }
+    },
+    {
+      "id": "class-api-client",
+      "type": "CLASS",
+      "name": "APIClient",
+      "properties": {
+        "path": "frontend/api_client.js",
+        "reference": "frontend/api_client.js::APIClient"
+      }
+    },
+    {
+      "id": "m-auth-login",
+      "type": "METHOD",
+      "name": "AuthController.handle_login",
+      "properties": {
+        "reference": "src/controllers.py::AuthController.handle_login",
+        "path": "src/controllers.py"
+      }
+    },
+    {
+      "id": "m-order-checkout",
+      "type": "METHOD",
+      "name": "OrderController.handle_checkout",
+      "properties": {
+        "reference": "src/controllers.py::OrderController.handle_checkout",
+        "path": "src/controllers.py"
+      }
+    },
+    {
+      "id": "m-order-cancel",
+      "type": "METHOD",
+      "name": "OrderController.handle_cancel",
+      "properties": {
+        "reference": "src/controllers.py::OrderController.handle_cancel",
+        "path": "src/controllers.py"
+      }
+    },
+    {
+      "id": "m-pay-charge",
+      "type": "METHOD",
+      "name": "PaymentController.handle_payment",
+      "properties": {
+        "reference": "src/controllers.py::PaymentController.handle_payment",
+        "path": "src/controllers.py"
+      }
+    },
+    {
+      "id": "m-inv-query",
+      "type": "METHOD",
+      "name": "InventoryController.handle_stock_query",
+      "properties": {
+        "reference": "src/controllers.py::InventoryController.handle_stock_query",
+        "path": "src/controllers.py"
+      }
+    },
+    {
+      "id": "m-auth-do-login",
+      "type": "METHOD",
+      "name": "AuthService.login",
+      "properties": {
+        "reference": "src/auth_service.py::AuthService.login",
+        "path": "src/auth_service.py"
+      }
+    },
+    {
+      "id": "m-auth-verify",
+      "type": "METHOD",
+      "name": "AuthService.verify_token",
+      "properties": {
+        "reference": "src/auth_service.py::AuthService.verify_token",
+        "path": "src/auth_service.py"
+      }
+    },
+    {
+      "id": "m-jwt-gen",
+      "type": "METHOD",
+      "name": "JWTService.generate_token",
+      "properties": {
+        "reference": "src/auth_service.py::JWTService.generate_token",
+        "path": "src/auth_service.py"
+      }
+    },
+    {
+      "id": "f-hash-pw",
+      "type": "FUNCTION",
+      "name": "hash_password",
+      "properties": {
+        "reference": "src/user_repository.py::hash_password",
+        "path": "src/user_repository.py"
+      }
+    },
+    {
+      "id": "f-validate-email",
+      "type": "FUNCTION",
+      "name": "validate_email",
+      "properties": {
+        "reference": "src/user_repository.py::validate_email",
+        "path": "src/user_repository.py"
+      }
+    },
+    {
+      "id": "m-order-create",
+      "type": "METHOD",
+      "name": "OrderService.create_order",
+      "properties": {
+        "reference": "src/order_service.py::OrderService.create_order",
+        "path": "src/order_service.py"
+      }
+    },
+    {
+      "id": "m-order-cancel-svc",
+      "type": "METHOD",
+      "name": "OrderService.cancel_order",
+      "properties": {
+        "reference": "src/order_service.py::OrderService.cancel_order",
+        "path": "src/order_service.py"
+      }
+    },
+    {
+      "id": "m-order-save",
+      "type": "METHOD",
+      "name": "OrderRepository.save",
+      "properties": {
+        "reference": "src/order_service.py::OrderRepository.save",
+        "path": "src/order_service.py"
+      }
+    },
+    {
+      "id": "m-order-update",
+      "type": "METHOD",
+      "name": "OrderRepository.update_status",
+      "properties": {
+        "reference": "src/order_service.py::OrderRepository.update_status",
+        "path": "src/order_service.py"
+      }
+    },
+    {
+      "id": "m-inv-check",
+      "type": "METHOD",
+      "name": "InventoryService.check_stock",
+      "properties": {
+        "reference": "src/inventory_service.py::InventoryService.check_stock",
+        "path": "src/inventory_service.py"
+      }
+    },
+    {
+      "id": "m-inv-reserve",
+      "type": "METHOD",
+      "name": "InventoryService.reserve_stock",
+      "properties": {
+        "reference": "src/inventory_service.py::InventoryService.reserve_stock",
+        "path": "src/inventory_service.py"
+      }
+    },
+    {
+      "id": "m-prod-stock",
+      "type": "METHOD",
+      "name": "ProductRepository.get_available_stock",
+      "properties": {
+        "reference": "src/product_repository.py::ProductRepository.get_available_stock",
+        "path": "src/product_repository.py"
+      }
+    },
+    {
+      "id": "m-prod-decrement",
+      "type": "METHOD",
+      "name": "ProductRepository.decrement_stock",
+      "properties": {
+        "reference": "src/product_repository.py::ProductRepository.decrement_stock",
+        "path": "src/product_repository.py"
+      }
+    },
+    {
+      "id": "m-pay-exec-charge",
+      "type": "METHOD",
+      "name": "PaymentGateway.charge",
+      "properties": {
+        "reference": "src/payment_gateway.py::PaymentGateway.charge",
+        "path": "src/payment_gateway.py"
+      }
+    },
+    {
+      "id": "m-pay-refund",
+      "type": "METHOD",
+      "name": "PaymentGateway.refund",
+      "properties": {
+        "reference": "src/payment_gateway.py::PaymentGateway.refund",
+        "path": "src/payment_gateway.py"
+      }
+    },
+    {
+      "id": "m-stripe-intent",
+      "type": "METHOD",
+      "name": "StripeClient.create_payment_intent",
+      "properties": {
+        "reference": "src/payment_gateway.py::StripeClient.create_payment_intent",
+        "path": "src/payment_gateway.py"
+      }
+    },
+    {
+      "id": "m-notif-send-order",
+      "type": "METHOD",
+      "name": "NotificationDispatcher.send_order_confirmation",
+      "properties": {
+        "reference": "src/notification_service.py::NotificationDispatcher.send_order_confirmation",
+        "path": "src/notification_service.py"
+      }
+    },
+    {
+      "id": "m-notif-send-alert",
+      "type": "METHOD",
+      "name": "NotificationDispatcher.send_stock_alert",
+      "properties": {
+        "reference": "src/notification_service.py::NotificationDispatcher.send_stock_alert",
+        "path": "src/notification_service.py"
+      }
+    },
+    {
+      "id": "m-audit-log",
+      "type": "METHOD",
+      "name": "AuditLogger.log_event",
+      "properties": {
+        "reference": "src/audit_logger.py::AuditLogger.log_event",
+        "path": "src/audit_logger.py"
+      }
+    },
+    {
+      "id": "m-audit-login-attempt",
+      "type": "METHOD",
+      "name": "AuditLogger.record_login_attempt",
+      "properties": {
+        "reference": "src/audit_logger.py::AuditLogger.record_login_attempt",
+        "path": "src/audit_logger.py"
+      }
+    },
+    {
+      "id": "m-gw-route",
+      "type": "METHOD",
+      "name": "APIGateway.route_request",
+      "properties": {
+        "reference": "src/api_gateway.py::APIGateway.route_request",
+        "path": "src/api_gateway.py"
+      }
+    },
+    {
+      "id": "m-gw-limit",
+      "type": "METHOD",
+      "name": "RateLimiter.apply_rate_limit",
+      "properties": {
+        "reference": "src/api_gateway.py::RateLimiter.apply_rate_limit",
+        "path": "src/api_gateway.py"
+      }
+    },
+    {
+      "id": "m-user-find",
+      "type": "METHOD",
+      "name": "UserRepository.find_by_username",
+      "properties": {
+        "reference": "src/user_repository.py::UserRepository.find_by_username",
+        "path": "src/user_repository.py"
+      }
+    },
+    {
+      "id": "m-js-add-item",
+      "type": "METHOD",
+      "name": "CartManager.addItem",
+      "properties": {
+        "reference": "frontend/payment_service.js::CartManager.addItem",
+        "path": "frontend/payment_service.js"
+      }
+    },
+    {
+      "id": "m-js-checkout",
+      "type": "METHOD",
+      "name": "CheckoutFlow.startCheckout",
+      "properties": {
+        "reference": "frontend/checkout_flow.js::CheckoutFlow.startCheckout",
+        "path": "frontend/checkout_flow.js"
+      }
+    },
+    {
+      "id": "m-js-auth-login",
+      "type": "METHOD",
+      "name": "AuthContext.login",
+      "properties": {
+        "reference": "frontend/auth_context.js::AuthContext.login",
+        "path": "frontend/auth_context.js"
+      }
+    },
+    {
+      "id": "m-user-find-by-id",
+      "type": "METHOD",
+      "name": "UserRepository.find_by_id",
+      "properties": {
+        "reference": "src/user_repository.py::UserRepository.find_by_id",
+        "path": "src/user_repository.py"
+      }
+    },
+    {
+      "id": "65842ddd28fa5ffe8c4876dcb85f8d25",
+      "type": "TEST_FILE",
+      "name": "tests/test_auth.py",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe",
+        "status": "parsed",
+        "framework": "pytest"
+      }
+    },
+    {
+      "id": "79caa77df93c5a768663badcd6f40834",
+      "type": "TEST_CASE",
+      "name": "test_auth_service_successful_login",
+      "properties": {
+        "qualified_name": "test_auth_service_successful_login",
+        "line_start": 7,
+        "line_end": 14,
+        "path": "tests/test_auth.py",
+        "framework": "pytest",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe",
+        "assertion_lines": [
+          13,
+          14
+        ]
+      }
+    },
+    {
+      "id": "908fe59aa214510a874fd99e666dbd47",
+      "type": "TEST_CASE",
+      "name": "test_auth_service_invalid_credentials",
+      "properties": {
+        "qualified_name": "test_auth_service_invalid_credentials",
+        "line_start": 17,
+        "line_end": 26,
+        "path": "tests/test_auth.py",
+        "framework": "pytest",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe",
+        "assertion_lines": [
+          24
+        ]
+      }
+    },
+    {
+      "id": "e9fafed230985bce8767c67c888aa5d1",
+      "type": "TEST_FILE",
+      "name": "tests/test_inventory.py",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656",
+        "status": "parsed",
+        "framework": "pytest"
+      }
+    },
+    {
+      "id": "5f69d83e0d4c5333844051d7d8955bd9",
+      "type": "TEST_CASE",
+      "name": "test_inventory_reservation_success",
+      "properties": {
+        "qualified_name": "test_inventory_reservation_success",
+        "line_start": 7,
+        "line_end": 16,
+        "path": "tests/test_inventory.py",
+        "framework": "pytest",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656",
+        "assertion_lines": [
+          15,
+          16
+        ]
+      }
+    },
+    {
+      "id": "42af11c677c0571b99a087cdc3c60125",
+      "type": "TEST_CASE",
+      "name": "test_inventory_reservation_insufficient_stock",
+      "properties": {
+        "qualified_name": "test_inventory_reservation_insufficient_stock",
+        "line_start": 19,
+        "line_end": 28,
+        "path": "tests/test_inventory.py",
+        "framework": "pytest",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656",
+        "assertion_lines": [
+          27,
+          28
+        ]
+      }
+    },
+    {
+      "id": "a0f67981b6d45c70be71daedb30e81fd",
+      "type": "TEST_FILE",
+      "name": "tests/test_orders.py",
+      "properties": {
+        "path": "tests/test_orders.py",
+        "content_sha256": "94c3e3a67d1b472f91f5a98509b40ecf18e41a6c08b85e9f9430a04385e9d399",
+        "status": "parsed",
+        "framework": "pytest"
+      }
+    },
+    {
+      "id": "880b420139f65382a202b056fe81be64",
+      "type": "TEST_CASE",
+      "name": "test_order_service_creation_and_payment",
+      "properties": {
+        "qualified_name": "test_order_service_creation_and_payment",
+        "line_start": 11,
+        "line_end": 24,
+        "path": "tests/test_orders.py",
+        "framework": "pytest",
+        "content_sha256": "94c3e3a67d1b472f91f5a98509b40ecf18e41a6c08b85e9f9430a04385e9d399",
+        "assertion_lines": [
+          19,
+          20,
+          23,
+          24
+        ]
+      }
+    },
+    {
+      "id": "ca39dfc3620255f492e389d91b488e62",
+      "type": "TEST_FILE",
+      "name": "tests/test_user_repository.py",
+      "properties": {
+        "path": "tests/test_user_repository.py",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f",
+        "status": "parsed",
+        "framework": "pytest"
+      }
+    },
+    {
+      "id": "8004a6f0abee521bb69ab26c9c3c3b80",
+      "type": "TEST_CLASS",
+      "name": "TestUserRepository",
+      "properties": {
+        "qualified_name": "TestUserRepository",
+        "line_start": 13,
+        "line_end": 16,
+        "path": "tests/test_user_repository.py"
+      }
+    },
+    {
+      "id": "a2266b583b4a5ef2b3b99b210102a8cf",
+      "type": "TEST_CASE",
+      "name": "TestUserRepository.test_unknown_user_returns_none",
+      "properties": {
+        "qualified_name": "TestUserRepository.test_unknown_user_returns_none",
+        "line_start": 14,
+        "line_end": 16,
+        "path": "tests/test_user_repository.py",
+        "framework": "pytest",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f",
+        "assertion_lines": [
+          16
+        ]
+      }
+    },
+    {
+      "id": "dad16b182001516aa0501cf8e52d5a30",
+      "type": "TEST_CASE",
+      "name": "test_email_validation",
+      "properties": {
+        "qualified_name": "test_email_validation",
+        "line_start": 20,
+        "line_end": 21,
+        "path": "tests/test_user_repository.py",
+        "framework": "pytest",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f",
+        "assertion_lines": [
+          21
+        ]
+      }
+    },
+    {
+      "id": "7f347aef5a6d5dd5bc5223fff90ff186",
+      "type": "TEST_CASE",
+      "name": "test_fixture_provided_user_lookup",
+      "properties": {
+        "qualified_name": "test_fixture_provided_user_lookup",
+        "line_start": 24,
+        "line_end": 25,
+        "path": "tests/test_user_repository.py",
+        "framework": "pytest",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f",
+        "assertion_lines": [
+          25
+        ]
+      }
+    },
+    {
+      "id": "262af26f68c957f9b5ea362d41ee2075",
+      "type": "TEST_CASE",
+      "name": "test_fixture_provided_user_creation",
+      "properties": {
+        "qualified_name": "test_fixture_provided_user_creation",
+        "line_start": 28,
+        "line_end": 30,
+        "path": "tests/test_user_repository.py",
+        "framework": "pytest",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f",
+        "assertion_lines": [
+          30
+        ]
+      }
+    },
+    {
+      "id": "187cc651de445fda9172a0f929ce5ece",
+      "type": "SECTION",
+      "name": "CloudScale E-Commerce Platform",
+      "properties": {
+        "path": "README.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be",
+        "anchor": "cloudscale-e-commerce-platform",
+        "line_start": 1,
+        "line_end": 4,
+        "text": "# CloudScale E-Commerce Platform\n\nA production-grade Python and JavaScript enterprise e-commerce platform utilized as the primary testbed and demonstration repository for GraphTrace AI.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "edd21479a94c5c7a90905bbd62ae3534",
+      "type": "SECTION",
+      "name": "Technologies",
+      "properties": {
+        "path": "README.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be",
+        "anchor": "technologies",
+        "line_start": 5,
+        "line_end": 8,
+        "text": "## Technologies\n\nPython, FastAPI, JavaScript, React, Neo4j, PostgreSQL, Docker, Redis\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "4780600c9c5055899a5c8b2e0c6a8595",
+      "type": "SECTION",
+      "name": "Architecture",
+      "properties": {
+        "path": "README.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be",
+        "anchor": "architecture",
+        "line_start": 9,
+        "line_end": 36,
+        "text": "## Architecture\n\nCloudScale E-Commerce is structured as a modular tiered service architecture:\n\n- **Ingress & Gateway Layer**: `APIGateway` with sliding-window `RateLimiter` and JWT bearer security.\n- **Controller Layer** (`src/controllers.py`): RESTful endpoints for `AuthController`, `OrderController`, `PaymentController`, and `InventoryController`.\n- **Business Domain Services**:\n  - `AuthService` & `JWTService` (`src/auth_service.py`) — Credential verification, session tokens, and cryptographic password hashing.\n  - `OrderService` (`src/order_service.py`) — Multi-state order lifecycle management and checkout orchestration.\n  - `PaymentGateway` (`src/payment_gateway.py`) — Stripe and PayPal provider integration, payment webhooks, and idempotent billing.\n  - `InventoryService` (`src/inventory_service.py`) — Real-time warehouse reservations, decrement logic, and restocking alerts.\n  - `NotificationDispatcher` (`src/notification_service.py`) — Multi-channel transactional emails, SMS, and invoice receipts.\n  - `AuditLogger` (`src/audit_logger.py`) — Cryptographically signed audit journaling for compliance and fraud detection.\n- **Persistence & Repositories**:\n  - `UserRepository` (`src/user_repository.py`) — Customer records and credential lookup.\n  - `OrderRepository` (`src/order_service.py`) — Order status transitions and persistence.\n  - `ProductRepository` (`src/product_repository.py`) — Catalog metadata and inventory counts.\n- **Frontend Client** (`frontend/`):\n  - `APIClient` (`frontend/api_client.js`) — HTTP transport client with bearer token injection.\n  - `PaymentService` & `CartManager` (`frontend/payment_service.js`) — Reactive shopping cart state and currency formatting.\n  - `CheckoutFlow` (`frontend/checkout_flow.js`) — Multi-step checkout state machine.\n  - `AuthContext` (`frontend/auth_context.js`) — Session persistence and authentication context.\n- **Test Suite** (`tests/`):\n  - Authentication, orders, inventory, and user repository tests.\n  - GraphTrace maps direct references in `test_user_repository.py`, such as\n    `test_email_validation`. Its fixture-injected lookup and creation tests run\n    in pytest and appear as unmapped in GraphTrace's static analysis.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "SECTION",
+      "name": "Traceability & Requirements (SRS)",
+      "properties": {
+        "path": "README.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be",
+        "anchor": "traceability--requirements-srs",
+        "line_start": 37,
+        "line_end": 48,
+        "text": "## Traceability & Requirements (SRS)\n\nAll functional modules are explicitly linked to requirements specified in `requirements.md`:\n- `REQ-001`: User Authentication & JWT Session Security\n- `REQ-002`: Order Placement & State Machine Verification\n- `REQ-003`: Payment Gateway Processing & Idempotency\n- `REQ-004`: Inventory Reservation & Warehouse Stock Control\n- `REQ-005`: Multi-Channel Customer Notification Dispatch\n- `REQ-006`: Audit Logging & Security Compliance Tracking\n- `REQ-007`: Shopping Cart State Management & Total Calculation\n- `REQ-008`: API Gateway Routing & Rate Limiting\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "e9057a8ec1165e0eae740654e94ab45d",
+      "type": "SECTION",
+      "name": "Setup & Execution",
+      "properties": {
+        "path": "README.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be",
+        "anchor": "setup--execution",
+        "line_start": 49,
+        "line_end": 62,
+        "text": "## Setup & Execution\n\n1. Install Python dependencies:\n   ```bash\n   pip install -r requirements.txt\n   ```\n2. Run test suite:\n   ```bash\n   python -m pytest tests/\n   ```\n3. Start backend service:\n   ```bash\n   uvicorn main:app --reload --port 8000\n   ```",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "cfdc0fea49b45a3bbb481ff09c414b64",
+      "type": "SECTION",
+      "name": "CloudScale E-Commerce Architecture",
+      "properties": {
+        "path": "architecture.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "1eb0240db3ea3e01411ffd868cb654a7a55daeb10f772b96226231d7dd97bc91",
+        "anchor": "cloudscale-e-commerce-architecture",
+        "line_start": 1,
+        "line_end": 2,
+        "text": "# CloudScale E-Commerce Architecture\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "57f86e5d1f0757f6ba2021e0dbfd6e9f",
+      "type": "SECTION",
+      "name": "System Architecture",
+      "properties": {
+        "path": "architecture.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "1eb0240db3ea3e01411ffd868cb654a7a55daeb10f772b96226231d7dd97bc91",
+        "anchor": "system-architecture",
+        "line_start": 3,
+        "line_end": 47,
+        "text": "## System Architecture\n\n```text\n+-------------------------------------------------------------------------------+\n|                                Frontend Client                                |\n|    (React / JavaScript: CartManager, PaymentService, APIClient, AuthContext)   |\n+---------------------------------------+---------------------------------------+\n                                        | HTTP / JSON REST\n                                        v\n+-------------------------------------------------------------------------------+\n|                                  API Gateway                                  |\n|         (APIGateway, RateLimiter, JWT Authentication & Authorization)         |\n+-------------------+-------------------+-------------------+-------------------+\n                    |                   |                   |\n                    v                   v                   v\n+-----------------------+ +-----------------------+ +-----------------------+\n|      Controllers      | |      Controllers      | |      Controllers      |\n|    AuthController     | |    OrderController    | |   PaymentController   |\n|  InventoryController  | |                       | |                       |\n+-----------+-----------+ +-----------+-----------+ +-----------+-----------+\n            |                         |                         |\n            v                         v                         v\n+-----------------------+ +-----------------------+ +-----------------------+\n|      Services         | |      Services         | |      Services         |\n|      AuthService      | |     OrderService      | |    PaymentGateway     |\n|      JWTService       | |   InventoryService    | |    Stripe / PayPal    |\n+-----------+-----------+ +-----------+-----------+ +-----------+-----------+\n            |                         |                         |\n            |                         +------------+------------+\n            |                                      |\n            v                                      v\n+-----------------------+              +-----------------------+\n|  Notification & Audit |              |     Repositories      |\n| NotificationDispatcher|              |    UserRepository     |\n|      AuditLogger      |              |    OrderRepository    |\n|   (Email/SMS/Audit)   |              |   ProductRepository   |\n+-----------------------+              +-----------+-----------+\n                                                   |\n                                                   v\n                                       +-----------------------+\n                                       |      Data Store       |\n                                       | PostgreSQL / Neo4j    |\n                                       +-----------------------+\n```\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "fa33d5d248485839bdd58c74e5910e27",
+      "type": "SECTION",
+      "name": "Traceability & Dependency Chains",
+      "properties": {
+        "path": "architecture.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "1eb0240db3ea3e01411ffd868cb654a7a55daeb10f772b96226231d7dd97bc91",
+        "anchor": "traceability--dependency-chains",
+        "line_start": 48,
+        "line_end": 54,
+        "text": "## Traceability & Dependency Chains\n\n1. **User Authentication Flow**:\n   `AuthContext (JS)` -> `APIClient` -> `AuthController.handle_login` -> `AuthService.login` -> `UserRepository.find_by_username` -> `JWTService.generate_token` -> `AuditLogger.record_login_attempt`\n\n2. **Order Checkout Flow**:\n   `CheckoutFlow (JS)` -> `CartManager` -> `OrderController.handle_checkout` -> `OrderService.create_order` -> `InventoryService.reserve_stock` -> `ProductRepository.update_stock` -> `PaymentGateway.charge` -> `NotificationDispatcher.send_order_confirmation` -> `OrderRepository.update_status`",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "f4586608d7a85f608480b5235212e8ea",
+      "type": "DOCUMENT",
+      "name": "authentication.md",
+      "properties": {
+        "path": "authentication.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07"
+      }
+    },
+    {
+      "id": "28da37ea5aa3535181db75507843e7c5",
+      "type": "SECTION",
+      "name": "Authentication",
+      "properties": {
+        "path": "authentication.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07",
+        "anchor": "authentication",
+        "line_start": 1,
+        "line_end": 2,
+        "text": "# Authentication\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "6229c9ee60405e04bedae2b3c9bd5077",
+      "type": "SECTION",
+      "name": "Login implementation",
+      "properties": {
+        "path": "authentication.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07",
+        "anchor": "login-implementation",
+        "line_start": 3,
+        "line_end": 7,
+        "text": "## Login implementation\n\nThe login entry point is `src/auth_service.py::AuthService.login`.\nIts manual requirement mapping is REQ-001.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "b29a55baed1e5949934062f42ec0de68",
+      "type": "SECTION",
+      "name": "Repository lookup",
+      "properties": {
+        "path": "authentication.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07",
+        "anchor": "repository-lookup",
+        "line_start": 8,
+        "line_end": 11,
+        "text": "## Repository lookup\n\nUser lookup is defined by `src/user_repository.py::UserRepository.find_by_username`.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "6f6d180272625b81a7486b6e898b9c32",
+      "type": "SECTION",
+      "name": "Review notes",
+      "properties": {
+        "path": "authentication.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07",
+        "anchor": "review-notes",
+        "line_start": 12,
+        "line_end": 15,
+        "text": "## Review notes\n\nThe sample uses an illustrative token format. Runtime security and test\nexecution results require separate verification.",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "1850f869bd535129867827e2c4dd6c40",
+      "type": "SECTION",
+      "name": "Software Requirements Specification (SRS)",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "software-requirements-specification-srs",
+        "line_start": 1,
+        "line_end": 2,
+        "text": "# Software Requirements Specification (SRS)\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "65435589c4705da0bb23bdca343f20da",
+      "type": "SECTION",
+      "name": "System Overview",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "system-overview",
+        "line_start": 3,
+        "line_end": 7,
+        "text": "## System Overview\nCloudScale E-Commerce Platform is a high-availability, microservice-ready online commerce system providing secure customer authentication, shopping cart and checkout processing, multi-provider payment gateway integration, real-time inventory management, automated notification dispatch, and immutable security audit logging.\n\n---\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "a6496a87403a5f0e9a5b2399239df020",
+      "type": "SECTION",
+      "name": "Functional Requirements",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "functional-requirements",
+        "line_start": 8,
+        "line_end": 9,
+        "text": "## Functional Requirements\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "306945b9744d51bebc0f49e406dacbfc",
+      "type": "SECTION",
+      "name": "REQ-001: User Authentication & JWT Session Security",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-001-user-authentication--jwt-session-security",
+        "line_start": 10,
+        "line_end": 12,
+        "text": "### REQ-001: User Authentication & JWT Session Security\nThe system must provide secure user authentication using SHA-256 password hashing with salt, issue signed JSON Web Tokens (JWT) for session management, support token validation, and allow users to explicitly terminate sessions with token revocation.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "f13a8f6fbb4a5c9a9e75dca4cb63c5e4",
+      "type": "SECTION",
+      "name": "REQ-002: Order Placement & State Machine Verification",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-002-order-placement--state-machine-verification",
+        "line_start": 13,
+        "line_end": 15,
+        "text": "### REQ-002: Order Placement & State Machine Verification\nThe system must allow authenticated users to submit orders from their shopping cart, calculate order totals, and transition orders through a rigorous state machine (`PENDING`, `CONFIRMED`, `PAID`, `SHIPPED`, `DELIVERED`, `CANCELLED`).\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "d9fbe646ea685ffdb5bba3bfe5def847",
+      "type": "SECTION",
+      "name": "REQ-003: Payment Gateway Processing & Idempotency",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-003-payment-gateway-processing--idempotency",
+        "line_start": 16,
+        "line_end": 18,
+        "text": "### REQ-003: Payment Gateway Processing & Idempotency\nThe system must integrate with third-party payment gateways (Stripe, PayPal) to securely charge credit cards and UPI, handle refund operations, verify incoming webhook cryptographic signatures, and enforce idempotent transaction execution.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "061ef07943505543b6f02b4b68bed61e",
+      "type": "SECTION",
+      "name": "REQ-004: Inventory Reservation & Warehouse Stock Control",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-004-inventory-reservation--warehouse-stock-control",
+        "line_start": 19,
+        "line_end": 21,
+        "text": "### REQ-004: Inventory Reservation & Warehouse Stock Control\nThe system must perform real-time inventory checks, reserve stock upon order placement, release reserved stock if payment fails or orders are cancelled, decrement warehouse counts upon fulfillment, and trigger restocking alerts when stock levels fall below safe thresholds.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "e7e899a4caec5711b6efd8dbe9ecffdf",
+      "type": "SECTION",
+      "name": "REQ-005: Multi-Channel Customer Notification Dispatch",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-005-multi-channel-customer-notification-dispatch",
+        "line_start": 22,
+        "line_end": 24,
+        "text": "### REQ-005: Multi-Channel Customer Notification Dispatch\nThe system must automatically dispatch notifications to customers across multiple channels (Email, SMS, and In-App) upon critical lifecycle events: order confirmation, payment receipts, tracking updates, and password resets.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "655b44e8da0b5e988e55c6060d781d34",
+      "type": "SECTION",
+      "name": "REQ-006: Audit Logging & Security Compliance Tracking",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-006-audit-logging--security-compliance-tracking",
+        "line_start": 25,
+        "line_end": 27,
+        "text": "### REQ-006: Audit Logging & Security Compliance Tracking\nThe system must record immutable audit logs for all security-sensitive events (login attempts, failed authentications, privilege changes, payment operations, and stock adjustments) with timestamps, actor IDs, IP addresses, and outcome status.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "da791f276cdd53c896150e952c5cc646",
+      "type": "SECTION",
+      "name": "REQ-007: Shopping Cart State Management & Total Calculation",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-007-shopping-cart-state-management--total-calculation",
+        "line_start": 28,
+        "line_end": 30,
+        "text": "### REQ-007: Shopping Cart State Management & Total Calculation\nThe frontend client and backend API must manage reactive cart state, allowing items to be added, modified, or removed, and recalculate itemized subtotals, applicable taxes, discounts, and order totals dynamically.\n",
+        "unresolved_references": []
+      }
+    },
+    {
+      "id": "f608275f7c355d9abc02a453a4580e30",
+      "type": "SECTION",
+      "name": "REQ-008: API Gateway Routing & Rate Limiting",
+      "properties": {
+        "path": "requirements.md",
+        "format": "markdown",
+        "status": "parsed",
+        "content_sha256": "d7cfdb434c25fa7cab2fe43d30c969766ab678ff5fa3d0a3f1bdff468a01c55e",
+        "anchor": "req-008-api-gateway-routing--rate-limiting",
+        "line_start": 31,
+        "line_end": 32,
+        "text": "### REQ-008: API Gateway Routing & Rate Limiting\nThe API Gateway layer must route incoming client requests to appropriate internal microservices, validate bearer authorization headers, enforce per-client rate limits, and sanitize request payloads.",
+        "unresolved_references": []
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "source": "ecommerce-platform",
+      "target": "pkg-src",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "pkg-frontend",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "pkg-tests",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "readme",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "arch-doc",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-doc",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-001",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-002",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-003",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-004",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-005",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-006",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-007",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-008",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-controllers",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-auth-service",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-order-service",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-inventory-service",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-payment-gateway",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-notification-service",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-audit-logger",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-api-gateway",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-user-repo",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-src",
+      "target": "file-product-repo",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-frontend",
+      "target": "file-api-client-js",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-frontend",
+      "target": "file-payment-service-js",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-frontend",
+      "target": "file-checkout-flow-js",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-frontend",
+      "target": "file-auth-context-js",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-tests",
+      "target": "file-test-auth",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-tests",
+      "target": "file-test-orders",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "pkg-tests",
+      "target": "file-test-inventory",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "class-auth-ctrl",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "class-order-ctrl",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "class-pay-ctrl",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "class-inv-ctrl",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-auth-service",
+      "target": "class-auth-svc",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-auth-service",
+      "target": "class-jwt-svc",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-order-service",
+      "target": "class-order-svc",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-order-service",
+      "target": "class-order-repo",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-inventory-service",
+      "target": "class-inv-svc",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-inventory-service",
+      "target": "class-wh-client",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-payment-gateway",
+      "target": "class-pay-gw",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-payment-gateway",
+      "target": "class-stripe-client",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-payment-gateway",
+      "target": "class-paypal-client",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-notification-service",
+      "target": "class-notif-disp",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-audit-logger",
+      "target": "class-audit-logger",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-audit-logger",
+      "target": "class-sec-auditor",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-api-gateway",
+      "target": "class-api-gw",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-api-gateway",
+      "target": "class-rate-limiter",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-user-repo",
+      "target": "class-user-repo",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-user-repo",
+      "target": "f-hash-pw",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-user-repo",
+      "target": "f-validate-email",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-product-repo",
+      "target": "class-product-repo",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-payment-service-js",
+      "target": "class-cart-mgr",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-checkout-flow-js",
+      "target": "class-checkout-flow",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-auth-context-js",
+      "target": "class-auth-ctx",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-api-client-js",
+      "target": "class-api-client",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-ctrl",
+      "target": "m-auth-login",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-ctrl",
+      "target": "m-order-checkout",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-ctrl",
+      "target": "m-order-cancel",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-pay-ctrl",
+      "target": "m-pay-charge",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-inv-ctrl",
+      "target": "m-inv-query",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-svc",
+      "target": "m-auth-do-login",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-svc",
+      "target": "m-auth-verify",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-jwt-svc",
+      "target": "m-jwt-gen",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-svc",
+      "target": "m-order-create",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-svc",
+      "target": "m-order-cancel-svc",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-repo",
+      "target": "m-order-save",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-repo",
+      "target": "m-order-update",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-inv-svc",
+      "target": "m-inv-check",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-inv-svc",
+      "target": "m-inv-reserve",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-product-repo",
+      "target": "m-prod-stock",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-product-repo",
+      "target": "m-prod-decrement",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-pay-gw",
+      "target": "m-pay-exec-charge",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-pay-gw",
+      "target": "m-pay-refund",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-stripe-client",
+      "target": "m-stripe-intent",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-notif-disp",
+      "target": "m-notif-send-order",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-notif-disp",
+      "target": "m-notif-send-alert",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-audit-logger",
+      "target": "m-audit-log",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-audit-logger",
+      "target": "m-audit-login-attempt",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-api-gw",
+      "target": "m-gw-route",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-rate-limiter",
+      "target": "m-gw-limit",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-user-repo",
+      "target": "m-user-find",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-cart-mgr",
+      "target": "m-js-add-item",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-checkout-flow",
+      "target": "m-js-checkout",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-ctx",
+      "target": "m-js-auth-login",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "req-001",
+      "target": "m-auth-do-login",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "req-002",
+      "target": "m-order-create",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "req-003",
+      "target": "m-pay-exec-charge",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "req-004",
+      "target": "m-inv-reserve",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "req-005",
+      "target": "m-notif-send-order",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "req-006",
+      "target": "m-audit-log",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "req-007",
+      "target": "m-js-add-item",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "req-008",
+      "target": "m-gw-route",
+      "type": "IMPLEMENTED_BY",
+      "properties": {
+        "provenance": "manual"
+      }
+    },
+    {
+      "source": "m-js-auth-login",
+      "target": "m-auth-login",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-auth-login",
+      "target": "m-auth-do-login",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-auth-login",
+      "target": "m-audit-login-attempt",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-audit-login-attempt",
+      "target": "m-audit-log",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-auth-do-login",
+      "target": "m-user-find",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-auth-do-login",
+      "target": "m-jwt-gen",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-auth-do-login",
+      "target": "f-hash-pw",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-js-checkout",
+      "target": "m-order-checkout",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-order-checkout",
+      "target": "m-order-create",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-order-create",
+      "target": "m-order-save",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-order-checkout",
+      "target": "m-inv-reserve",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-inv-reserve",
+      "target": "m-inv-check",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-inv-check",
+      "target": "m-prod-stock",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-inv-reserve",
+      "target": "m-prod-decrement",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-order-checkout",
+      "target": "m-notif-send-order",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-pay-charge",
+      "target": "m-pay-exec-charge",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-pay-exec-charge",
+      "target": "m-stripe-intent",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-pay-charge",
+      "target": "m-audit-log",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-gw-route",
+      "target": "m-gw-limit",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "m-gw-route",
+      "target": "m-auth-verify",
+      "type": "CALLS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-ctrl",
+      "target": "class-auth-svc",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-ctrl",
+      "target": "class-audit-logger",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-svc",
+      "target": "class-user-repo",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-auth-svc",
+      "target": "class-jwt-svc",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-ctrl",
+      "target": "class-order-svc",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-ctrl",
+      "target": "class-inv-svc",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-ctrl",
+      "target": "class-notif-disp",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-order-svc",
+      "target": "class-order-repo",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-inv-svc",
+      "target": "class-product-repo",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-pay-ctrl",
+      "target": "class-pay-gw",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-pay-gw",
+      "target": "class-stripe-client",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-api-gw",
+      "target": "class-rate-limiter",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-checkout-flow",
+      "target": "class-cart-mgr",
+      "type": "DEPENDS_ON",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "file-auth-service",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "file-order-service",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "file-inventory-service",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "file-payment-gateway",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "file-audit-logger",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-controllers",
+      "target": "file-notification-service",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-auth-service",
+      "target": "file-user-repo",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-order-service",
+      "target": "file-payment-gateway",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-inventory-service",
+      "target": "file-product-repo",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-checkout-flow-js",
+      "target": "file-payment-service-js",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-checkout-flow-js",
+      "target": "file-api-client-js",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "file-auth-context-js",
+      "target": "file-api-client-js",
+      "type": "IMPORTS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "readme",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "arch-doc",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "req-doc",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "sys-ecommerce",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "sys-ecommerce",
+      "target": "comp-frontend",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "sys-ecommerce",
+      "target": "comp-backend",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "sys-ecommerce",
+      "target": "comp-tests",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-frontend",
+      "target": "sys-ecommerce",
+      "type": "PART_OF",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "sys-ecommerce",
+      "type": "PART_OF",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-tests",
+      "target": "sys-ecommerce",
+      "type": "PART_OF",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-frontend",
+      "target": "comp-backend",
+      "type": "COMMUNICATES_WITH",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "comp-api-surface",
+      "type": "EXPOSES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-api-gw",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-auth",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-orders",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-inventory",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-payments",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-notifications",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-audit",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "svc-api-gw",
+      "type": "EXPOSES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "svc-api-gw",
+      "target": "svc-auth",
+      "type": "COMMUNICATES_WITH",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "svc-api-gw",
+      "target": "svc-orders",
+      "type": "COMMUNICATES_WITH",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "svc-orders",
+      "target": "svc-payments",
+      "type": "COMMUNICATES_WITH",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "svc-orders",
+      "target": "svc-inventory",
+      "type": "COMMUNICATES_WITH",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "svc-orders",
+      "target": "svc-notifications",
+      "type": "COMMUNICATES_WITH",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-frontend",
+      "target": "tech-react",
+      "type": "USES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-frontend",
+      "target": "tech-vite",
+      "type": "USES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "tech-fastapi",
+      "type": "USES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "tech-neo4j",
+      "type": "USES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "tech-postgres",
+      "type": "USES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "tech-redis",
+      "type": "USES",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-backend",
+      "target": "pkg-src",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-frontend",
+      "target": "pkg-frontend",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "comp-tests",
+      "target": "pkg-tests",
+      "type": "CONTAINS",
+      "properties": {
+        "provenance": "repository"
+      }
+    },
+    {
+      "source": "class-user-repo",
+      "target": "m-user-find-by-id",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "65842ddd28fa5ffe8c4876dcb85f8d25",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "65842ddd28fa5ffe8c4876dcb85f8d25",
+      "target": "79caa77df93c5a768663badcd6f40834",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "class-user-repo",
+      "target": "79caa77df93c5a768663badcd6f40834",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 8,
+        "line_end": 8,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "class-jwt-svc",
+      "target": "79caa77df93c5a768663badcd6f40834",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 9,
+        "line_end": 9,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "class-auth-svc",
+      "target": "79caa77df93c5a768663badcd6f40834",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 10,
+        "line_end": 10,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "m-auth-do-login",
+      "target": "79caa77df93c5a768663badcd6f40834",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 12,
+        "line_end": 12,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "m-auth-verify",
+      "target": "79caa77df93c5a768663badcd6f40834",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 14,
+        "line_end": 14,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "65842ddd28fa5ffe8c4876dcb85f8d25",
+      "target": "908fe59aa214510a874fd99e666dbd47",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "class-user-repo",
+      "target": "908fe59aa214510a874fd99e666dbd47",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 18,
+        "line_end": 18,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "class-jwt-svc",
+      "target": "908fe59aa214510a874fd99e666dbd47",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 19,
+        "line_end": 19,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "class-auth-svc",
+      "target": "908fe59aa214510a874fd99e666dbd47",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 20,
+        "line_end": 20,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "m-auth-do-login",
+      "target": "908fe59aa214510a874fd99e666dbd47",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_auth.py",
+        "line_start": 23,
+        "line_end": 23,
+        "provenance": "static_reference",
+        "content_sha256": "cedc8277500464335cc865d0cdab0e1caa9966cd6747d24793fb6c8bfd110efe"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "e9fafed230985bce8767c67c888aa5d1",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "e9fafed230985bce8767c67c888aa5d1",
+      "target": "5f69d83e0d4c5333844051d7d8955bd9",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "class-product-repo",
+      "target": "5f69d83e0d4c5333844051d7d8955bd9",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 8,
+        "line_end": 8,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "class-wh-client",
+      "target": "5f69d83e0d4c5333844051d7d8955bd9",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 9,
+        "line_end": 9,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "class-inv-svc",
+      "target": "5f69d83e0d4c5333844051d7d8955bd9",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 10,
+        "line_end": 10,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "m-inv-reserve",
+      "target": "5f69d83e0d4c5333844051d7d8955bd9",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 13,
+        "line_end": 13,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "m-prod-stock",
+      "target": "5f69d83e0d4c5333844051d7d8955bd9",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 16,
+        "line_end": 16,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "e9fafed230985bce8767c67c888aa5d1",
+      "target": "42af11c677c0571b99a087cdc3c60125",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "class-product-repo",
+      "target": "42af11c677c0571b99a087cdc3c60125",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 20,
+        "line_end": 20,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "class-wh-client",
+      "target": "42af11c677c0571b99a087cdc3c60125",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 21,
+        "line_end": 21,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "class-inv-svc",
+      "target": "42af11c677c0571b99a087cdc3c60125",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 22,
+        "line_end": 22,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "m-inv-reserve",
+      "target": "42af11c677c0571b99a087cdc3c60125",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_inventory.py",
+        "line_start": 25,
+        "line_end": 25,
+        "provenance": "static_reference",
+        "content_sha256": "4c4ccb60f267abe5c48fef9c5085ef4d6bc29cda2a4fbb9abf53e50e0d08a656"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "a0f67981b6d45c70be71daedb30e81fd",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "a0f67981b6d45c70be71daedb30e81fd",
+      "target": "880b420139f65382a202b056fe81be64",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "class-order-repo",
+      "target": "880b420139f65382a202b056fe81be64",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_orders.py",
+        "line_start": 12,
+        "line_end": 12,
+        "provenance": "static_reference",
+        "content_sha256": "94c3e3a67d1b472f91f5a98509b40ecf18e41a6c08b85e9f9430a04385e9d399"
+      }
+    },
+    {
+      "source": "class-order-svc",
+      "target": "880b420139f65382a202b056fe81be64",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_orders.py",
+        "line_start": 14,
+        "line_end": 14,
+        "provenance": "static_reference",
+        "content_sha256": "94c3e3a67d1b472f91f5a98509b40ecf18e41a6c08b85e9f9430a04385e9d399"
+      }
+    },
+    {
+      "source": "m-order-create",
+      "target": "880b420139f65382a202b056fe81be64",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_orders.py",
+        "line_start": 17,
+        "line_end": 17,
+        "provenance": "static_reference",
+        "content_sha256": "94c3e3a67d1b472f91f5a98509b40ecf18e41a6c08b85e9f9430a04385e9d399"
+      }
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "ca39dfc3620255f492e389d91b488e62",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "ca39dfc3620255f492e389d91b488e62",
+      "target": "8004a6f0abee521bb69ab26c9c3c3b80",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "8004a6f0abee521bb69ab26c9c3c3b80",
+      "target": "a2266b583b4a5ef2b3b99b210102a8cf",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "class-user-repo",
+      "target": "a2266b583b4a5ef2b3b99b210102a8cf",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_user_repository.py",
+        "line_start": 15,
+        "line_end": 15,
+        "provenance": "static_reference",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f"
+      }
+    },
+    {
+      "source": "m-user-find-by-id",
+      "target": "a2266b583b4a5ef2b3b99b210102a8cf",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_user_repository.py",
+        "line_start": 16,
+        "line_end": 16,
+        "provenance": "static_reference",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f"
+      }
+    },
+    {
+      "source": "ca39dfc3620255f492e389d91b488e62",
+      "target": "dad16b182001516aa0501cf8e52d5a30",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "f-validate-email",
+      "target": "dad16b182001516aa0501cf8e52d5a30",
+      "type": "TESTED_BY",
+      "properties": {
+        "path": "tests/test_user_repository.py",
+        "line_start": 21,
+        "line_end": 21,
+        "provenance": "static_reference",
+        "content_sha256": "a52ad5cf05798d6e43ff3a3e4e134a6a3dcff1024e0cd0e3339289171b3d4e2f"
+      }
+    },
+    {
+      "source": "ca39dfc3620255f492e389d91b488e62",
+      "target": "7f347aef5a6d5dd5bc5223fff90ff186",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "ca39dfc3620255f492e389d91b488e62",
+      "target": "262af26f68c957f9b5ea362d41ee2075",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "pkg-tests",
+      "target": "65842ddd28fa5ffe8c4876dcb85f8d25",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "pkg-tests",
+      "target": "e9fafed230985bce8767c67c888aa5d1",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "pkg-tests",
+      "target": "a0f67981b6d45c70be71daedb30e81fd",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "pkg-tests",
+      "target": "ca39dfc3620255f492e389d91b488e62",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "readme",
+      "target": "187cc651de445fda9172a0f929ce5ece",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "readme",
+      "target": "edd21479a94c5c7a90905bbd62ae3534",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "readme",
+      "target": "4780600c9c5055899a5c8b2e0c6a8595",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "readme",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-001",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 40,
+        "line_end": 40,
+        "reference": "REQ-001",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-001",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 40,
+        "line_end": 40,
+        "reference": "REQ-001",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-002",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 41,
+        "line_end": 41,
+        "reference": "REQ-002",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-002",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 41,
+        "line_end": 41,
+        "reference": "REQ-002",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-003",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 42,
+        "line_end": 42,
+        "reference": "REQ-003",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-003",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 42,
+        "line_end": 42,
+        "reference": "REQ-003",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-004",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 43,
+        "line_end": 43,
+        "reference": "REQ-004",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-004",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 43,
+        "line_end": 43,
+        "reference": "REQ-004",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-005",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 44,
+        "line_end": 44,
+        "reference": "REQ-005",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-005",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 44,
+        "line_end": 44,
+        "reference": "REQ-005",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-006",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 45,
+        "line_end": 45,
+        "reference": "REQ-006",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-006",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 45,
+        "line_end": 45,
+        "reference": "REQ-006",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-007",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 46,
+        "line_end": 46,
+        "reference": "REQ-007",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-007",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 46,
+        "line_end": 46,
+        "reference": "REQ-007",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "target": "req-008",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "README.md",
+        "line_start": 47,
+        "line_end": 47,
+        "reference": "REQ-008",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "req-008",
+      "target": "1cc1c8720c075a1da171ef22c8f5bf79",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "README.md",
+        "line_start": 47,
+        "line_end": 47,
+        "reference": "REQ-008",
+        "provenance": "explicit_reference",
+        "content_sha256": "0c4f97ee9f2e09a2783116128528216e11221a90b5ac9043e9dc5f27c03c59be"
+      }
+    },
+    {
+      "source": "readme",
+      "target": "e9057a8ec1165e0eae740654e94ab45d",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "arch-doc",
+      "target": "cfdc0fea49b45a3bbb481ff09c414b64",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "arch-doc",
+      "target": "57f86e5d1f0757f6ba2021e0dbfd6e9f",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "arch-doc",
+      "target": "fa33d5d248485839bdd58c74e5910e27",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "ecommerce-platform",
+      "target": "f4586608d7a85f608480b5235212e8ea",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "f4586608d7a85f608480b5235212e8ea",
+      "target": "28da37ea5aa3535181db75507843e7c5",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "f4586608d7a85f608480b5235212e8ea",
+      "target": "6229c9ee60405e04bedae2b3c9bd5077",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "6229c9ee60405e04bedae2b3c9bd5077",
+      "target": "m-auth-do-login",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "authentication.md",
+        "line_start": 5,
+        "line_end": 5,
+        "reference": "src/auth_service.py::AuthService.login",
+        "provenance": "explicit_reference",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07"
+      }
+    },
+    {
+      "source": "m-auth-do-login",
+      "target": "6229c9ee60405e04bedae2b3c9bd5077",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "authentication.md",
+        "line_start": 5,
+        "line_end": 5,
+        "reference": "src/auth_service.py::AuthService.login",
+        "provenance": "explicit_reference",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07"
+      }
+    },
+    {
+      "source": "f4586608d7a85f608480b5235212e8ea",
+      "target": "b29a55baed1e5949934062f42ec0de68",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "b29a55baed1e5949934062f42ec0de68",
+      "target": "m-user-find",
+      "type": "REFERENCES",
+      "properties": {
+        "path": "authentication.md",
+        "line_start": 10,
+        "line_end": 10,
+        "reference": "src/user_repository.py::UserRepository.find_by_username",
+        "provenance": "explicit_reference",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07"
+      }
+    },
+    {
+      "source": "m-user-find",
+      "target": "b29a55baed1e5949934062f42ec0de68",
+      "type": "DOCUMENTED_BY",
+      "properties": {
+        "path": "authentication.md",
+        "line_start": 10,
+        "line_end": 10,
+        "reference": "src/user_repository.py::UserRepository.find_by_username",
+        "provenance": "explicit_reference",
+        "content_sha256": "d572126544f80317795273e4e7095f3f7dd0f0fab0440716fd1a3c3a3e475f07"
+      }
+    },
+    {
+      "source": "f4586608d7a85f608480b5235212e8ea",
+      "target": "6f6d180272625b81a7486b6e898b9c32",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "1850f869bd535129867827e2c4dd6c40",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "65435589c4705da0bb23bdca343f20da",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "a6496a87403a5f0e9a5b2399239df020",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "306945b9744d51bebc0f49e406dacbfc",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "f13a8f6fbb4a5c9a9e75dca4cb63c5e4",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "d9fbe646ea685ffdb5bba3bfe5def847",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "061ef07943505543b6f02b4b68bed61e",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "e7e899a4caec5711b6efd8dbe9ecffdf",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "655b44e8da0b5e988e55c6060d781d34",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "da791f276cdd53c896150e952c5cc646",
+      "type": "CONTAINS",
+      "properties": {}
+    },
+    {
+      "source": "req-doc",
+      "target": "f608275f7c355d9abc02a453a4580e30",
+      "type": "CONTAINS",
+      "properties": {}
+    }
+  ]
+}

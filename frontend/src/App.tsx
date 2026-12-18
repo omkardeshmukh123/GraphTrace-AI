@@ -50,7 +50,7 @@ function ProjectRoutes({ openUpload, projectRevision }: { openUpload: () => void
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL}>
       <AppShell>
         {(openUpload, projectRevision) => <ProjectRoutes openUpload={openUpload} projectRevision={projectRevision} />}
       </AppShell>

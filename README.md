@@ -7,7 +7,7 @@
 ## Member 4 — Frontend & visualization
 
 [![Launch interactive frontend](https://img.shields.io/badge/Launch-Interactive%20Frontend-087F73?style=for-the-badge)](https://graphtrace-flow-sj-9127.blondbuttercup256.chatgpt.site/)
-[![Open integrated frontend](https://img.shields.io/badge/Open-Integrated%20Frontend%20(Local)-3B82F6?style=for-the-badge)](http://localhost:5173)
+[![Open GraphTrace Studio Live](https://img.shields.io/badge/Open-GraphTrace%20Studio%20Live-3B82F6?style=for-the-badge)](https://shrikantjathar2005.github.io/graphtrace-studio/)
 [![Browse frontend code](https://img.shields.io/badge/Browse-Frontend%20Source-161B22?style=for-the-badge)](frontend/)
 
 [Explore GraphTrace V2's own source graph](https://graphtrace-flow-sj-9127.blondbuttercup256.chatgpt.site/#self)
