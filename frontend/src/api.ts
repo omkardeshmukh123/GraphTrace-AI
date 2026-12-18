@@ -438,14 +438,15 @@ function loadStaticFixture(projectId: string): Promise<RawArtifactGraph> {
 function toStaticSummary(g: RawArtifactGraph): ProjectSummary {
   const counts: Record<string, number> = {};
   for (const n of g.nodes) counts[n.type] = (counts[n.type] ?? 0) + 1;
+  const projectNode = g.nodes.find((n) => n.type === 'PROJECT');
   return {
     id: g.project_id,
-    name: g.project_name,
+    name: g.project_name ?? projectNode?.name ?? g.project_id,
     node_count: g.nodes.length,
     relationship_count: g.relationships.length,
     counts,
     status: 'ready',
-    source: g.source ?? 'static_demo',
+    source: String(projectNode?.properties?.source ?? g.source ?? 'static_demo'),
   };
 }
 

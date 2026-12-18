@@ -46,7 +46,7 @@ export default function AppShell({ children }: {
   const base = '/projects/' + currentProjectId;
   const section = sections.find(([, , path]) => location.pathname === base + path);
   const brand = <Link onClick={() => setMobile(false)} className="brand" to="/" aria-label="GraphTrace Studio projects">
-    <img src="/studio.svg" width="32" height="32" alt="" />
+    <img src={`${import.meta.env.BASE_URL}studio.svg`} width="32" height="32" alt="" />
     <span>GraphTrace <em>Studio</em></span>
   </Link>;
   const closeMenu = () => setMobile(false);
