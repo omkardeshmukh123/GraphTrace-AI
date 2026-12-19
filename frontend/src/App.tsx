@@ -21,6 +21,21 @@ class PageErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
 
+  componentDidCatch(error: Error) {
+    const msg = error?.message ?? '';
+    const isChunkError = /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(msg);
+    if (isChunkError && typeof window !== 'undefined') {
+      try {
+        if (!sessionStorage.getItem('gt_chunk_reload')) {
+          sessionStorage.setItem('gt_chunk_reload', '1');
+          window.location.reload();
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
+
   render() {
     return this.state.failed ? <section className="page-container">
       <h1 role="alert">This page could not load</h1>
