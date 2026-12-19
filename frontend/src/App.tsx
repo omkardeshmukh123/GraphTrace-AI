@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, Routes, Route, useLocation } from 'react-router-dom';
 import AppShell from './components/AppShell';
 import Home from './pages/Home';
 import Projects from './pages/Projects';
@@ -61,7 +61,7 @@ function ProjectRoutes({ openUpload, projectRevision }: { openUpload: () => void
         <Route path="/projects/:projectId/ask" element={<AskAI />} />
         <Route path="/projects/:projectId/tests" element={<Tests />} />
         <Route path="/projects/:projectId/documentation" element={<Documentation />} />
-        <Route path="*" element={<section className="page-container"><h1 className="page-title">Page not found</h1><a href="/">Return to projects</a></section>} />
+        <Route path="*" element={<section className="page-container"><h1 className="page-title">Page not found</h1><Link to="/projects">Return to projects</Link></section>} />
       </Routes>
     </Suspense>
   </PageErrorBoundary>;

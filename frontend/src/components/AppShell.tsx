@@ -1,6 +1,6 @@
 import { Icon } from './Icon';
 import { intelligenceSections, sections, workspaceSections } from '../navigation';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import type { ProjectSummary } from '../api';
@@ -16,8 +16,10 @@ export default function AppShell({ children }: {
   const location = useLocation();
   const navigate = useNavigate();
 
+  // Normalize trailing slashes so direct URLs like /projects/demo/ match routes & active nav
+  const cleanPath = location.pathname.replace(/\/+$/, '') || '/';
   // Extract project ID from pathname (e.g. /projects/demo/graph -> demo)
-  const pathMatch = location.pathname.match(/\/projects\/([^/]+)/);
+  const pathMatch = cleanPath.match(/\/projects\/([^/]+)/);
   const currentProjectId = pathMatch ? pathMatch[1] : null;
 
   const [health, setHealth] = useState<{ status: string; store: string } | null>(null);
@@ -58,12 +60,14 @@ export default function AppShell({ children }: {
 
   const [compactOverride, setCompactOverride] = useState<boolean | null>(null);
   const compact = compactOverride ?? location.pathname.endsWith('/editor');
-  const [mobile, setMobile] = useState(false);
+  const [mobileOpenPath, setMobileOpenPath] = useState<string | null>(null);
+  const mobile = mobileOpenPath === cleanPath;
+  const setMobile = useCallback((open: boolean) => setMobileOpenPath(open ? cleanPath : null), [cleanPath]);
   const [themeId, setThemeId] = useTheme();
   const project = projects.find(item => item.id === currentProjectId);
   const base = '/projects/' + currentProjectId;
-  const section = sections.find(([, , path]) => location.pathname === base + path);
-  const isLanding = location.pathname === '/';
+  const section = sections.find(([, , path]) => cleanPath === base + path);
+  const isLanding = cleanPath === '/';
   const brand = (
     <Link onClick={() => setMobile(false)} className="brand" to="/" aria-label="GraphTrace Studio home">
       <GraphTraceBrand compact={Boolean(currentProjectId && compact)} />
@@ -87,7 +91,7 @@ export default function AppShell({ children }: {
       desktop.removeEventListener('change', close);
       document.removeEventListener('keydown', escape);
     };
-  }, [mobile]);
+  }, [mobile, setMobile]);
 
   if (isLanding) {
     return (

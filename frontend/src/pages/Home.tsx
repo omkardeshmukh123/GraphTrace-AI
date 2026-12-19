@@ -157,6 +157,7 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
   const hoveredHero = heroGraph.nodes.find((p) => p.node.id === hoveredNodeId) ?? null;
 
   const navigateWithTransition = (to: string) => {
+    if (transitioning) return;
     if (reduced) {
       navigate(to);
       return;
