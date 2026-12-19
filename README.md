@@ -6,11 +6,11 @@
 
 ## Member 4 — Frontend & visualization
 
-[![Open GraphTrace Studio Live](https://img.shields.io/badge/Open-GraphTrace%20Studio%20Live-FF9857?style=for-the-badge&logo=vercel&logoColor=white)](https://shrikantjathar2005.github.io/graphtrace-studio/)
+[![Open GraphTrace Studio Live](https://img.shields.io/badge/Open-GraphTrace%20Studio%20Live-0D0D0D?style=for-the-badge&logoColor=white)](https://shrikantjathar2005.github.io/graphtrace-studio/)
 [![Launch interactive frontend](https://img.shields.io/badge/Launch-Interactive%20Frontend-087F73?style=for-the-badge)](https://graphtrace-flow-sj-9127.blondbuttercup256.chatgpt.site/)
 [![Browse frontend code](https://img.shields.io/badge/Browse-Frontend%20Source-161B22?style=for-the-badge)](frontend/)
 
-> **Public Website:** [https://shrikantjathar2005.github.io/graphtrace-studio/](https://shrikantjathar2005.github.io/graphtrace-studio/) — Alpine product website, Living Clusters knowledge graph, integrated Monaco Code Editor, and Change Impact workspace.
+> **Public Live Website:** [https://shrikantjathar2005.github.io/graphtrace-studio/](https://shrikantjathar2005.github.io/graphtrace-studio/) — ChatGPT Monochrome (Black & White) default UI/UX (with Alpine & 4 other themes selectable), Living Clusters knowledge graph, integrated Monaco Code Editor, and Change Impact workspace.
 
 [Explore GraphTrace V2's own source graph](https://graphtrace-flow-sj-9127.blondbuttercup256.chatgpt.site/#self)
 
