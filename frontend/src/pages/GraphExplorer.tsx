@@ -1451,7 +1451,14 @@ function ProjectGraph() {
               <Icon name="plus" size={14} />
             </button>
             <span className="v2-sep" />
-            <button type="button" onClick={() => flowRef.current?.fit()} title="Fit graph to view">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusNeighborsMode(false);
+                flowRef.current?.fit();
+              }}
+              title="Reset view and fit graph to overview"
+            >
               Fit
             </button>
             <button type="button" onClick={() => setMotion((v) => !v)} title="Toggle particle & physics motion">
@@ -1692,7 +1699,11 @@ function ProjectGraph() {
             onExplore={() => focus(selectedNode.id)}
             onImpact={() => setImpactNodeId((cur) => (cur === selectedNode.id ? null : selectedNode.id))}
             isImpactActive={impactNodeId === selectedNode.id}
-            onFocusCamera={() => flowRef.current?.focusNode(selectedNode.id, 1.65)}
+            onFocusCamera={() => {
+              setFocusNeighborsMode(true);
+              const rightInset = typeof window !== 'undefined' && window.innerWidth > 900 ? 340 : 0;
+              flowRef.current?.focusNode(selectedNode.id, 1.65, undefined, rightInset);
+            }}
             onStartPath={() => {
               setPathStartId(selectedNode.id);
               setPathEndId(null);

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, forwardRef } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, forwardRef } from 'react';
 import type { GraphEdge, GraphNode } from '../api';
-import { edgePairKey, isInferredEdge } from '../graphLayout';
+import { computeSubgraphFocusCamera, edgePairKey, isInferredEdge } from '../graphLayout';
 import type { GraphLayoutMode, PositionedNode } from '../graphLayout';
 import { nodeColor } from '../nodeColors';
 import { Icon } from './Icon';
@@ -11,7 +11,7 @@ export interface FlowGraphHandle {
   zoomOut: () => void;
   zoomReset: () => void;
   fit: () => void;
-  focusNode: (id: string, zoom?: number) => void;
+  focusNode: (id: string, zoom?: number, neighborIds?: string[], rightInset?: number) => void;
   getCamera: () => { x: number; y: number; z: number };
   setCamera: (cam: { x: number; y: number; z: number }) => void;
 }
@@ -133,6 +133,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const minimapRef = useRef<HTMLCanvasElement>(null);
   const labelsRef = useRef<HTMLDivElement>(null);
+  const [zoomTier, setZoomTier] = useState<'Modules' | 'Files' | 'Classes' | 'Functions'>('Modules');
 
   const stateRef = useRef({
     W: 0,
@@ -357,11 +358,31 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
     s.dirty = true;
   }, []);
 
-  const focusNode = useCallback((id: string, z = 1.65) => {
+  const focusNode = useCallback((id: string, z = 1.65, neighborIds?: string[], rightInset = 0) => {
     const s = stateRef.current;
     const p = s.points.get(id);
     if (!p) return;
-    s.goal = { x: (s.W / 2 - p.x) * z, y: (s.H / 2 - p.y) * z, z };
+
+    const directIds = new Set<string>(neighborIds ?? []);
+    if (!neighborIds) {
+      for (const e of propsRef.current.edges) {
+        const src = typeof e.source === 'object' ? (e.source as GraphNode).id : e.source;
+        const tgt = typeof e.target === 'object' ? (e.target as GraphNode).id : e.target;
+        if (src === id && tgt !== id) directIds.add(tgt);
+        else if (tgt === id && src !== id) directIds.add(src);
+      }
+    }
+
+    const pts: Array<{ x: number; y: number; r?: number }> = [{ x: p.x, y: p.y, r: p.r }];
+    for (const nid of directIds) {
+      const np = s.points.get(nid);
+      if (np) pts.push({ x: np.x, y: np.y, r: np.r });
+    }
+
+    s.goal = computeSubgraphFocusCamera(pts, s.W, s.H, {
+      isolatedZoom: z,
+      rightInset,
+    });
     s.dirty = true;
   }, []);
 
@@ -850,7 +871,14 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
       if (labelsEl && pr.showLabels) {
         const used: [number, number, number][] = [];
         const children = [...labelsEl.children] as HTMLElement[];
-        children.sort((a, b) => Number(b.dataset.node === active) - Number(a.dataset.node === active));
+        const priorityOf = (el: HTMLElement) => {
+          const id = el.dataset.node;
+          if (id === pr.selectedId || id === pr.hoverId) return 3;
+          if (id && neighbors.has(id)) return 2;
+          if (id && nodeById.get(id)?.isClusterHub) return 1;
+          return 0;
+        };
+        children.sort((a, b) => priorityOf(b) - priorityOf(a));
 
         for (const el of children) {
           const id = el.dataset.node;
@@ -861,36 +889,62 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
           if (!pt || !n || !p) continue;
           let [x] = pt;
           const [, y] = pt;
-          const bw = el.offsetWidth || 90;
-          const bh = el.offsetHeight || 26;
-          let cy = y + (!n.isClusterHub ? -28 : p.r * Math.pow(s.cam.z, 0.38) + 26);
+          const isAlwaysVisible = id === pr.selectedId || id === pr.hoverId;
 
-          if (x > -10 && x < s.W + 10) {
-            x = Math.max(bw / 2 + 4, Math.min(s.W - bw / 2 - 4, x));
-          }
-          const pad = Math.max(2, Math.round(4 + (1 - pr.labelDensity) * 32));
-          if (
-            !n.isClusterHub
-            && id !== active
-            && pr.labelDensity < 0.95
-            && used.some(([u, v, w]) => Math.abs(x - u) < (w + bw) / 2 + pad && Math.abs(cy - v) < bh + pad)
-          ) {
+          if (!isAlwaysVisible && (x < -40 || x > s.W + 40 || y < -40 || y > s.H + 40)) {
             el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
             continue;
           }
-          for (
-            let attempt = 0;
-            attempt < 10 && used.some(([u, v, w]) => Math.abs(x - u) < (w + bw) / 2 + 4 && Math.abs(cy - v) < bh + 4);
-            attempt++
-          ) {
-            cy += !n.isClusterHub ? -bh - 4 : bh + 4;
+
+          const bw = el.offsetWidth || 90;
+          const bh = el.offsetHeight || 26;
+          const minX = bw / 2 + 6;
+          const maxX = Math.max(minX, s.W - bw / 2 - 6);
+          const minY = bh / 2 + 6;
+          const maxY = Math.max(minY, s.H - bh / 2 - 6);
+          x = Math.max(minX, Math.min(maxX, x));
+
+          const baseOffset = !n.isClusterHub
+            ? -(p.r * Math.pow(s.cam.z, 0.35) + 18)
+            : p.r * Math.pow(s.cam.z, 0.38) + 22;
+          let cy = y + baseOffset;
+          if (cy < minY) cy = y + Math.abs(baseOffset);
+          cy = Math.max(minY, Math.min(maxY, cy));
+
+          const pad = Math.max(2, Math.round(4 + (1 - pr.labelDensity) * 28));
+          const overlaps = (tx: number, ty: number, pPad: number) =>
+            used.some(([u, v, w]) => Math.abs(tx - u) < (w + bw) / 2 + pPad && Math.abs(ty - v) < bh + pPad);
+
+          if (!isAlwaysVisible && !n.isClusterHub && pr.labelDensity < 0.95 && overlaps(x, cy, pad)) {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+            continue;
           }
+
+          for (let attempt = 1; attempt <= 4 && overlaps(x, cy, 4); attempt++) {
+            const dir = attempt % 2 === 1 ? -1 : 1;
+            const step = Math.ceil(attempt / 2) * (bh + 4);
+            cy = Math.max(minY, Math.min(maxY, y + baseOffset + dir * step));
+          }
+
+          if (!isAlwaysVisible && !n.isClusterHub && overlaps(x, cy, 2)) {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+            continue;
+          }
+
           used.push([x, cy, bw]);
           el.style.left = `${x}px`;
           el.style.top = `${cy}px`;
           el.style.transform = 'translate(-50%, -50%)';
-          el.style.opacity =
-            active != null && pr.focusNeighborsMode && !neighbors.has(id) && !traceSet.has(id) ? '0.54' : '1';
+          el.style.zIndex = isAlwaysVisible ? '12' : n.isClusterHub ? '6' : '4';
+          el.style.pointerEvents = 'auto';
+          el.style.opacity = isAlwaysVisible
+            ? '1'
+            : active != null && pr.focusNeighborsMode && !neighbors.has(id) && !traceSet.has(id)
+              ? '0.45'
+              : '1';
         }
       }
 
@@ -909,6 +963,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
               : 'Functions';
       if (tier !== s.lastTier) {
         s.lastTier = tier;
+        setZoomTier(tier);
         pr.onSemanticTierChange?.(tier);
       }
 
@@ -1152,15 +1207,55 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
     };
   }, [nodeById, placeNodes, zoomBy]);
 
-  // Visible labels: cluster hubs + active/selected/traced child nodes
+  // Visible labels: cluster hubs + active/selected/traced/neighbor nodes + semantic zoom tier nodes
   const visibleLabels = useMemo(() => {
     if (!showLabels) return [];
     const activeSet = new Set<string>(tracedNodeIds);
     if (selectedId) activeSet.add(selectedId);
     if (hoverId) activeSet.add(hoverId);
+    const focusAnchor = hoverId ?? selectedId;
+    if (focusAnchor && focusNeighborsMode) {
+      for (const e of edges) {
+        const src = typeof e.source === 'object' ? (e.source as GraphNode).id : e.source;
+        const tgt = typeof e.target === 'object' ? (e.target as GraphNode).id : e.target;
+        if (src === focusAnchor) activeSet.add(tgt);
+        else if (tgt === focusAnchor) activeSet.add(src);
+      }
+    }
 
-    return nodes.filter((n) => n.isClusterHub || activeSet.has(n.id));
-  }, [nodes, showLabels, selectedId, hoverId, tracedNodeIds]);
+    const tierTypes = new Set<string>();
+    if (zoomTier === 'Files' || zoomTier === 'Classes' || zoomTier === 'Functions') {
+      tierTypes.add('FILE');
+      tierTypes.add('TEST_FILE');
+      tierTypes.add('REQUIREMENT');
+      tierTypes.add('SERVICE');
+    }
+    if (zoomTier === 'Classes' || zoomTier === 'Functions') {
+      tierTypes.add('CLASS');
+      tierTypes.add('API_ENDPOINT');
+      tierTypes.add('SECTION');
+    }
+    if (zoomTier === 'Functions') {
+      tierTypes.add('METHOD');
+      tierTypes.add('FUNCTION');
+      tierTypes.add('TEST_CASE');
+      tierTypes.add('DOCUMENT');
+    }
+
+    let tierCount = 0;
+    return nodes.filter((n) => {
+      if (n.isClusterHub || activeSet.has(n.id)) return true;
+      if (tierTypes.has(n.type.toUpperCase()) && tierCount < 36) {
+        tierCount += 1;
+        return true;
+      }
+      return false;
+    });
+  }, [nodes, edges, showLabels, selectedId, hoverId, tracedNodeIds, focusNeighborsMode, zoomTier]);
+
+  useEffect(() => {
+    stateRef.current.dirty = true;
+  }, [visibleLabels]);
 
   return (
     <div ref={wrapRef} className="flow-canvas-host">

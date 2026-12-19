@@ -558,3 +558,74 @@ export function computeImpactSet(focalId: string, edges: GraphEdge[], maxDepth =
   }
   return visited;
 }
+
+export interface FocusCameraTarget {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Computes a smooth camera target (x, y, z) that fits and centers the bounding box
+ * of a focused entity and its directly connected neighbors inside the usable viewport.
+ */
+export function computeSubgraphFocusCamera(
+  points: Array<{ x: number; y: number; r?: number }>,
+  viewportW: number,
+  viewportH: number,
+  options?: {
+    padding?: number;
+    minZoom?: number;
+    maxZoom?: number;
+    isolatedZoom?: number;
+    rightInset?: number;
+  }
+): FocusCameraTarget {
+  if (points.length === 0 || viewportW <= 0 || viewportH <= 0) {
+    return { x: 0, y: 0, z: 1 };
+  }
+  const padding = options?.padding ?? 72;
+  const minZoom = options?.minZoom ?? 0.45;
+  const maxZoom = options?.maxZoom ?? 2.35;
+  const isolatedZoom = Math.max(minZoom, Math.min(maxZoom, options?.isolatedZoom ?? 1.65));
+  const rightInset = Math.max(0, Math.min(viewportW * 0.45, options?.rightInset ?? 0));
+
+  const targetCenterX = (viewportW - rightInset) / 2;
+  const targetCenterY = viewportH / 2;
+
+  if (points.length === 1) {
+    const pt = points[0];
+    return {
+      x: targetCenterX - viewportW / 2 - (pt.x - viewportW / 2) * isolatedZoom,
+      y: targetCenterY - viewportH / 2 - (pt.y - viewportH / 2) * isolatedZoom,
+      z: isolatedZoom,
+    };
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const pt of points) {
+    const r = (pt.r ?? 12) + 18;
+    if (pt.x - r < minX) minX = pt.x - r;
+    if (pt.x + r > maxX) maxX = pt.x + r;
+    if (pt.y - r < minY) minY = pt.y - r;
+    if (pt.y + r > maxY) maxY = pt.y + r;
+  }
+
+  const spanX = Math.max(40, maxX - minX);
+  const spanY = Math.max(40, maxY - minY);
+  const usableW = Math.max(120, viewportW - rightInset - padding * 2);
+  const usableH = Math.max(120, viewportH - padding * 2);
+
+  const z = Math.max(minZoom, Math.min(maxZoom, Math.min(usableW / spanX, usableH / spanY)));
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+
+  return {
+    x: targetCenterX - viewportW / 2 - (midX - viewportW / 2) * z,
+    y: targetCenterY - viewportH / 2 - (midY - viewportH / 2) * z,
+    z,
+  };
+}
