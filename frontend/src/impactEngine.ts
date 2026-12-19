@@ -3,6 +3,7 @@ import type { GraphEdge, GraphNode, GraphView } from './api';
 function isInferred(edge: GraphEdge): boolean {
   const props = edge.properties ?? {};
   if (props.inferred === true) return true;
+  if (props.provenance === 'frontend_draft_inferred' || props.draft_status === 'added') return true;
   if (typeof props.confidence === 'number' && props.confidence < 1) return true;
   return /inferred|may_/i.test(edge.type);
 }
@@ -61,15 +62,22 @@ export interface GraphDiffResult {
 
 function edgeStatus(edge: GraphEdge): ImpactStatus {
   const props = edge.properties ?? {};
-  if (props.manually_verified === true || props.verified === true) return 'verified';
   if (isInferred(edge)) return 'inferred';
+  if (props.manually_verified === true || props.verified === true) return 'verified';
   if (typeof props.confidence === 'number' && props.confidence < 0.9) return 'candidate';
   return 'verified';
 }
 
+const PASSIVE_DEPENDENT_EDGES = new Set(['TESTED_BY', 'DOCUMENTED_BY', 'VERIFIED_BY']);
+const GLOBAL_HUB_TYPES = new Set(['REPOSITORY', 'DIRECTORY', 'MODULE', 'PROJECT']);
+
 // Determine dependent propagation: if A depends on B (A -> CALLS/IMPORTS/TESTS/IMPLEMENTS -> B),
-// then changing B affects A. Also for CONTAINS/DEFINES (parent -> child), parent/child context links.
-function buildDependentAdjacency(edges: GraphEdge[]): Map<string, { targetId: string; edge: GraphEdge; label: string }[]> {
+// then changing B affects A. Passive edges (B -> TESTED_BY/DOCUMENTED_BY -> A) flow forward B -> A.
+// CONTAINS/DEFINES only climbs to immediate enclosing code/test containers (never global repo/module hubs).
+function buildDependentAdjacency(
+  edges: GraphEdge[],
+  nodeMap: Map<string, GraphNode>
+): Map<string, { targetId: string; edge: GraphEdge; label: string }[]> {
   const adj = new Map<string, { targetId: string; edge: GraphEdge; label: string }[]>();
   const push = (from: string, to: string, edge: GraphEdge, label: string) => {
     const list = adj.get(from) ?? [];
@@ -84,9 +92,14 @@ function buildDependentAdjacency(edges: GraphEdge[]): Map<string, { targetId: st
     const typeUpper = e.type.toUpperCase();
 
     if (typeUpper === 'CONTAINS' || typeUpper === 'DEFINES') {
-      // Child change impacts parent file/module, and parent file change impacts child symbols
-      push(t, s, e, `contained in`);
-      push(s, t, e, `contains`);
+      const parentType = nodeMap.get(s)?.type?.toUpperCase() ?? '';
+      if (!GLOBAL_HUB_TYPES.has(parentType)) {
+        push(t, s, e, 'contained in');
+        push(s, t, e, 'contains');
+      }
+    } else if (PASSIVE_DEPENDENT_EDGES.has(typeUpper)) {
+      // s is tested/documented/verified by t => changing s affects t
+      push(s, t, e, e.type);
     } else {
       // s depends on t (e.g. s CALLS t, s IMPORTS t, s TESTS t, s IMPLEMENTS t) => change in t affects s
       push(t, s, e, e.type);
@@ -104,14 +117,15 @@ export function analyzeImpact(
 ): ImpactAnalysisResult {
   const nodeMap = new Map(allNodes.map((n) => [n.id, n]));
   const validSeeds = seedIds.filter((id) => nodeMap.has(id));
-  const adj = buildDependentAdjacency(allEdges);
+  const adj = buildDependentAdjacency(allEdges, nodeMap);
 
   const visited = new Set<string>(validSeeds);
-  const queue: { id: string; depth: number; seedId: string; path: ImpactStep[] }[] = validSeeds.map((id) => ({
+  const queue: { id: string; depth: number; seedId: string; path: ImpactStep[]; climbedUp: boolean }[] = validSeeds.map((id) => ({
     id,
     depth: 0,
     seedId: id,
     path: [],
+    climbedUp: false,
   }));
 
   const impacted: ImpactedEntity[] = [];
@@ -122,6 +136,8 @@ export function analyzeImpact(
     if (cur.depth >= maxDepth) continue;
 
     for (const next of adj.get(cur.id) ?? []) {
+      // Never climb up into an enclosing file/class and then fan back down into unrelated siblings
+      if (cur.climbedUp && next.label === 'contains') continue;
       if (visited.has(next.targetId)) continue;
       const targetNode = nodeMap.get(next.targetId);
       if (!targetNode) continue;
@@ -140,6 +156,7 @@ export function analyzeImpact(
       const nextDepth = cur.depth + 1;
       const seedNode = nodeMap.get(cur.seedId);
       const prevNode = nodeMap.get(cur.id);
+      const edgeTypeUpper = next.edge.type.toUpperCase();
 
       const overallStatus: ImpactStatus = nextPath.some((s) => s.status === 'inferred')
         ? 'inferred'
@@ -152,7 +169,9 @@ export function analyzeImpact(
           ? `${targetNode.name} contains ${prevNode?.name ?? cur.id}`
           : next.label === 'contains'
             ? `${targetNode.name} is defined inside ${prevNode?.name ?? cur.id}`
-            : `${targetNode.name} ${next.edge.type.toLowerCase().replaceAll('_', ' ')} ${prevNode?.name ?? cur.id}`;
+            : PASSIVE_DEPENDENT_EDGES.has(edgeTypeUpper)
+              ? `${prevNode?.name ?? cur.id} is ${next.edge.type.toLowerCase().replaceAll('_', ' ')} ${targetNode.name}`
+              : `${targetNode.name} ${next.edge.type.toLowerCase().replaceAll('_', ' ')} ${prevNode?.name ?? cur.id}`;
 
       const entry: ImpactedEntity = {
         node: targetNode,
@@ -164,7 +183,13 @@ export function analyzeImpact(
         status: overallStatus,
       };
       impacted.push(entry);
-      queue.push({ id: next.targetId, depth: nextDepth, seedId: cur.seedId, path: nextPath });
+      queue.push({
+        id: next.targetId,
+        depth: nextDepth,
+        seedId: cur.seedId,
+        path: nextPath,
+        climbedUp: cur.climbedUp || next.label === 'contained in',
+      });
     }
     if (truncated) break;
   }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeSemanticFileDiff, buildDraftGraphOverlay } from '../src/semanticAnalyzer.ts';
+import { analyzeImpact } from '../src/impactEngine.ts';
 import { stripCommonTopFolder } from '../src/sourceStore.ts';
 import type { GraphView } from '../src/api.ts';
 import type { FileDraft } from '../src/draftStore.ts';
@@ -131,6 +132,15 @@ test('buildDraftGraphOverlay creates temporary draft nodes, cyan edges, and brok
   assert.equal(overlay.diff.removedNodeIds.has('fn-obsolete'), true);
   assert.equal(overlay.diff.addedEdgeKeys.has('file-pay::IMPORTS::file-audit'), true);
   assert.equal(overlay.diff.brokenReferenceWarnings.some(w => w.potentiallyAffectedName === 'checkout'), true);
+
+  const addedEdge = overlay.draftGraph.relationships.find(
+    (r) => r.source === 'file-pay' && r.target === 'file-audit' && r.type === 'IMPORTS'
+  );
+  assert.equal(addedEdge?.properties?.inferred, true);
+
+  const draftImpact = analyzeImpact(['file-audit'], overlay.draftGraph.nodes, overlay.draftGraph.relationships, 2);
+  const payImpact = draftImpact.directDependents.find((d) => d.node.id === 'file-pay');
+  assert.equal(payImpact?.status, 'inferred');
 });
 
 test('stripCommonTopFolder strips archive root folder cleanly', () => {

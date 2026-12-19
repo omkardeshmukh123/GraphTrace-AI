@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { computeLineDiff, detectLanguageFromPath, detectTextualSymbolChanges } from '../src/draftStore.ts';
 import { analyzeImpact, buildImpactReportJson, diffGraphs } from '../src/impactEngine.ts';
 import type { GraphEdge, GraphNode, GraphView } from '../src/api.ts';
@@ -83,4 +85,23 @@ test('diffGraphs and buildImpactReportJson produce accurate structured outputs',
   const report = buildImpactReportJson('p1', 'Proj 1', 'entity', ['a.py'], impact);
   assert.equal(report.summary.direct_dependents, 1);
   assert.ok(report.limitations.length >= 2);
+});
+
+test('AuthService.login impact includes login tests at 2 hops and excludes unrelated order/inventory tests at 3 hops', () => {
+  const graphPath = path.resolve(import.meta.dirname, '../public/demo-data/sample_ecommerce_graph.json');
+  const sample = JSON.parse(fs.readFileSync(graphPath, 'utf8')) as GraphView;
+
+  const twoHops = analyzeImpact(['m-auth-do-login'], sample.nodes, sample.relationships, 2);
+  const twoHopTestNames = twoHops.affectedTests.map((t) => t.testNode.name);
+  assert.ok(twoHopTestNames.includes('test_auth_service_successful_login'));
+  assert.ok(twoHopTestNames.includes('test_auth_service_invalid_credentials'));
+  assert.ok(twoHops.connectedRequirements.some((r) => r.node.name.includes('REQ-001')));
+
+  const threeHops = analyzeImpact(['m-auth-do-login'], sample.nodes, sample.relationships, 3);
+  const threeHopTestNames = threeHops.affectedTests.map((t) => t.testNode.name);
+  assert.equal(
+    threeHopTestNames.some((n) => /order|inventory/i.test(n)),
+    false,
+    `Unexpected unrelated tests at 3 hops: ${threeHopTestNames.join(', ')}`
+  );
 });

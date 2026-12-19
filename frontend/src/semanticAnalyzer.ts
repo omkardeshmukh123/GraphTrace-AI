@@ -729,7 +729,7 @@ export function buildDraftGraphOverlay(
           source: fileNode.id,
           target: targetNode.id,
           type: 'IMPORTS',
-          properties: { provenance: 'frontend_draft_inferred', draft_status: 'added', module: imp.module },
+          properties: { provenance: 'frontend_draft_inferred', draft_status: 'added', inferred: true, module: imp.module },
         };
         const k = edgeKey(rel);
         if (!existingEdgeKeys.has(k)) {
@@ -763,7 +763,7 @@ export function buildDraftGraphOverlay(
           source: callerNode.id,
           target: calleeNode.id,
           type: 'CALLS',
-          properties: { provenance: 'frontend_draft_inferred', draft_status: 'added', line: call.line },
+          properties: { provenance: 'frontend_draft_inferred', draft_status: 'added', inferred: true, line: call.line },
         };
         const k = edgeKey(rel);
         if (!existingEdgeKeys.has(k)) {
