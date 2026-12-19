@@ -572,9 +572,11 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
 
       // Clear & atmospheric technical grid
       ctx.clearRect(0, 0, s.W, s.H);
-      const isAlpine = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'alpine';
-      if (isAlpine) {
-        ctx.strokeStyle = 'rgba(185, 208, 227, 0.045)';
+      const activeTheme = typeof document !== 'undefined' ? document.documentElement.dataset.theme : undefined;
+      const isAlpine = activeTheme === 'alpine';
+      const isChatGpt = activeTheme === 'chatgpt';
+      if (isAlpine || isChatGpt) {
+        ctx.strokeStyle = isChatGpt ? 'rgba(255, 255, 255, 0.035)' : 'rgba(185, 208, 227, 0.045)';
         ctx.lineWidth = 1;
         const step = 48;
         ctx.beginPath();
@@ -588,7 +590,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
         }
         ctx.stroke();
       }
-      ctx.fillStyle = isAlpine ? 'rgba(183, 213, 236, 0.14)' : '#8697c030';
+      ctx.fillStyle = isChatGpt ? 'rgba(255, 255, 255, 0.09)' : isAlpine ? 'rgba(183, 213, 236, 0.14)' : '#8697c030';
       for (let x = ((s.cam.x % 24) + 24) % 24; x < s.W; x += 24) {
         for (let y = ((s.cam.y % 24) + 24) % 24; y < s.H; y += 24) {
           ctx.fillRect(x, y, 1.1, 1.1);
@@ -618,7 +620,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
         const cy = (s.H * 0.5) + s.cam.y;
         const maxR = Math.min(s.W, s.H) * 0.42 * s.cam.z;
         ctx.save();
-        ctx.strokeStyle = isAlpine ? 'rgba(183, 213, 236, 0.18)' : 'rgba(45, 223, 193, 0.12)';
+        ctx.strokeStyle = isChatGpt ? 'rgba(255, 255, 255, 0.14)' : isAlpine ? 'rgba(183, 213, 236, 0.18)' : 'rgba(45, 223, 193, 0.12)';
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 6]);
         for (const frac of [0.34, 0.56, 0.78, 0.98]) {
@@ -636,7 +638,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
         if (!pt) continue;
         const c = n.clusterColor ?? nodeColor(n.type);
         const glowR = Math.min(s.W * 0.22, 185) * Math.sqrt(s.cam.z);
-        if (!isAlpine) glow(pt[0], pt[1], glowR, c);
+        if (!isAlpine && !isChatGpt) glow(pt[0], pt[1], glowR, c);
         if (pr.showClusterBoundaries && n.clusterKey && !pr.collapsedGroups.has(n.clusterKey)) {
           ctx.save();
           ctx.beginPath();
@@ -683,10 +685,10 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
           pr.tracedEdgeKeys.has(edgePairKey(aId, bId)) ||
           (isImpact && pr.impactIds.has(aId) && pr.impactIds.has(bId));
 
-        const colA = pr.nodeColorOverrides?.[aId] ?? (isAlpine ? '#718BA2' : (nodeA.clusterColor ?? nodeColor(nodeA.type)));
-        const colB = pr.nodeColorOverrides?.[bId] ?? (isAlpine ? '#B9D0E3' : (nodeB.clusterColor ?? nodeColor(nodeB.type)));
+        const colA = pr.nodeColorOverrides?.[aId] ?? (isChatGpt ? '#737373' : isAlpine ? '#718BA2' : (nodeA.clusterColor ?? nodeColor(nodeA.type)));
+        const colB = pr.nodeColorOverrides?.[bId] ?? (isChatGpt ? '#D4D4D4' : isAlpine ? '#B9D0E3' : (nodeB.clusterColor ?? nodeColor(nodeB.type)));
         const edgeOverride = pr.edgeColorOverrides?.[edgePairKey(aId, bId)];
-        const c = edgeOverride ?? (hit ? '#FF9857' : colA);
+        const c = edgeOverride ?? (hit ? (isChatGpt ? '#FFFFFF' : '#FF9857') : colA);
         const idxSum = (nodeIndexById.get(aId) ?? 0) + (nodeIndexById.get(bId) ?? 0);
         const bend = (rnd(idxSum) - 0.5) * (main ? 0.54 : 0.28);
         const cx = (x + u) / 2 + (v - y) * bend;
@@ -793,7 +795,13 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
           }
         } else if (n.isClusterHub) {
           const isCollapsed = Boolean(n.clusterKey && pr.collapsedGroups.has(n.clusterKey));
-          arc(x, y, r + 4, isAlpine ? 'rgba(185, 208, 227, 0.08)' : c + '14', isAlpine ? 'rgba(185, 208, 227, 0.35)' : c + '65');
+          arc(
+            x,
+            y,
+            r + 4,
+            isChatGpt ? 'rgba(255, 255, 255, 0.06)' : isAlpine ? 'rgba(185, 208, 227, 0.08)' : c + '14',
+            isChatGpt ? 'rgba(255, 255, 255, 0.32)' : isAlpine ? 'rgba(185, 208, 227, 0.35)' : c + '65'
+          );
           // Living Cluster: subtle boundary + representative satellite entities for collapsed modules
           if (isCollapsed && (n.collapsedCount ?? 0) > 1) {
             const satCount = Math.min(5, n.collapsedCount ?? 0);
@@ -802,7 +810,7 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
             ctx.beginPath();
             ctx.arc(x, y, orbitR + 6, 0, TAU);
             ctx.setLineDash([2, 4]);
-            ctx.strokeStyle = isAlpine ? 'rgba(185, 208, 227, 0.22)' : c + '35';
+            ctx.strokeStyle = isChatGpt ? 'rgba(255, 255, 255, 0.18)' : isAlpine ? 'rgba(185, 208, 227, 0.22)' : c + '35';
             ctx.lineWidth = 1;
             ctx.stroke();
             ctx.setLineDash([]);
@@ -813,11 +821,11 @@ const FlowGraphCanvas = forwardRef<FlowGraphHandle, Props>(function FlowGraphCan
               ctx.beginPath();
               ctx.moveTo(x, y);
               ctx.lineTo(sx, sy);
-              ctx.strokeStyle = isAlpine ? 'rgba(185, 208, 227, 0.18)' : c + '28';
+              ctx.strokeStyle = isChatGpt ? 'rgba(255, 255, 255, 0.15)' : isAlpine ? 'rgba(185, 208, 227, 0.18)' : c + '28';
               ctx.stroke();
               ctx.beginPath();
               ctx.arc(sx, sy, 2.3, 0, TAU);
-              ctx.fillStyle = isAlpine ? '#B9D0E3' : c;
+              ctx.fillStyle = isChatGpt ? '#D4D4D4' : isAlpine ? '#B9D0E3' : c;
               ctx.fill();
             }
             ctx.restore();

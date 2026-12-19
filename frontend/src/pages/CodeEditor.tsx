@@ -71,6 +71,30 @@ monaco.editor.defineTheme('graphtrace-alpine', {
   },
 });
 
+monaco.editor.defineTheme('graphtrace-chatgpt', {
+  base: 'vs-dark',
+  inherit: true,
+  rules: [
+    { token: 'comment', foreground: '6E6E6E', fontStyle: 'italic' },
+    { token: 'keyword', foreground: 'FFFFFF', fontStyle: 'bold' },
+    { token: 'string', foreground: 'D4D4D4' },
+    { token: 'number', foreground: 'B4B4B4' },
+    { token: 'type', foreground: 'E5E5E5' },
+  ],
+  colors: {
+    'editor.background': '#0D0D0D',
+    'editor.foreground': '#ECECEC',
+    'editorLineNumber.foreground': '#525252',
+    'editorLineNumber.activeForeground': '#FFFFFF',
+    'editor.lineHighlightBackground': '#171717',
+    'editor.selectionBackground': '#FFFFFF24',
+    'editorCursor.foreground': '#FFFFFF',
+    'editorGutter.background': '#0D0D0D',
+    'diffEditor.insertedTextBackground': '#FFFFFF18',
+    'diffEditor.removedTextBackground': '#EF444422',
+  },
+});
+
 monaco.editor.defineTheme('graphtrace-midnight', {
   base: 'vs-dark',
   inherit: true,
@@ -135,7 +159,7 @@ export default function CodeEditor() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [themeId] = useTheme();
-  const monacoTheme = themeId === 'alpine' ? 'graphtrace-alpine' : 'graphtrace-midnight';
+  const monacoTheme = themeId === 'chatgpt' ? 'graphtrace-chatgpt' : themeId === 'alpine' ? 'graphtrace-alpine' : 'graphtrace-midnight';
 
   const [graphData, setGraphData] = useState<GraphView | null>(null);
   const [fixtureManifest, setFixtureManifest] = useState<Record<string, number>>({});

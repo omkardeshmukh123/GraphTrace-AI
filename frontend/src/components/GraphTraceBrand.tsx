@@ -43,26 +43,26 @@ export function GraphTraceBrand({
           width="29"
           height="29"
           rx="8"
-          fill="rgba(20, 38, 56, 0.9)"
-          stroke="rgba(185, 208, 227, 0.24)"
+          fill="var(--bg-raised)"
+          stroke="var(--border-card)"
           strokeWidth="1.2"
         />
         <path
           d="M22.5 10.5A8.5 8.5 0 1 0 24 17.5H16.5"
-          stroke="#EDF5FA"
+          stroke="var(--text-primary)"
           strokeWidth="2.3"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
         <path
           d="M16.5 17.5L22.5 10.5"
-          stroke="rgba(185, 208, 227, 0.55)"
+          stroke="var(--text-muted)"
           strokeWidth="1.4"
           strokeLinecap="round"
         />
-        <circle cx="22.5" cy="10.5" r="2.3" fill="#FF9857" />
-        <circle cx="16.5" cy="17.5" r="2.1" fill="#B9D0E3" />
-        <circle cx="9.2" cy="16" r="1.7" fill="#EDF5FA" />
+        <circle cx="22.5" cy="10.5" r="2.3" fill="var(--accent)" />
+        <circle cx="16.5" cy="17.5" r="2.1" fill="var(--text-secondary)" />
+        <circle cx="9.2" cy="16" r="1.7" fill="var(--text-primary)" />
       </svg>
       {showText && !compact && (
         <span style={{ fontSize: 15, fontFamily: 'var(--alpine-display)', fontWeight: 600 }}>

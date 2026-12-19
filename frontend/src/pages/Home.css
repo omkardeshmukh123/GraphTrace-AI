@@ -719,3 +719,74 @@
   .home-impact-strip,
   .home-arch-grid { grid-template-columns: 1fr; }
 }
+
+/* ── ChatGPT Monochrome Homepage Overrides ── */
+[data-theme='chatgpt'] .home-product-page,
+[data-theme='chatgpt'] .alpine-intro {
+  background: #0D0D0D;
+}
+
+[data-theme='chatgpt'] .alpine-bar {
+  background: rgba(13, 13, 13, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: none;
+}
+
+[data-theme='chatgpt'] .alpine-launch,
+[data-theme='chatgpt'] .alpine-enter {
+  background: #FFFFFF;
+  color: #0D0D0D;
+  border-color: #FFFFFF;
+  border-radius: 9999px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+[data-theme='chatgpt'] .alpine-launch:hover,
+[data-theme='chatgpt'] .alpine-enter:hover {
+  background: #E5E5E5;
+  border-color: #E5E5E5;
+}
+
+[data-theme='chatgpt'] .alpine-navbtn,
+[data-theme='chatgpt'] .alpine-secondary-cta {
+  background: #212121;
+  color: #ECECEC;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+[data-theme='chatgpt'] .alpine-navbtn:hover,
+[data-theme='chatgpt'] .alpine-secondary-cta:hover {
+  background: #2A2A2A;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+[data-theme='chatgpt'] .alpine-title {
+  font-family: var(--font-sans);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+[data-theme='chatgpt'] .alpine-title .two {
+  color: #8E8E8E;
+}
+
+[data-theme='chatgpt'] .alpine-right-graph {
+  background: #171717;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+}
+
+[data-theme='chatgpt'] .alpine-hero-edge {
+  stroke: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme='chatgpt'] .alpine-hero-edge.active {
+  stroke: #FFFFFF;
+}
+
+[data-theme='chatgpt'] .alpine-base {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: #0D0D0D;
+}

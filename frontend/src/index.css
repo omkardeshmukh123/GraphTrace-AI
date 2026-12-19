@@ -723,3 +723,45 @@ details.test-panel[open] summary { margin-bottom:12px; }
   .arch-hud-top-right { top:134px; }
   .arch-stage { inset:200px 0 98px; }
 }
+
+/* ── ChatGPT Monochrome Minimalist UI Overrides ── */
+[data-theme='chatgpt'] .btn-primary {
+  background: #FFFFFF;
+  color: #0D0D0D;
+  border-color: #FFFFFF;
+  border-radius: 9999px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+[data-theme='chatgpt'] .btn-primary:not(:disabled):hover {
+  background: #E5E5E5;
+  border-color: #E5E5E5;
+}
+
+[data-theme='chatgpt'] .btn-secondary {
+  background: #212121;
+  color: #ECECEC;
+  border-color: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+[data-theme='chatgpt'] .btn-secondary:not(:disabled):hover {
+  background: #2A2A2A;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+[data-theme='chatgpt'] .alpine-panel,
+[data-theme='chatgpt'] .glass-card {
+  background: #171717;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+[data-theme='chatgpt'] input,
+[data-theme='chatgpt'] select {
+  background: #212121;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #ECECEC;
+}

@@ -37,8 +37,10 @@ test('Phase 14 signature layouts (Radial, Orbit, Hex, Force) preserve node ident
   }
 });
 
-test('Phase 14 & Alpine themes include Alpine (default), Atlas (Emerald Midnight), Cyber Blue, Violet Night, and Amber Core', () => {
-  assert.equal(THEME_LIST.length, 5);
+test('Themes include ChatGPT Monochrome (default), Alpine, Atlas (Emerald Midnight), Cyber Blue, Violet Night, and Amber Core', () => {
+  assert.equal(THEME_LIST.length, 6);
+  assert.equal(THEMES.chatgpt.accent, '#FFFFFF');
+  assert.equal(THEMES.chatgpt.canvasBg, '#0D0D0D');
   assert.equal(THEMES.alpine.accent, '#ff9857');
   assert.equal(THEMES['emerald-midnight'].accent, '#2DDFC1');
   assert.equal(THEMES['cyber-blue'].accent, '#38BDF8');

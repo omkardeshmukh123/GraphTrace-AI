@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export type ThemeId = 'alpine' | 'emerald-midnight' | 'cyber-blue' | 'violet-night' | 'amber-core';
+export type ThemeId = 'chatgpt' | 'alpine' | 'emerald-midnight' | 'cyber-blue' | 'violet-night' | 'amber-core';
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -15,9 +15,20 @@ export interface ThemeDefinition {
 }
 
 export const THEMES: Record<ThemeId, ThemeDefinition> = {
+  chatgpt: {
+    id: 'chatgpt',
+    label: 'ChatGPT Monochrome (Default)',
+    accent: '#FFFFFF',
+    canvasBg: '#0D0D0D',
+    panelBg: '#171717',
+    border: '#2F2F2F',
+    textPrimary: '#ECECEC',
+    textMuted: '#8E8E8E',
+    monacoBase: 'vs-dark',
+  },
   alpine: {
     id: 'alpine',
-    label: 'Alpine (Default)',
+    label: 'Alpine',
     accent: '#ff9857',
     canvasBg: '#0a1621',
     panelBg: '#152839',
@@ -73,7 +84,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
 };
 
 export const THEME_LIST: ThemeDefinition[] = Object.values(THEMES);
-const STORAGE_KEY = 'graphtrace.theme.v2';
+const STORAGE_KEY = 'graphtrace.theme.v3';
 
 const listeners = new Set<(theme: ThemeId) => void>();
 
@@ -84,11 +95,11 @@ export function getSavedTheme(): ThemeId {
   } catch {
     // Ignore storage unavailability
   }
-  return 'alpine';
+  return 'chatgpt';
 }
 
 export function applyTheme(theme: ThemeId): void {
-  const resolved = theme in THEMES ? theme : 'alpine';
+  const resolved = theme in THEMES ? theme : 'chatgpt';
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.theme = resolved;
   }

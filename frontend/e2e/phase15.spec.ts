@@ -75,7 +75,7 @@ test.describe('Phase 15: Product Design, Single-Nav Architecture & Visual Regres
 
     for (const [route, file] of routes) {
       await page.goto(route);
-      await expect(page.locator('html')).toHaveAttribute('data-theme', 'alpine');
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'chatgpt');
       await expect(page.locator('header.topbar')).toHaveCount(1);
       if (route.endsWith('/editor')) {
         await expect(page.locator('.ide-shell')).toBeVisible({ timeout: 15000 });

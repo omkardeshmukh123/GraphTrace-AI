@@ -6,6 +6,7 @@ import { GraphTraceBrand } from '../components/GraphTraceBrand';
 import { Icon } from '../components/Icon';
 import HomeInteractiveSections from '../components/home/HomeInteractiveSections';
 import { nodeColor } from '../nodeColors';
+import { useTheme } from '../themeStore';
 import './Home.css';
 
 interface HeroNodePos {
@@ -26,6 +27,8 @@ const NAV_SECTIONS = [
 ] as const;
 
 export default function Home({ openUpload, projectRevision }: { openUpload: () => void; projectRevision: number }) {
+  const [theme] = useTheme();
+  const isChatGpt = theme === 'chatgpt';
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [sampleGraph, setSampleGraph] = useState<GraphView | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -169,10 +172,10 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
     }, 280);
   };
 
-  // Subtle ambient snowfall canvas (pauses when offscreen or hidden)
+  // Subtle ambient snowfall canvas (pauses when offscreen, hidden, or in ChatGPT monochrome mode)
   useEffect(() => {
     const canvas = snowRef.current;
-    if (!canvas || snowPaused) return;
+    if (!canvas || snowPaused || isChatGpt) return;
     const pen = canvas.getContext('2d');
     if (!pen) return;
 
@@ -201,7 +204,7 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [snowPaused]);
+  }, [snowPaused, isChatGpt]);
 
   return (
     <div className="home-product-page">
@@ -227,16 +230,20 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
 
       {/* SECTION 01 — FULL-VIEWPORT HERO */}
       <section className={`alpine-intro ${transitioning ? 'transitioning' : ''}`}>
-        <div
-          className="alpine-scenery"
-          style={{
-            backgroundImage: `url(${import.meta.env.BASE_URL}alpine-bg.png)`,
-            transform: reduced ? 'none' : `translateY(${Math.min(80, scrollY * 0.18)}px) scale(1.04)`,
-          }}
-        />
-        <div className="alpine-shade" />
-        <div className="alpine-frost" />
-        <canvas ref={snowRef} className="alpine-snow" aria-hidden="true" />
+        {!isChatGpt && (
+          <>
+            <div
+              className="alpine-scenery"
+              style={{
+                backgroundImage: `url(${import.meta.env.BASE_URL}alpine-bg.png)`,
+                transform: reduced ? 'none' : `translateY(${Math.min(80, scrollY * 0.18)}px) scale(1.04)`,
+              }}
+            />
+            <div className="alpine-shade" />
+            <div className="alpine-frost" />
+            <canvas ref={snowRef} className="alpine-snow" aria-hidden="true" />
+          </>
+        )}
 
         <div className="alpine-stage">
           {/* LEFT ~42%: FROSTED GLASS INTRODUCTION */}
@@ -284,7 +291,9 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
               })}
               {heroGraph.nodes.map((item) => {
                 const isActive = activeHeroId === item.node.id;
-                const fill = isActive ? '#FF9857' : nodeColor(item.node.type);
+                const fill = isChatGpt
+                  ? (isActive ? '#FFFFFF' : item.node.type === 'MODULE' ? '#A3A3A3' : '#525252')
+                  : (isActive ? '#FF9857' : nodeColor(item.node.type));
                 const shortLabel = item.node.name.includes(':') ? item.node.name.split(':')[0] : item.node.name;
                 return (
                   <g
@@ -295,14 +304,14 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
                     onClick={() => navigateWithTransition(`/projects/${activeId}/graph?nodeId=${encodeURIComponent(item.node.id)}`)}
                   >
                     {isActive && (
-                      <circle cx={item.x} cy={item.y} r={item.r + 7} fill="none" stroke="rgba(255, 152, 87, 0.45)" strokeWidth="1.5" />
+                      <circle cx={item.x} cy={item.y} r={item.r + 7} fill="none" stroke={isChatGpt ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 152, 87, 0.45)'} strokeWidth="1.5" />
                     )}
                     <circle
                       cx={item.x}
                       cy={item.y}
                       r={item.r}
                       fill={fill}
-                      stroke="#EDF5FA"
+                      stroke={isChatGpt ? '#ECECEC' : '#EDF5FA'}
                       strokeOpacity={isActive ? 0.95 : 0.45}
                       strokeWidth={isActive ? 2 : 1}
                     />
@@ -310,7 +319,7 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
                       x={item.x}
                       y={item.y + item.r + 15}
                       textAnchor="middle"
-                      fill={isActive ? '#EDF5FA' : '#B9D0E3'}
+                      fill={isActive ? '#FFFFFF' : (isChatGpt ? '#B4B4B4' : '#B9D0E3')}
                       fontSize="11.5"
                       fontFamily="var(--font-mono)"
                     >
@@ -333,9 +342,13 @@ export default function Home({ openUpload, projectRevision }: { openUpload: () =
         <div className="alpine-base">
           <span>{(sampleProject?.name ?? 'CLOUDSCALE').toUpperCase()} &nbsp; / &nbsp; {nodeCount} ENTITIES · {relCount} LINKS</span>
           <a href="#problem" className="alpine-scroll-cue">Scroll to explore ↓</a>
-          <button type="button" onClick={() => setSnowPaused((p) => !p)}>
-            <Icon name={snowPaused ? 'play' : 'pause'} size={13} /> {snowPaused ? 'Resume snow' : 'Pause snow'}
-          </button>
+          {!isChatGpt ? (
+            <button type="button" onClick={() => setSnowPaused((p) => !p)}>
+              <Icon name={snowPaused ? 'play' : 'pause'} size={13} /> {snowPaused ? 'Resume snow' : 'Pause snow'}
+            </button>
+          ) : (
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>MONOCHROME MODE</span>
+          )}
         </div>
       </section>
 
