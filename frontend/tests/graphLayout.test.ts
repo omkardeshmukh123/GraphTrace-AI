@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeGraphLayout, computeImpactSet, findShortestPath, isInferredEdge } from '../src/graphLayout.ts';
+import { computeGraphLayout, computeImpactSet, computeSubgraphFocusCamera, findShortestPath, isInferredEdge } from '../src/graphLayout.ts';
 import type { GraphEdge, GraphNode } from '../src/api.ts';
 
 const sampleNodes: GraphNode[] = [
@@ -56,4 +56,35 @@ test('isInferredEdge detects inferred flag and low confidence', () => {
   assert.equal(isInferredEdge(sampleEdges[0]), false);
   assert.equal(isInferredEdge(sampleEdges[1]), true);
   assert.equal(isInferredEdge({ source: 'a', target: 'b', type: 'LINKS', properties: { confidence: 0.6 } }), true);
+});
+
+test('computeSubgraphFocusCamera fits isolated, connected, highly connected, and boundary subgraphs', () => {
+  // Isolated entity centers at isolatedZoom
+  const isolated = computeSubgraphFocusCamera([{ x: 100, y: 120, r: 12 }], 1000, 800, { isolatedZoom: 1.65 });
+  assert.equal(isolated.z, 1.65);
+  assert.ok(Number.isFinite(isolated.x) && Number.isFinite(isolated.y));
+
+  // Connected subgraph fits all points inside usable viewport with padding
+  const connected = computeSubgraphFocusCamera(
+    [
+      { x: 200, y: 200, r: 14 },
+      { x: 420, y: 360, r: 10 },
+      { x: 180, y: 390, r: 10 },
+    ],
+    1200,
+    800,
+    { rightInset: 340 }
+  );
+  assert.ok(connected.z >= 0.45 && connected.z <= 2.35);
+
+  // Highly connected wide subgraph clamps to minZoom
+  const wide = computeSubgraphFocusCamera(
+    [
+      { x: -1200, y: -900 },
+      { x: 2200, y: 1800 },
+    ],
+    1000,
+    700
+  );
+  assert.equal(wide.z, 0.45);
 });

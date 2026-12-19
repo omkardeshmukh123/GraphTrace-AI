@@ -6,7 +6,7 @@ test.describe('GraphTrace Studio E2E Suite', () => {
     await expect(page.getByRole('heading', { name: /See how your software connects/i })).toBeVisible();
     await page.getByRole('button', { name: /View projects/i }).click();
     await expect(page).toHaveURL(/\/projects$/);
-    await expect(page.getByText('CloudScale E-Commerce Platform')).toBeVisible();
+    await expect(page.getByText('CloudScale E-Commerce Platform', { exact: true })).toBeVisible();
     await expect(page.getByText('Authentication demo')).toBeVisible();
   });
 
