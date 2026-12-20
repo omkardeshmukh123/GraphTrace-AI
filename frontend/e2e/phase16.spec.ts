@@ -1,9 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-const SCREENSHOTS_DIR = '/Users/shrikant/.gemini/antigravity/brain/9a6241d9-f87b-47f9-a8db-cbacb4a7eb0d/screenshots';
 
 test.describe('Phase 16: Product Website, Living Clusters & Professional Code Editor', () => {
-  test('Homepage vertical scroll, pipeline, live graph section, code demo, trace, FAQ & sticky nav', async ({ page }) => {
+  test('Homepage vertical scroll, pipeline, live graph section, code demo, trace, FAQ & sticky nav', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
@@ -19,7 +18,7 @@ test.describe('Phase 16: Product Website, Living Clusters & Professional Code Ed
     await expect(page.locator('#graph-demo canvas.flow-canvas-el')).toBeVisible({ timeout: 15000 });
     await page.locator('#graph-demo').getByRole('button', { name: 'Orbit', exact: true }).click();
     await page.waitForTimeout(450);
-    await page.screenshot({ path: `${SCREENSHOTS_DIR}/30_home_sections.png`, fullPage: false });
+    await page.screenshot({ path: testInfo.outputPath('30_home_sections.png'), fullPage: false });
 
     // Test FAQ accordion
     const faqBtn = page.getByRole('button', { name: /Can I edit source code safely/i });
@@ -30,7 +29,7 @@ test.describe('Phase 16: Product Website, Living Clusters & Professional Code Ed
     expect(errors).toEqual([]);
   });
 
-  test('Code Editor structured Symbol Explorer tabs, More menu & Sample source badge', async ({ page }) => {
+  test('Code Editor structured Symbol Explorer tabs, More menu & Sample source badge', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/projects/ecommerce-platform/editor');
 
@@ -45,16 +44,17 @@ test.describe('Phase 16: Product Website, Living Clusters & Professional Code Ed
     await page.getByRole('tab', { name: 'Impact' }).click();
     await expect(page.getByRole('button', { name: 'Analyze impact' }).last()).toBeVisible();
     await page.getByRole('tab', { name: 'Symbols' }).click();
-    await page.screenshot({ path: `${SCREENSHOTS_DIR}/15_code_editor.png`, fullPage: false });
+    await page.screenshot({ path: testInfo.outputPath('15_code_editor.png'), fullPage: false });
   });
 });
 
 test.describe('Phase 16 Walkthrough Video Recording', () => {
-  test('Record 8-step product walkthrough', async ({ browser }) => {
+  test('Record 8-step product walkthrough', async ({ browser }, testInfo) => {
     const context = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
       viewport: { width: 1280, height: 720 },
       recordVideo: {
-        dir: '/Users/shrikant/.gemini/antigravity/brain/9a6241d9-f87b-47f9-a8db-cbacb4a7eb0d/scratch/walkthrough_video',
+        dir: testInfo.outputPath('walkthrough_video'),
         size: { width: 1280, height: 720 },
       },
     });

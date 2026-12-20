@@ -65,7 +65,7 @@ function edgeStatus(edge: GraphEdge): ImpactStatus {
   if (isInferred(edge)) return 'inferred';
   if (props.manually_verified === true || props.verified === true) return 'verified';
   if (typeof props.confidence === 'number' && props.confidence < 0.9) return 'candidate';
-  return 'verified';
+  return 'candidate';
 }
 
 const PASSIVE_DEPENDENT_EDGES = new Set(['TESTED_BY', 'DOCUMENTED_BY', 'VERIFIED_BY']);
@@ -226,6 +226,9 @@ export function analyzeImpact(
 }
 
 export function diffGraphs(before: GraphView, after: GraphView): GraphDiffResult {
+  if (before.project_id !== after.project_id) {
+    throw new Error('Cross-project revision comparison requires backend identity resolution.');
+  }
   const beforeMap = new Map(before.nodes.map((n) => [n.id, n]));
   const afterMap = new Map(after.nodes.map((n) => [n.id, n]));
 

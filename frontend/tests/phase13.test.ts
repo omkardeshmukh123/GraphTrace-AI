@@ -2,7 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeSemanticFileDiff, buildDraftGraphOverlay } from '../src/semanticAnalyzer.ts';
 import { analyzeImpact } from '../src/impactEngine.ts';
-import { stripCommonTopFolder } from '../src/sourceStore.ts';
+import { stripCommonTopFolder, extractZipToRetainedSource } from '../src/sourceStore.ts';
+import JSZip from 'jszip';
+
+test('editor retention excludes private paths from a selected ZIP', async () => {
+  const archive = new JSZip();
+  archive.file('repo/.env', 'synthetic fixture');
+  archive.file('repo/.ssh/id_rsa', 'synthetic fixture');
+  archive.file('repo/src/key.pem', 'synthetic fixture');
+  archive.file('repo/src/app.py', 'pass');
+  const bytes = await archive.generateAsync({ type: 'arraybuffer' });
+  const retained = await extractZipToRetainedSource('test-project', new Blob([bytes]));
+  assert.deepEqual(Object.keys(retained.files), ['src/app.py']);
+});
 import type { GraphView } from '../src/api.ts';
 import type { FileDraft } from '../src/draftStore.ts';
 

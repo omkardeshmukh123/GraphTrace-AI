@@ -15,7 +15,7 @@ class AuditLogger:
         timestamp = time.time()
         entry_raw = f"{event_type}:{actor_id}:{timestamp}"
         signature = hashlib.sha256(entry_raw.encode()).hexdigest()
-        
+
         record = {
             "id": len(self._journal) + 1,
             "event_type": event_type,

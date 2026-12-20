@@ -19,10 +19,10 @@ class InventoryService:
         for item in items:
             if not self.check_stock(item["product_id"], item["qty"]):
                 return {"success": False, "reason": f"Insufficient stock for {item['product_id']}"}
-        
+
         for item in items:
             self.product_repository.decrement_stock(item["product_id"], item["qty"])
-        
+
         return {"success": True, "order_id": order_id, "reserved_items": len(items)}
 
     def release_stock(self, order_id: str, items: list) -> bool:

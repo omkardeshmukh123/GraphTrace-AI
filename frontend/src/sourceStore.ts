@@ -6,6 +6,8 @@
  */
 
 import JSZip from 'jszip';
+import { isDemoMode } from './dataMode.ts';
+import { isExcludedSourcePath } from './sourcePolicy.ts';
 
 export interface RetainedRepoSource {
   projectId: string;
@@ -16,25 +18,12 @@ export interface RetainedRepoSource {
   truncatedCount: number;
 }
 
-const DB_NAME = 'graphtrace_sources_v1';
+const DB_NAME = isDemoMode ? 'graphtrace_demo_sources_v1' : 'graphtrace_sources_v1';
 const STORE_NAME = 'repos';
 const MAX_TEXT_FILE_BYTES = 512 * 1024;
 const MAX_TOTAL_FILES = 1500;
-
-const IGNORED_SEGMENTS = new Set([
-  '.git',
-  'node_modules',
-  '__pycache__',
-  '.venv',
-  'venv',
-  '.pytest_cache',
-  '.mypy_cache',
-  'dist',
-  'build',
-  '.next',
-  'coverage',
-]);
-
+const MAX_RETAINED_BYTES = 32 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.svgz',
   '.pdf', '.zip', '.tar', '.gz', '.bz2', '.7z', '.rar',
@@ -46,9 +35,9 @@ const BINARY_EXTENSIONS = new Set([
 
 const memoryFallback = new Map<string, RetainedRepoSource>();
 
-function isIgnoredPath(path: string): boolean {
-  const parts = path.split('/').filter(Boolean);
-  return parts.some(part => IGNORED_SEGMENTS.has(part));
+function filterRetained(record: RetainedRepoSource): RetainedRepoSource {
+  return {...record, files: Object.fromEntries(Object.entries(record.files).filter(([path]) => !isExcludedSourcePath(path))),
+    binaryPaths: record.binaryPaths.filter(path => !isExcludedSourcePath(path))};
 }
 
 function isBinaryFilename(path: string): boolean {
@@ -96,6 +85,7 @@ function openSourceDb(): Promise<IDBDatabase | null> {
 }
 
 export async function saveRetainedSource(record: RetainedRepoSource): Promise<void> {
+  record = filterRetained(record);
   memoryFallback.set(record.projectId, record);
   const db = await openSourceDb();
   if (!db) return;
@@ -123,8 +113,9 @@ export async function loadRetainedSource(projectId: string): Promise<RetainedRep
       const req = tx.objectStore(STORE_NAME).get(projectId);
       req.onsuccess = () => {
         const result = (req.result as RetainedRepoSource | undefined) ?? null;
-        if (result) memoryFallback.set(projectId, result);
-        resolve(result);
+        if (!result) { resolve(null); return; }
+        const filtered = filterRetained(result);
+        void saveRetainedSource(filtered).then(() => resolve(filtered));
       };
       req.onerror = () => resolve(null);
     } catch {
@@ -149,7 +140,9 @@ export async function clearRetainedSource(projectId: string): Promise<void> {
   });
 }
 
-export async function extractZipToRetainedSource(projectId: string, zipFile: File | Blob, label?: string): Promise<RetainedRepoSource> {
+export async function extractZipToRetainedSource(projectId: string, zipFile: File | Blob, label?: string,
+  allowedPaths?: ReadonlySet<string>): Promise<RetainedRepoSource> {
+  if (zipFile.size > MAX_ARCHIVE_BYTES) throw new Error('Archive exceeds the browser retention limit.');
   const archive = await JSZip.loadAsync(zipFile);
   const rawNames = Object.keys(archive.files).filter(name => !archive.files[name].dir);
   const strip = stripCommonTopFolder(rawNames);
@@ -157,11 +150,12 @@ export async function extractZipToRetainedSource(projectId: string, zipFile: Fil
   const files: Record<string, string> = {};
   const binaryPaths: string[] = [];
   let truncatedCount = 0;
+  let retainedBytes = 0;
 
   for (const rawName of rawNames) {
     const cleanPath = strip(rawName);
-    if (!cleanPath || isIgnoredPath(cleanPath)) continue;
-    if (Object.keys(files).length + binaryPaths.length >= MAX_TOTAL_FILES) {
+    if (!cleanPath || isExcludedSourcePath(cleanPath) || (allowedPaths && !allowedPaths.has(cleanPath))) continue;
+    if (Object.keys(files).length + binaryPaths.length >= MAX_TOTAL_FILES || retainedBytes >= MAX_RETAINED_BYTES) {
       truncatedCount += 1;
       continue;
     }
@@ -170,8 +164,27 @@ export async function extractZipToRetainedSource(projectId: string, zipFile: Fil
       continue;
     }
     const entry = archive.files[rawName];
-    const bytes = await entry.async('uint8array');
-    if (bytes.byteLength > MAX_TEXT_FILE_BYTES) {
+    // JSZip's streaming reader lets us stop expansion before retaining oversized content.
+    const stream = (entry as typeof entry & {
+      internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array>;
+    }).internalStream('uint8array');
+    const bytes = await new Promise<Uint8Array | null>((resolve, reject) => {
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      stream.on('data', chunk => {
+        size += chunk.byteLength;
+        if (size > Math.min(MAX_TEXT_FILE_BYTES, MAX_RETAINED_BYTES - retainedBytes)) {
+          stream.pause();
+          resolve(null);
+        } else chunks.push(chunk);
+      }).on('error', reject).on('end', () => {
+        const joined = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) { joined.set(chunk, offset); offset += chunk.length; }
+        resolve(joined);
+      }).resume();
+    });
+    if (!bytes) {
       binaryPaths.push(cleanPath);
       continue;
     }
@@ -181,6 +194,7 @@ export async function extractZipToRetainedSource(projectId: string, zipFile: Fil
       continue;
     }
     files[cleanPath] = text;
+    retainedBytes += bytes.byteLength;
   }
 
   const record: RetainedRepoSource = {
@@ -203,16 +217,17 @@ export async function extractFolderFilesToRetainedSource(projectId: string, file
   const files: Record<string, string> = {};
   const binaryPaths: string[] = [];
   let truncatedCount = 0;
+  let retainedBytes = 0;
 
   for (let i = 0; i < list.length; i += 1) {
     const file = list[i];
     const cleanPath = strip(rawPaths[i]);
-    if (!cleanPath || isIgnoredPath(cleanPath)) continue;
+    if (!cleanPath || isExcludedSourcePath(cleanPath)) continue;
     if (Object.keys(files).length + binaryPaths.length >= MAX_TOTAL_FILES) {
       truncatedCount += 1;
       continue;
     }
-    if (isBinaryFilename(cleanPath) || file.size > MAX_TEXT_FILE_BYTES) {
+    if (isBinaryFilename(cleanPath) || file.size > MAX_TEXT_FILE_BYTES || retainedBytes + file.size > MAX_RETAINED_BYTES) {
       binaryPaths.push(cleanPath);
       continue;
     }
@@ -222,6 +237,7 @@ export async function extractFolderFilesToRetainedSource(projectId: string, file
       continue;
     }
     files[cleanPath] = text;
+    retainedBytes += file.size;
   }
 
   const record: RetainedRepoSource = {

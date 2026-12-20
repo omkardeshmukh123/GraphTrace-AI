@@ -6,6 +6,17 @@ import { computeLineDiff, detectLanguageFromPath, detectTextualSymbolChanges } f
 import { analyzeImpact, buildImpactReportJson, diffGraphs } from '../src/impactEngine.ts';
 import type { GraphEdge, GraphNode, GraphView } from '../src/api.ts';
 
+test('impact paths without reviewed provenance are candidates and cross-project IDs cannot identify revisions', () => {
+  const nodes: GraphNode[] = [
+    { id: 'a', type: 'FUNCTION', name: 'a', properties: {} },
+    { id: 'b', type: 'FUNCTION', name: 'b', properties: {} },
+  ];
+  const impact = analyzeImpact(['b'], nodes, [{ source: 'a', target: 'b', type: 'CALLS' }]);
+  assert.equal(impact.directDependents[0].status, 'candidate');
+  assert.throws(() => diffGraphs({ project_id: 'old', nodes, relationships: [] },
+    { project_id: 'new', nodes, relationships: [] }), /revision/i);
+});
+
 test('computeLineDiff and detectTextualSymbolChanges detect added/removed lines and functions', () => {
   const orig = 'def charge(amount):\n    return amount\n';
   const mod = 'import logging\ndef charge(amount, currency="USD"):\n    return amount\n';

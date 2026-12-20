@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, isDemoMode } from '../api';
 import type { EvidenceCitation, ProjectAnswer, ProjectEvidence } from '../api';
 import './AskAI.css';
 
@@ -31,7 +31,7 @@ export default function AskAI() {
 }
 
 function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; initialQuestion: string }) {
-  const storageKey = `graphtrace.ask.v1:${projectId}`;
+  const storageKey = `${isDemoMode ? 'graphtrace.demo.ask.v1:' : 'graphtrace.ask.v1:'}${projectId}`;
   const [input, setInput] = useState(initialQuestion);
   const [turns, setTurns] = useState(() => readTranscript(storageKey));
   const activeRequest = useRef<AbortController | null>(null);

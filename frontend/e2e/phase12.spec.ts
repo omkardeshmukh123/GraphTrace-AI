@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 
 test.describe('Phase 12 — Code Editor & Change Impact E2E', () => {
   test('Code Editor: open file, edit draft, compare diff, export & reset', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
     await page.goto('/projects/ecommerce-platform/editor');
     await expect(page.getByLabel('Repository file explorer')).toBeVisible();
     await expect(page.getByText('Sample source')).toBeVisible();
@@ -29,6 +31,9 @@ test.describe('Phase 12 — Code Editor & Change Impact E2E', () => {
     await page.getByRole('button', { name: 'More editor actions' }).click();
     await page.getByRole('menuitem', { name: 'Reset file' }).click();
     await expect(page.getByText(/Reset .* to baseline source/i)).toBeVisible();
+    await page.getByRole('tab', { name: 'Editor', exact: true }).click();
+    await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 
   test('Change Impact: entity analysis, animation controls, tests & report export', async ({ page }) => {
@@ -46,12 +51,12 @@ test.describe('Phase 12 — Code Editor & Change Impact E2E', () => {
 
     // Test deterministic/AI explanation button
     await page.getByRole('button', { name: 'Explain this change' }).click();
-    await expect(page.getByText(/Changing .* affects/i)).toBeVisible();
+    await expect(page.getByText(/Changing .* may affect/i)).toBeVisible();
 
     // Switch to Snapshot Comparison mode
     await page.getByRole('tab', { name: 'Snapshot Comparison' }).click();
     await page.getByRole('tab', { name: 'Graph Diff' }).click();
-    await expect(page.getByText(/Added:/i)).toBeVisible();
+    await expect(page.getByText(/Cross-project revision comparison requires backend identity resolution/i).first()).toBeVisible();
   });
 
   test('Cross-navigation: Graph -> Open in Code Editor', async ({ page }) => {

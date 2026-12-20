@@ -145,6 +145,7 @@ export default function ChangeImpact() {
   const seedIds = useMemo(() => {
     const g = activeGraph ?? graphData;
     if (!g) return [] as string[];
+    if (mode === 'snapshot') return [];
     if (mode === 'editor') {
       const pathSet = new Set(modifiedFileList.map((d) => d.path));
       const matched = g.nodes.filter(
@@ -167,7 +168,7 @@ export default function ChangeImpact() {
   }, [activeGraph, graphData, seedIds, maxDepth]);
 
   const snapshotDiff = useMemo(() => {
-    if (mode !== 'snapshot' || !graphData || !compareGraph) return null;
+    if (mode !== 'snapshot' || !graphData || !compareGraph || graphData.project_id !== compareGraph.project_id) return null;
     return diffGraphs(compareGraph, graphData);
   }, [mode, graphData, compareGraph]);
 
@@ -289,7 +290,7 @@ export default function ChangeImpact() {
     const seedNames = seedIds
       .map((id) => graphData?.nodes.find((n) => n.id === id)?.name ?? id)
       .join(', ');
-    const deterministic = `${promptLabel}: Changing ${seedNames || 'the selected entity'} affects ${impactResult.directDependents.length} direct dependent(s), ${impactResult.transitiveDependents.length} transitive dependent(s), ${impactResult.affectedTests.length} test(s), and ${impactResult.connectedRequirements.length} requirement(s) based on deterministic graph traversal.`;
+    const deterministic = `${promptLabel}: Changing ${seedNames || 'the selected entity'} may affect ${impactResult.directDependents.length} direct dependent(s), ${impactResult.transitiveDependents.length} transitive dependent(s), ${impactResult.affectedTests.length} test(s), and ${impactResult.connectedRequirements.length} requirement(s) based on stored and draft graph links.`;
 
     try {
       const res = await api.askProject(projectId, `${promptLabel} for ${seedNames}`);
@@ -363,7 +364,7 @@ export default function ChangeImpact() {
       <header className="impact-header">
         <div>
           <h1>Change Impact</h1>
-          <p>Understand how a code change could affect your system.</p>
+          <p>Frontend impact preview. Stored graph links and local draft suggestions are review candidates. Backend change analysis is pending.</p>
         </div>
         <div className="impact-header-actions">
           <div className="ide-segmented" role="tablist" aria-label="Investigation mode">
@@ -387,10 +388,10 @@ export default function ChangeImpact() {
               </button>
             ))}
           </div>
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleAnalyzeClick}>
+          <button type="button" className="btn btn-primary btn-sm" disabled={mode === 'snapshot'} onClick={handleAnalyzeClick}>
             <Icon name="zap" size={14} /> Analyze
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportJson}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={mode === 'snapshot'} onClick={handleExportJson}>
             <Icon name="download" size={14} /> Export JSON
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportGraphPng}>
@@ -562,6 +563,7 @@ export default function ChangeImpact() {
                     </option>
                   ))}
               </select>
+              {!snapshotDiff && <p role="status">Cross-project revision comparison requires backend identity resolution.</p>}
               {snapshotDiff && (
                 <div className="inspector-card-box" style={{ marginTop: 10, fontSize: 12 }}>
                   <span>Added nodes: <b style={{ color: '#4ade80' }}>{snapshotDiff.addedNodes.length}</b></span>
@@ -839,7 +841,7 @@ export default function ChangeImpact() {
             <div className="inspector-card-box" style={{ marginTop: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong style={{ fontSize: 12 }}>{aiExplain.label}</strong>
-                <span className={`evidence-pill ${aiExplain.source === 'ai' ? 'verified' : 'candidate'}`}>
+                <span className="evidence-pill candidate">
                   {aiExplain.source}
                 </span>
               </div>
@@ -937,7 +939,7 @@ export default function ChangeImpact() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={5}>No connected test cases found in current traversal depth (potential coverage gap).</td>
+                    <td colSpan={5}>No linked tests found at the selected depth.</td>
                   </tr>
                 )}
               </tbody>
@@ -956,7 +958,7 @@ export default function ChangeImpact() {
             <div style={{ padding: 12, fontSize: 13, color: 'var(--text-secondary)' }}>
               {snapshotDiff
                 ? `Added: ${snapshotDiff.addedNodes.length} nodes (${snapshotDiff.addedEdges.length} edges) · Removed: ${snapshotDiff.removedNodes.length} nodes (${snapshotDiff.removedEdges.length} edges) · Modified: ${snapshotDiff.modifiedNodes.length} nodes.`
-                : 'Switch to Snapshot Comparison mode above to compare two project graphs.'}
+                : 'Cross-project revision comparison requires backend identity resolution.'}
             </div>
           )}
 

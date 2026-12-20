@@ -1,3 +1,6 @@
+import { isDemoMode } from './dataMode.ts';
+import { isExcludedSourcePath } from './sourcePolicy.ts';
+
 export interface FileDraft {
   path: string;
   original: string;
@@ -24,7 +27,7 @@ export interface TextualChangeSummary {
   changedSignatures: string[];
 }
 
-const STORAGE_PREFIX = 'graphtrace.drafts.v1:';
+const STORAGE_PREFIX = isDemoMode ? 'graphtrace.demo.drafts.v1:' : 'graphtrace.drafts.v1:';
 
 export function loadProjectDrafts(projectId: string): Record<string, FileDraft> {
   if (typeof window === 'undefined') return {};
@@ -32,7 +35,11 @@ export function loadProjectDrafts(projectId: string): Record<string, FileDraft> 
     const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${projectId}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, FileDraft>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const filtered = Object.fromEntries(Object.entries(parsed).filter(([path, draft]) =>
+      !isExcludedSourcePath(path) && draft && typeof draft.path === 'string' && !isExcludedSourcePath(draft.path)));
+    if (Object.keys(filtered).length !== Object.keys(parsed).length) saveProjectDrafts(projectId, filtered);
+    return filtered;
   } catch {
     return {};
   }
@@ -41,7 +48,9 @@ export function loadProjectDrafts(projectId: string): Record<string, FileDraft> 
 export function saveProjectDrafts(projectId: string, drafts: Record<string, FileDraft>): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(`${STORAGE_PREFIX}${projectId}`, JSON.stringify(drafts));
+    const filtered = Object.fromEntries(Object.entries(drafts).filter(([path, draft]) =>
+      !isExcludedSourcePath(path) && !isExcludedSourcePath(draft.path)));
+    window.localStorage.setItem(`${STORAGE_PREFIX}${projectId}`, JSON.stringify(filtered));
   } catch {
     // Ignore storage quota errors cleanly
   }
@@ -49,6 +58,7 @@ export function saveProjectDrafts(projectId: string, drafts: Record<string, File
 
 export function saveFileDraft(projectId: string, entry: FileDraft): Record<string, FileDraft> {
   const all = loadProjectDrafts(projectId);
+  if (isExcludedSourcePath(entry.path)) return all;
   if (entry.draft === entry.original) {
     delete all[entry.path];
   } else {

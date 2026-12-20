@@ -2,7 +2,7 @@ import { Icon } from './Icon';
 import { intelligenceSections, sections, workspaceSections } from '../navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { api } from '../api';
+import { api, isDemoMode } from '../api';
 import type { ProjectSummary } from '../api';
 import UploadModal from './UploadModal';
 import CommandPalette from './CommandPalette';
@@ -96,7 +96,10 @@ export default function AppShell({ children }: {
   if (isLanding) {
     return (
       <div className="app-shell landing-shell">
-        <main className="main-content">{children(openUpload, projectRevision)}</main>
+        <main className="main-content">
+          {isDemoMode && <p role="status" className="page-container">Demo data · backend integration unavailable in this preview.</p>}
+          {children(openUpload, projectRevision)}
+        </main>
         <UploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onSuccess={handleUploadSuccess} />
         <CommandPalette
           open={showPalette}
@@ -180,13 +183,16 @@ export default function AppShell({ children }: {
         </select>
       </label>
       {health && <span className="engine-status" data-offline={health.status === 'offline'}>
-        {health.status === 'offline' ? 'Backend offline' : health.store === 'neo4j' ? 'Neo4j storage' : 'Local storage'}
+        {isDemoMode ? 'Read-only demo' : health.status === 'offline' ? 'Backend offline' : health.store === 'neo4j' ? 'Neo4j storage' : 'Local storage'}
       </span>}
       <button className="btn btn-primary import-action" onClick={openUpload} aria-label="Upload Project">
         <Icon name="plus" size={16} /><span className="import-label">Upload Project</span>
       </button>
     </header>
-    <main key={location.pathname} className="main-content page-enter" inert={mobile || showUploadModal}>{children(openUpload, projectRevision)}</main>
+    <main key={location.pathname} className="main-content page-enter" inert={mobile || showUploadModal}>
+      {isDemoMode && <p role="status" className="page-container">Demo data · backend integration unavailable in this preview.</p>}
+      {children(openUpload, projectRevision)}
+    </main>
     <UploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onSuccess={handleUploadSuccess} />
     <CommandPalette
       open={showPalette}

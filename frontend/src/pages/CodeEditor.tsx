@@ -7,7 +7,7 @@ import cssWorker from 'monaco-editor/language/css/css.worker?worker';
 import htmlWorker from 'monaco-editor/language/html/html.worker?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
-import { api } from '../api';
+import { api, isDemoMode } from '../api';
 import type { GraphEdge, GraphNode, GraphView } from '../api';
 import { Icon } from '../components/Icon';
 import { nodeColor } from '../nodeColors';
@@ -219,7 +219,7 @@ export default function CodeEditor() {
         setGraphData(g);
         setRetainedSource(retained);
 
-        if (projectId === 'ecommerce-platform') {
+        if (isDemoMode && projectId === 'ecommerce-platform') {
           const mfRes = await fetch(`${baseUrl()}sample-source/manifest.json`).catch(() => null);
           if (mfRes?.ok) {
             const mf = (await mfRes.json()) as { files?: Record<string, number> };
@@ -343,7 +343,7 @@ export default function CodeEditor() {
         }
 
         // 2. Try bundled sample_project demonstration fixture (clearly labelled)
-        if (!loaded && projectId === 'ecommerce-platform' && fixtureManifest[path]) {
+        if (!loaded && isDemoMode && projectId === 'ecommerce-platform' && fixtureManifest[path]) {
           try {
             const res = await fetch(`${baseUrl()}sample-source/${path}`);
             if (res.ok) {
@@ -1052,8 +1052,19 @@ export default function CodeEditor() {
                 language={activeLanguage}
                 original={originalText}
                 modified={workingText}
+                keepCurrentOriginalModel
+                keepCurrentModifiedModel
                 onMount={(editor) => {
                   diffEditorRef.current = editor;
+                  const models = editor.getModel();
+                  editor.onDidDispose(() => {
+                    if (diffEditorRef.current === editor) diffEditorRef.current = null;
+                    // The wrapper otherwise disposes the models while the diff widget still owns them.
+                    queueMicrotask(() => {
+                      models?.original.dispose();
+                      models?.modified.dispose();
+                    });
+                  });
                 }}
                 options={{
                   renderSideBySide: !diffInline,

@@ -42,6 +42,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
     setJobId('');
     setJobStage('');
     uploadKey.current = '';
+    pendingZipRef.current = null;
   }
 
   useEffect(() => {
@@ -56,7 +57,12 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         if (job.state === 'completed' && job.project_id) {
           if (pendingZipRef.current) {
             try {
-              await extractZipToRetainedSource(job.project_id, pendingZipRef.current);
+              const graph = await api.getGraph(job.project_id);
+              const allowedPaths = new Set(graph.nodes.flatMap(node =>
+                typeof node.properties.path === 'string' ? [node.properties.path] : []));
+              if (!controller.signal.aborted) {
+                await extractZipToRetainedSource(job.project_id, pendingZipRef.current, undefined, allowedPaths);
+              }
             } catch {
               // Non-fatal: backend analysis succeeded even if browser ZIP retention failed.
             }

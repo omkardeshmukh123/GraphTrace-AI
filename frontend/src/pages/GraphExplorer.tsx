@@ -775,7 +775,7 @@ function ProjectGraph() {
                     checked={verifiedOnly}
                     onChange={(e) => setVerifiedOnly(e.target.checked)}
                   />
-                  <span>Verified links only (hide inferred)</span>
+                  <span>Hide inferred links</span>
                 </label>
                 <div className="v2-pop-grid">
                   {allGroupLegend.map((item) => (

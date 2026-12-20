@@ -1,9 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-const SCREENSHOTS_DIR = '/Users/shrikant/.gemini/antigravity/brain/9a6241d9-f87b-47f9-a8db-cbacb4a7eb0d/screenshots';
 
 test.describe('Phase 15: Product Design, Single-Nav Architecture & Visual Regression', () => {
-  test('Homepage has single header, single brand, interactive real-data graph & smooth transition', async ({ page }) => {
+  test('Homepage has single header, single brand, interactive real-data graph & smooth transition', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
@@ -17,7 +16,7 @@ test.describe('Phase 15: Product Design, Single-Nav Architecture & Visual Regres
 
     // Interactive sample repository graph hero
     await expect(page.locator('svg.alpine-hero-svg circle').first()).toBeVisible({ timeout: 15000 });
-    await page.screenshot({ path: `${SCREENSHOTS_DIR}/01_landing.png`, fullPage: false });
+    await page.screenshot({ path: testInfo.outputPath('01_landing.png'), fullPage: false });
 
     // Hover over a node to verify contextual tooltip
     await page.locator('g.alpine-hero-node').nth(1).hover();
@@ -53,7 +52,7 @@ test.describe('Phase 15: Product Design, Single-Nav Architecture & Visual Regres
     }
   });
 
-  test('All 12 major pages render with consistent theme, single header, and capture screenshots', async ({ page }) => {
+  test('All 12 major pages render with consistent theme, single header, and capture screenshots', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
@@ -83,7 +82,7 @@ test.describe('Phase 15: Product Design, Single-Nav Architecture & Visual Regres
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow, `Overflow on ${route}`).toBeLessThanOrEqual(2);
       await page.waitForTimeout(450);
-      await page.screenshot({ path: `${SCREENSHOTS_DIR}/${file}`, fullPage: false });
+      await page.screenshot({ path: testInfo.outputPath(file), fullPage: false });
     }
     expect(errors).toEqual([]);
   });

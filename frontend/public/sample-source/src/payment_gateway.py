@@ -16,12 +16,12 @@ class PaymentGateway:
         """Process a credit card or direct debit charge."""
         if amount <= 0:
             raise ValueError("Payment amount must be greater than zero")
-        
+
         # Dispatch to Stripe provider by default
         cents = int(amount * 100)
         intent = self.stripe_client.create_payment_intent(cents, currency)
         success = self.stripe_client.confirm_payment(intent["id"])
-        
+
         return {
             "success": success,
             "charge_id": f"ch_{intent['id']}",

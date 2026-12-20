@@ -26,7 +26,7 @@ function relationshipStatus(edge: GraphEdge): 'verified' | 'inferred' | 'candida
   if (props.manually_verified === true || props.verified === true) return 'verified';
   if (isInferredEdge(edge)) return 'inferred';
   if (typeof props.confidence === 'number' && props.confidence < 0.9) return 'candidate';
-  return 'verified';
+  return 'candidate';
 }
 
 export default function NodeCard({
@@ -466,7 +466,7 @@ export default function NodeCard({
                         <strong>{n.name}</strong>
                         <small>{formatTypeLabel(n.type)}</small>
                       </span>
-                      <span className="evidence-pill verified">test</span>
+                      <span className="evidence-pill candidate">test reference</span>
                     </button>
                   ))}
                 </div>

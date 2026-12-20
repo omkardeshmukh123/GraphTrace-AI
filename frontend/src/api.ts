@@ -3,6 +3,11 @@
    Typed against M3 REST API specifications
    ─────────────────────────────────────────────── */
 
+import { isDemoMode } from './dataMode.ts';
+import { clearRetainedSource } from './sourceStore.ts';
+import { discardAllDrafts } from './draftStore.ts';
+export { isDemoMode } from './dataMode.ts';
+
 const BASE = '/api';
 export class ApiError extends Error {
   readonly status: number;
@@ -34,29 +39,23 @@ function receive(entry: CachedRead, signal?: AbortSignal | null) {
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const isBrowser = typeof window !== 'undefined';
-  const isGet = !init?.method || init.method === 'GET';
-  try {
-    const res = await fetch(`${BASE}${path}`, {
-      headers: { 'Content-Type': 'application/json', ...init?.headers },
-      ...init,
-    });
-    if (!res.ok) {
-      if (isBrowser && isGet && (res.status === 404 || res.status === 502)) {
-        const fallback = await handleStaticFallback(path).catch(() => null);
-        if (fallback !== null) return fallback as T;
-      }
-      const body = await res.json().catch(() => ({}));
-      throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`);
+  if (isDemoMode) {
+    if (init?.method && init.method !== 'GET') {
+      throw new ApiError(501, 'Read-only demo. Connect a backend for this action.');
     }
-    return res.json();
-  } catch (err) {
-    if (isBrowser && isGet && !(err instanceof ApiError)) {
-      const fallback = await handleStaticFallback(path).catch(() => null);
-      if (fallback !== null) return fallback as T;
-    }
-    throw err;
+    const result = await getDemoResponse(path);
+    if (result === null) throw new ApiError(501, 'This feature requires the backend.');
+    return result as T;
   }
+  const res = await fetch(`${BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    ...init,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`);
+  }
+  return res.json();
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -286,6 +285,7 @@ export const api = {
     version: number; requirement_id: string; implementation_id: string; decision: 'map' | 'remove'; note: string;
   }) => req(`/projects/${projectId}/mapping-reviews`, { method: 'POST', body: JSON.stringify(review) }),
   startAnalysis: async (form: FormData, key: string) => {
+    if (isDemoMode) throw new ApiError(501, 'The demo cannot analyze uploads.');
     const res = await fetch(`${BASE}/analysis-jobs`, {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: form,
     });
@@ -326,7 +326,8 @@ export const api = {
   getProject: (id: string, signal?: AbortSignal) => req<ProjectSummary>(`/projects/${id}`, { signal }),
 
   analyzeProject: (formData: FormData) =>
-    fetch(`${BASE}/projects/analyze`, { method: 'POST', body: formData })
+    (isDemoMode ? Promise.reject(new ApiError(501, 'The demo cannot analyze uploads.'))
+      : fetch(`${BASE}/projects/analyze`, { method: 'POST', body: formData }))
       .then(async (res) => {
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -342,10 +343,15 @@ export const api = {
       body: JSON.stringify(graph),
     }),
 
-  deleteProject: (projectId: string) =>
-    req<{ status: string; id: string }>(`/projects/${encodeURIComponent(projectId)}`, {
+  deleteProject: async (projectId: string) => {
+    const result = await req<{ status: string; id: string }>(`/projects/${encodeURIComponent(projectId)}`, {
       method: 'DELETE',
-    }),
+    });
+    discardAllDrafts(projectId);
+    await clearRetainedSource(projectId);
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('graphtrace.ask.v1:' + projectId);
+    return result;
+  },
 
   getGraph: (
     projectId: string,
@@ -446,11 +452,11 @@ function toStaticSummary(g: RawArtifactGraph): ProjectSummary {
     relationship_count: g.relationships.length,
     counts,
     status: 'ready',
-    source: String(projectNode?.properties?.source ?? g.source ?? 'static_demo'),
+    source: 'static_demo',
   };
 }
 
-async function handleStaticFallback(path: string): Promise<unknown> {
+export async function getDemoResponse(path: string): Promise<unknown> {
   const [cleanPath, queryStr = ''] = path.split('?');
   const params = new URLSearchParams(queryStr);
 
@@ -469,11 +475,22 @@ async function handleStaticFallback(path: string): Promise<unknown> {
 
   if (!sub) return toStaticSummary(graph);
   if (sub === '/graph' || sub === '/graph/preview') {
-    const nodeType = params.get('node_type');
-    const nodes = nodeType ? graph.nodes.filter((n) => n.type === nodeType) : graph.nodes;
+    const types = params.getAll('node_type');
+    const search = (params.get('search') ?? '').toLowerCase();
+    const focus = params.get('focus');
+    if (focus && !graph.nodes.some(node => node.id === focus)) throw new ApiError(404, 'Unknown demo node.');
+    const neighbors = new Set([focus, ...graph.relationships.filter(e => e.source === focus || e.target === focus)
+      .flatMap(e => [e.source, e.target])]);
+    const matched = graph.nodes.filter(n => (!types.length || types.includes(n.type)) &&
+      (!search || n.name.toLowerCase().includes(search) || n.id.toLowerCase().includes(search)) &&
+      (!focus || neighbors.has(n.id)));
+    const offset = Math.max(0, Number(params.get('offset') ?? 0));
+    const limit = sub === '/graph/preview' ? Math.min(250, Number(params.get('limit') ?? 150)) : matched.length;
+    const nodes = focus ? [matched.find(node => node.id === focus)!, ...matched.filter(n => n.id !== focus)].filter(Boolean).slice(0, limit)
+      : matched.slice(offset, offset + limit);
     const ids = new Set(nodes.map((n) => n.id));
     const relationships = graph.relationships.filter((e) => ids.has(e.source) && ids.has(e.target));
-    return { project_id: graph.project_id, nodes, relationships, truncated: false } satisfies GraphView;
+    return { project_id: graph.project_id, nodes, relationships, truncated: nodes.length < matched.length } satisfies GraphView;
   }
   if (sub === '/entities') {
     const q = (params.get('search') ?? '').toLowerCase();
@@ -489,32 +506,40 @@ async function handleStaticFallback(path: string): Promise<unknown> {
     return graph.nodes
       .filter((n) => n.type === 'REQUIREMENT')
       .map((n) => {
-        const linked = graph.relationships.filter((e) => e.source === n.id || e.target === n.id);
+        const linked = graph.relationships.filter(e => e.source === n.id && e.type === 'IMPLEMENTED_BY');
         return {
-          id: n.id,
-          name: n.name,
-          reference: String(n.properties?.reference ?? n.id),
-          description: String(n.properties?.description ?? ''),
-          status: linked.length ? 'mapped' : 'unmapped',
-          implemented_by_count: linked.length,
-        };
+          requirement: n,
+          mapping_status: linked.length ? 'mapped' : 'unmapped',
+          implementation_count: linked.length,
+        } satisfies RequirementSummary;
       });
   }
   if (sub === '/tests') {
+    const entity = params.get('entity_id');
+    if (entity) {
+      if (!graph.nodes.some(node => node.id === entity)) throw new ApiError(404, 'Unknown demo node.');
+      const relationships = graph.relationships.filter(edge => edge.source === entity && edge.type === 'TESTED_BY');
+      const tests = graph.nodes.filter(node => node.type === 'TEST_CASE' && relationships.some(edge => edge.target === node.id));
+      return { status: tests.length ? 'mapped' : 'not_evaluated', tests, relationships,
+        evidence_paths: tests.map(test => [entity, test.id]), note: 'Demo direct links only.' };
+    }
     return {
       files: graph.nodes.filter((n) => n.type === 'TEST_FILE'),
       cases: graph.nodes.filter((n) => n.type === 'TEST_CASE'),
     };
   }
-  if (sub === '/architecture') {
-    return {
-      system: graph.nodes.find((n) => n.type === 'SYSTEM') ?? null,
-      components: graph.nodes.filter((n) => n.type === 'COMPONENT' || n.type === 'SERVICE'),
-      technologies: graph.nodes.filter((n) => n.type === 'TECHNOLOGY'),
-      total_nodes: graph.nodes.length,
-      total_edges: graph.relationships.length,
-    };
+  if (sub.startsWith('/traceability/')) {
+    const id = decodeURIComponent(sub.slice('/traceability/'.length));
+    const requirement = graph.nodes.find(node => node.id === id && node.type === 'REQUIREMENT');
+    if (!requirement) throw new ApiError(404, 'Unknown demo requirement.');
+    const relationships = graph.relationships.filter(edge => edge.source === id && edge.type === 'IMPLEMENTED_BY');
+    const implementation_ids = relationships.map(edge => edge.target);
+    return { project_id: graph.project_id, requirement, mapping_status: implementation_ids.length ? 'mapped' : 'unmapped',
+      nodes: graph.nodes.filter(node => node.id === id || implementation_ids.includes(node.id)), relationships,
+      implementation_ids, evidence_paths: implementation_ids.map(target => [id, target]), depth_limited: true,
+      note: 'Demo direct mappings only. Full traceability requires the backend.' } satisfies TraceabilityView;
   }
+  if (sub.startsWith('/source/')) return {status: 'unavailable'} satisfies SourceExcerpt;
   return null;
 }
 

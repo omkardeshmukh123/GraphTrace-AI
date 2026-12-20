@@ -1,9 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-const SCREENSHOTS_DIR = '/Users/shrikant/.gemini/antigravity/brain/9a6241d9-f87b-47f9-a8db-cbacb4a7eb0d/screenshots';
 
 test.describe('Navigation, Label Semantic Zoom & Entity Subgraph Focus', () => {
-  test('Navigation: sidebar routes, trailing slash direct URL, browser Back/Forward, and mobile drawer', async ({ page }) => {
+  test('Navigation: sidebar routes, trailing slash direct URL, browser Back/Forward, and mobile drawer', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Direct URL with trailing slash still highlights Overview
@@ -34,10 +33,10 @@ test.describe('Navigation, Label Semantic Zoom & Entity Subgraph Focus', () => {
     await page.locator('.rail a', { hasText: 'Overview' }).click();
     await expect(page).toHaveURL(/\/projects\/ecommerce-platform$/);
     await expect(page.locator('.app-shell')).not.toHaveClass(/menu-open/);
-    await page.screenshot({ path: `${SCREENSHOTS_DIR}/after_mobile_nav.png`, fullPage: false });
+    await page.screenshot({ path: testInfo.outputPath('after_mobile_nav.png'), fullPage: false });
   });
 
-  test('Graph labels stay visible across zoom levels and Focus fits entity + connected neighbors', async ({ page }) => {
+  test('Graph labels stay visible across zoom levels and Focus fits entity + connected neighbors', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/projects/ecommerce-platform/graph');
     await expect(page.locator('canvas.flow-canvas-el')).toBeVisible({ timeout: 15000 });
@@ -59,7 +58,7 @@ test.describe('Navigation, Label Semantic Zoom & Entity Subgraph Focus', () => {
       (els) => els.filter((el) => getComputedStyle(el).opacity !== '0').length
     );
     expect(visibleLabelCount).toBeGreaterThan(2);
-    await page.screenshot({ path: `${SCREENSHOTS_DIR}/after_zoom_labels.png`, fullPage: false });
+    await page.screenshot({ path: testInfo.outputPath('after_zoom_labels.png'), fullPage: false });
 
     // Select an entity via Explorer and click Focus
     await page.getByRole('button', { name: /Explorer/i }).click();
@@ -74,7 +73,7 @@ test.describe('Navigation, Label Semantic Zoom & Entity Subgraph Focus', () => {
     const reqLabel = page.locator('.v2-labels-layer [data-node="req-001"]');
     await expect(reqLabel).toBeVisible();
     await expect(reqLabel).toHaveCSS('opacity', '1');
-    await page.screenshot({ path: `${SCREENSHOTS_DIR}/after_entity_focus.png`, fullPage: false });
+    await page.screenshot({ path: testInfo.outputPath('after_entity_focus.png'), fullPage: false });
 
     // Fit resets overview and camera zoom back to 100%
     await page.getByRole('button', { name: 'Fit', exact: true }).click();

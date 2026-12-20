@@ -109,3 +109,39 @@ The Studio theme covers Projects, project import, Overview, Knowledge graph and 
 - `src/canvasTheme.ts` reads resolved theme colors for canvas drawing. Keep the semantic entity palette in `src/nodeColors.ts`. Filters, counts, entity names, source locations and direction labels complement the colors.
 
 For a quick review, collapse and expand the rail, open the import dialog, press Escape, search for an entity and inspect its relationships. Check mobile navigation at 390 px, Architecture tabs and the no-match reset. Try Tab, Enter, Space and Escape with reduced motion enabled. Large projects may still need filters and zoom. The graph preview is a subset of the full project.
+
+## Integration follow-up (2026-12-21)
+
+The normal build uses the live API. A static demo is selected explicitly using `VITE_DEMO_MODE=1`. For the GitHub Pages preview, set both `VITE_DEMO_MODE=1` and the deployment's `VITE_BASE_PATH` before building. The demo uses separate local draft and source stores, identifies its data in the shell, and reports backend-dependent operations as unavailable. Live API errors remain visible. Demo requirement traceability shows direct fixture mappings only.
+
+The editor retains source from normal ZIP uploads only for paths present in the analyzed graph. Explicit local ZIP and folder selections apply private-path exclusions and retention bounds. Deleting a project clears its browser source, drafts and chat in the current tab. The Change Impact screen remains a frontend preview. Cross-project revision comparison needs backend identity resolution and is deferred to Phase 8.
+
+### Local verification (Windows)
+
+```powershell
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend run build
+$env:PLAYWRIGHT_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+npm.cmd --prefix frontend run test:e2e -- --workers=2 --timeout=30000 --reporter=list
+```
+
+Playwright starts an isolated demo server on port 4179. The walkthrough recording test requires the matching Playwright FFmpeg binary. The live smoke script `e2e/live_smoke.mjs` uses the existing acceptance harness and its disposable sample ZIP, sidecars and cancellation archive.
+
+```powershell
+@'
+import sys
+from pathlib import Path
+from scripts import audit_sample_workflow as audit
+original = audit.subprocess.run
+def run(args, *a, **kw):
+    if len(args) > 1 and str(args[1]).endswith("audit_browser.mjs"):
+        args[1] = str(Path("frontend/e2e/live_smoke.mjs").resolve())
+    return original(args, *a, **kw)
+audit.subprocess.run = run
+sys.argv = ["audit_sample_workflow", "--chrome", "C:/Program Files/Google/Chrome/Application/chrome.exe"]
+audit.main()
+'@ | backend/venv/Scripts/python.exe -
+```
+
+Observed in the integration follow-up: 33 unit tests and all 23 demo browser tests passed. The connected browser run passed status retry, reload, cancellation, upload with sidecars, ten project routes, scoped documentation, narrow-screen layout, and project deletion with browser-storage cleanup. Lint, production build and branch diff whitespace checks passed. Vite still reports large Monaco and TypeScript chunks. The Phase 8 preview requires separate backend acceptance and live hosted model generation was not part of these checks.
