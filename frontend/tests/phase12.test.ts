@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { computeLineDiff, detectLanguageFromPath, detectTextualSymbolChanges } from '../src/draftStore.ts';
-import { analyzeImpact, buildImpactReportJson, diffGraphs } from '../src/impactEngine.ts';
+import { analyzeImpact, buildImpactReportJson, diffGraphs, fromStoredImpact } from '../src/impactEngine.ts';
 import type { GraphEdge, GraphNode, GraphView } from '../src/api.ts';
 
 test('impact paths without reviewed provenance are candidates and cross-project IDs cannot identify revisions', () => {
@@ -15,6 +15,24 @@ test('impact paths without reviewed provenance are candidates and cross-project 
   assert.equal(impact.directDependents[0].status, 'candidate');
   assert.throws(() => diffGraphs({ project_id: 'old', nodes, relationships: [] },
     { project_id: 'new', nodes, relationships: [] }), /revision/i);
+});
+
+test('stored impact export retains edge direction and provenance without double-counting linked tests', () => {
+  const seed: GraphNode = { id: 'code', type: 'FUNCTION', name: 'login', properties: {} };
+  const node: GraphNode = { id: 'test', type: 'TEST_CASE', name: 'test_login', properties: { path: 'tests/test_login.py' } };
+  const relationship: GraphEdge = {
+    source: seed.id, target: node.id, type: 'TESTED_BY', properties: { provenance: 'static_reference' },
+  };
+  const result = fromStoredImpact({
+    project_id: 'p', seed, max_depth: 2, limit: 200, truncated: false,
+    items: [{ node, category: 'test', depth: 1, status: 'candidate',
+      path: [{ from_id: seed.id, to_id: node.id, relationship, status: 'candidate' }] }],
+  });
+  const report = buildImpactReportJson('p', 'Project', 'entity', [], result);
+  assert.equal(report.analysis_source, 'stored_graph');
+  assert.equal(report.summary.direct_dependents, 0);
+  assert.equal(report.summary.affected_tests, 1);
+  assert.deepEqual(report.recommended_tests[0].path?.[0].relationship, relationship);
 });
 
 test('computeLineDiff and detectTextualSymbolChanges detect added/removed lines and functions', () => {

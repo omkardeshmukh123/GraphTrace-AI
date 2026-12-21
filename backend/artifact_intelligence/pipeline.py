@@ -25,6 +25,7 @@ Called by M3's plugin system via backend/app/config.py:
 import re
 from .documentation import document_artifacts
 from .test_intelligence import test_artifacts
+from .revision_evidence import fingerprint, retain_revision_fingerprints
 from pathlib import Path, PurePosixPath
 
 from backend.app.models import ArtifactGraph, Node, Relationship, make_node_id
@@ -256,6 +257,7 @@ def parse_project(
 
     # Ensure PROJECT node is first
     unique_nodes.sort(key=lambda n: (0 if n.id == project_id else 1, n.type, n.name))
+    retain_revision_fingerprints(unique_nodes, repository_root)
 
     return ArtifactGraph(
         project_id=project_id,
@@ -321,20 +323,30 @@ def _parse_requirements(
     rels: list[Relationship] = []
     seen_refs: set[str] = set()
 
-    for match in req_pattern.finditer(text):
+    matches = list(req_pattern.finditer(text))
+    for index, match in enumerate(matches):
         ref = match.group(1).strip()       # e.g. "REQ-001"
         name = match.group(2).strip()[:200]  # requirement title
 
         if ref in seen_refs:
             continue
         seen_refs.add(ref)
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        heading = re.match(r"\s*(#{1,4})\s+", match.group(0))
+        if heading:
+            level = len(heading.group(1))
+            boundary = re.search(r"(?m)^#{1," + str(level) + r"}\s+", text[match.end():end])
+            if boundary:
+                end = match.end() + boundary.start()
+        block = text[match.start():end].strip()
 
         req_id = make_node_id(project_id, "REQUIREMENT", ref)
         nodes.append(Node(
             id=req_id,
             type="REQUIREMENT",
             name=name,
-            properties={"reference": ref, "source": "srs"},
+            properties={"reference": ref, "source": "srs",
+                        "revision_fingerprint": fingerprint("requirement_block_v1", block)},
         ))
 
         # Connect REQUIREMENT to PROJECT via PART_OF

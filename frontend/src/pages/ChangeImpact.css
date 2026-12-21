@@ -7,6 +7,151 @@
   margin: 0 auto;
 }
 
+.revision-comparison {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.revision-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 220px);
+  gap: 18px;
+  padding: 16px;
+}
+
+.revision-controls > div, .revision-location {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.revision-controls label, .revision-muted, .revision-location small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.revision-controls select {
+  width: 100%;
+  min-width: 0;
+}
+
+.revision-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.revision-metrics button {
+  text-align: left;
+}
+
+.revision-metrics button[aria-pressed='true'] {
+  border-color: var(--primary-light);
+}
+
+.revision-results-heading, .revision-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+}
+
+.revision-results-heading h2 {
+  font-size: 16px;
+}
+
+.revision-comparison .impact-table-wrap {
+  overflow-x: auto;
+}
+
+.revision-review-tabs, .revision-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.revision-filter label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.revision-comparison .revision-link-table {
+  max-height: min(60vh, 560px);
+}
+
+.revision-evidence {
+  max-width: 320px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.revision-impact-review {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.revision-impact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.revision-impact-side {
+  min-width: 0;
+}
+
+.revision-impact-side h3 {
+  font-size: 14px;
+}
+
+.revision-impact-seed, .revision-empty {
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+
+.revision-impact-seed {
+  display: grid;
+  gap: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.revision-impact-seed small, .revision-path small, .revision-empty {
+  color: var(--text-muted);
+}
+
+.revision-category-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
+}
+
+.revision-path {
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+.revision-path small {
+  display: block;
+  font-size: 11px;
+}
+
+@media (max-width: 760px) {
+  .revision-controls, .revision-impact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .impact-page.impact-fullscreen .impact-workspace {
   position: fixed;
   inset: 0;

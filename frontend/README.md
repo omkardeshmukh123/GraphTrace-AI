@@ -114,7 +114,9 @@ For a quick review, collapse and expand the rail, open the import dialog, press 
 
 The normal build uses the live API. A static demo is selected explicitly using `VITE_DEMO_MODE=1`. For the GitHub Pages preview, set both `VITE_DEMO_MODE=1` and the deployment's `VITE_BASE_PATH` before building. The demo uses separate local draft and source stores, identifies its data in the shell, and reports backend-dependent operations as unavailable. Live API errors remain visible. Demo requirement traceability shows direct fixture mappings only.
 
-The editor retains source from normal ZIP uploads only for paths present in the analyzed graph. Explicit local ZIP and folder selections apply private-path exclusions and retention bounds. Deleting a project clears its browser source, drafts and chat in the current tab. The Change Impact screen remains a frontend preview. Cross-project revision comparison needs backend identity resolution and is deferred to Phase 8.
+The editor retains source from normal ZIP uploads only for paths present in the analyzed graph. Explicit local ZIP and folder selections apply private-path exclusions and retention bounds. Deleting a project clears its browser source, drafts and chat in the current tab.
+
+Change Impact now uses the live backend for entity and requirement review and stored snapshot comparison. Editor Changes remains a local draft preview. To compare revisions, upload both versions of the same repository, open the newer project, select Change Impact → Snapshot Comparison, then select the older project as the baseline. Select Relationship review to inspect historical links that may be stale, or Review impact on a changed artifact to inspect independent baseline and current graph paths. New uploads retain content fingerprints. Older imports may report Not evaluated. Moves and renames are review candidates, and the two stored graphs are preserved. See [Phase 8 acceptance](../docs/PHASE_8_ACCEPTANCE.md) for the supported comparisons and test evidence.
 
 ### Local verification (Windows)
 
@@ -129,19 +131,9 @@ npm.cmd --prefix frontend run test:e2e -- --workers=2 --timeout=30000 --reporter
 Playwright starts an isolated demo server on port 4179. The walkthrough recording test requires the matching Playwright FFmpeg binary. The live smoke script `e2e/live_smoke.mjs` uses the existing acceptance harness and its disposable sample ZIP, sidecars and cancellation archive.
 
 ```powershell
-@'
-import sys
-from pathlib import Path
-from scripts import audit_sample_workflow as audit
-original = audit.subprocess.run
-def run(args, *a, **kw):
-    if len(args) > 1 and str(args[1]).endswith("audit_browser.mjs"):
-        args[1] = str(Path("frontend/e2e/live_smoke.mjs").resolve())
-    return original(args, *a, **kw)
-audit.subprocess.run = run
-sys.argv = ["audit_sample_workflow", "--chrome", "C:/Program Files/Google/Chrome/Application/chrome.exe"]
-audit.main()
-'@ | backend/venv/Scripts/python.exe -
+backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 ```
 
-Observed in the integration follow-up: 33 unit tests and all 23 demo browser tests passed. The connected browser run passed status retry, reload, cancellation, upload with sidecars, ten project routes, scoped documentation, narrow-screen layout, and project deletion with browser-storage cleanup. Lint, production build and branch diff whitespace checks passed. Vite still reports large Monaco and TypeScript chunks. The Phase 8 preview requires separate backend acceptance and live hosted model generation was not part of these checks.
+Add `--self-check` to also test natural-language module retrieval against a disposable ZIP of the project's current Git HEAD. The runner disables demo mode and uses temporary local storage.
+
+Observed in the integration follow-up: 33 unit tests and all 23 demo browser tests passed. The connected browser run passed status retry, reload, cancellation, upload with sidecars, ten project routes, scoped documentation, narrow-screen layout, and project deletion with browser-storage cleanup. Lint, production build and branch diff whitespace checks passed. Vite still reports large Monaco and TypeScript chunks. Subsequent Change Impact acceptance is tracked in the [Phase 8 record](../docs/PHASE_8_ACCEPTANCE.md). Live hosted model generation was outside these checks.

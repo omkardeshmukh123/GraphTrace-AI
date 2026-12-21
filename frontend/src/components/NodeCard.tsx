@@ -122,6 +122,13 @@ export default function NodeCard({
 
   const color = nodeColor(node.type);
   const excerpt = source?.id === node.id ? source.excerpt : undefined;
+  const sourcePath = typeof node.properties.path === 'string' ? node.properties.path : '';
+  const openSource = () => {
+    if (!projectId || !sourcePath) return;
+    const params = new URLSearchParams({ nodeId: node.id, path: sourcePath });
+    if (typeof node.properties.line_start === 'number') params.set('line', String(node.properties.line_start));
+    navigate(`/projects/${projectId}/editor?${params}`);
+  };
 
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -222,7 +229,7 @@ export default function NodeCard({
           )}
           <button
             className="btn btn-sm btn-secondary"
-            onClick={() => navigate(`/projects/${projectId}/editor?nodeId=${encodeURIComponent(node.id)}`)}
+            onClick={sourcePath ? openSource : () => navigate(`/projects/${projectId}/editor?nodeId=${encodeURIComponent(node.id)}`)}
             title="Open matching file in Code Editor"
           >
             <Icon name="editor" size={13} /> Editor
@@ -332,6 +339,9 @@ export default function NodeCard({
 
         {tab === 'source' && (
           <div className="inspector-source-wrap">
+            {sourcePath && <button type="button" className="btn btn-secondary btn-sm" onClick={openSource}>
+              <Icon name="editor" size={14} /> Open in Code Editor
+            </button>}
             {excerpt?.status === 'available' ? (
               <section aria-label="Retained source">
                 <div className="inspector-source-path">

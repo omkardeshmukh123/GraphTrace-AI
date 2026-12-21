@@ -15,6 +15,7 @@ export interface ImpactStep {
   toId: string;
   edgeType: string;
   status: ImpactStatus;
+  relationship?: GraphEdge;
 }
 
 export interface ImpactedEntity {
@@ -35,9 +36,60 @@ export interface TestRecommendation {
   relationship: string;
   reason: string;
   direct: boolean;
+  path?: ImpactStep[];
+  status?: ImpactStatus;
+}
+
+export interface StoredImpact {
+  project_id: string;
+  seed: GraphNode;
+  max_depth: number;
+  limit: number;
+  truncated: boolean;
+  items: {
+    node: GraphNode;
+    depth: number;
+    category: 'dependent' | 'test' | 'documentation' | 'requirement';
+    status: ImpactStatus;
+    path: { from_id: string; to_id: string; relationship: GraphEdge; status: ImpactStatus }[];
+  }[];
+}
+
+export function fromStoredImpact(result: StoredImpact): ImpactAnalysisResult {
+  const entities = result.items.map(item => ({
+    category: item.category,
+    node: item.node,
+    depth: item.depth,
+    seedId: result.seed.id,
+    seedName: result.seed.name,
+    status: item.status,
+    path: item.path.map(step => ({
+      fromId: step.from_id, toId: step.to_id, edgeType: step.relationship.type,
+      status: step.status, relationship: step.relationship,
+    })),
+    reason: item.path.map(step => step.relationship.type).join(' → '),
+  }));
+  const dependents = entities.filter(item => item.category === 'dependent');
+  return {
+    seedIds: [result.seed.id], maxDepth: result.max_depth, limit: result.limit,
+    source: 'stored_graph',
+    truncated: result.truncated,
+    directDependents: dependents.filter(item => item.depth === 1),
+    transitiveDependents: dependents.filter(item => item.depth > 1),
+    connectedRequirements: entities.filter(item => item.category === 'requirement'),
+    relatedDocs: entities.filter(item => item.category === 'documentation'),
+    affectedTests: entities.filter(item => item.category === 'test').map(item => ({
+      testNode: item.node, testFile: String(item.node.properties?.path ?? 'Unknown test file'),
+      relatedEntityName: item.seedName, distance: item.depth,
+      relationship: item.path.at(-1)!.edgeType, reason: item.reason, direct: item.depth === 1,
+      path: item.path, status: item.status,
+    })),
+    allImpactedIds: new Set([result.seed.id, ...entities.map(item => item.node.id)]),
+  };
 }
 
 export interface ImpactAnalysisResult {
+  source?: 'stored_graph';
   seedIds: string[];
   maxDepth: number;
   limit: number;
@@ -277,6 +329,7 @@ export function buildImpactReportJson(
     generated_at: new Date().toISOString(),
     project: { id: projectId, name: projectName },
     analysis_mode: mode,
+    analysis_source: result.source ?? 'frontend_preview',
     depth_limit: result.maxDepth,
     truncated: result.truncated,
     modified_files: modifiedFiles,
@@ -313,6 +366,8 @@ export function buildImpactReportJson(
       distance: t.distance,
       relationship: t.relationship,
       reason: t.reason,
+      path: t.path,
+      status: t.status,
     })),
     connected_requirements: result.connectedRequirements.map((r) => ({
       id: r.node.id,
@@ -320,11 +375,16 @@ export function buildImpactReportJson(
       distance: r.depth,
       status: r.status,
       reason: r.reason,
+      path: r.path,
+    })),
+    related_documentation: result.relatedDocs.map(d => ({
+      id: d.node.id, name: d.node.name, distance: d.depth, status: d.status,
+      reason: d.reason, path: d.path, source: d.node.properties,
     })),
     limitations: [
       'Potential impact represents graph-based review candidates, not confirmed runtime failures.',
-      'Draft edits use baseline graph relationships unless re-parsed by the backend analyzer.',
-      ...(result.truncated ? [`Results truncated at configured limit (${result.limit} entities).`] : []),
+      ...(result.source === 'stored_graph' ? [] : ['Draft edits use baseline graph relationships unless re-parsed by the backend analyzer.']),
+      ...(result.truncated ? [`Results bounded by depth (${result.maxDepth}) or entity limit (${result.limit}).`] : []),
     ],
   };
 }

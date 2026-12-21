@@ -7,6 +7,10 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from backend.app.analysis import analyze
 from backend.app.graph import queries
+from backend.app.graph.change_impact import ImpactView, potential_impact
+from backend.app.graph.revisions import RevisionStatus, RevisionView, compare_revisions
+from backend.app.graph.revision_review import LinkReviewView, LinkStatus, RevisionImpactView, review_links, revision_impact
+from backend.app.errors import AppError
 from backend.app.graph.store import summarize
 from backend.app.models import (
     ArchitectureView, ArtifactGraph, ComponentDependencyView,
@@ -264,6 +268,47 @@ def dependencies(project_id: Identifier, node_id: Identifier, request: Request,
     """For A CALLS B: B is downstream of A; A is upstream of B. Root is included."""
     graph = queries.ensure_architecture(request.app.state.store.get(project_id))
     return queries.dependencies(graph, node_id, direction, max_depth, relationship_type)
+
+
+@router.get("/projects/{project_id}/impact/{node_id}", response_model=ImpactView, tags=["Change Impact"])
+def impact(project_id: Identifier, node_id: Identifier, request: Request,
+           max_depth: Depth = 2, limit: Annotated[int, Query(ge=1, le=200)] = 200):
+    """Review potential impact using stored graph edges without modifying the project."""
+    graph = request.app.state.store.get(project_id)
+    return potential_impact(graph, node_id, max_depth, limit)
+
+
+@router.get("/projects/{project_id}/revisions/compare", response_model=RevisionView, tags=["Change Impact"])
+def revision_comparison(project_id: Identifier, baseline_id: Identifier, request: Request,
+                        status: RevisionStatus | None = None,
+                        offset: Annotated[int, Query(ge=0)] = 0,
+                        limit: Annotated[int, Query(ge=1, le=200)] = 100):
+    """Compare two explicitly selected snapshots without changing either graph."""
+    if project_id == baseline_id:
+        raise AppError(422, "same_snapshot", "Select a different baseline snapshot.")
+    store = request.app.state.store
+    return compare_revisions(store.get(baseline_id), store.get(project_id), status, offset, limit)
+
+
+@router.get("/projects/{project_id}/revisions/links", response_model=LinkReviewView, tags=["Change Impact"])
+def revision_links(project_id: Identifier, baseline_id: Identifier, request: Request,
+                   status: LinkStatus | None = None,
+                   offset: Annotated[int, Query(ge=0)] = 0,
+                   limit: Annotated[int, Query(ge=1, le=200)] = 100):
+    if project_id == baseline_id:
+        raise AppError(422, "same_snapshot", "Select a different baseline snapshot.")
+    store = request.app.state.store
+    return review_links(store.get(baseline_id), store.get(project_id), status, offset, limit)
+
+
+@router.get("/projects/{project_id}/revisions/impact", response_model=RevisionImpactView, tags=["Change Impact"])
+def revision_change_impact(project_id: Identifier, baseline_id: Identifier, request: Request,
+                           side: Literal["baseline", "current"], entity_id: Identifier,
+                           max_depth: Depth = 2, limit: Annotated[int, Query(ge=1, le=200)] = 200):
+    if project_id == baseline_id:
+        raise AppError(422, "same_snapshot", "Select a different baseline snapshot.")
+    store = request.app.state.store
+    return revision_impact(store.get(baseline_id), store.get(project_id), side, entity_id, max_depth, limit)
 
 
 @router.get("/projects/{project_id}/paths", response_model=PathView, tags=["Dependencies"])

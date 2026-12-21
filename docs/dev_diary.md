@@ -888,3 +888,103 @@ _Date_: 2026-12-15
 
 - Removed five unused Vite starter files and replaced the incomplete README tree with a directory map and documentation guide. Verified all 27 local links in the new guide. [Project map](../README.md#project-structure)
 - After cleanup, both frontend tests, lint, the production build, and `git diff --check` passed. The cleanup and this diary entry are local working-tree changes.
+
+---
+
+## Session 16 — M4 integration and next-session fixes
+
+_Date_: 2026-12-21
+
+- Merged the reviewed M4 frontend into `main` at `d23d644`. The integration record reports 33 passing frontend unit tests, 23 passing demo browser tests, a connected disposable-backend smoke test, lint and production build.
+- The normal build uses the live API. CloudScale is an explicit demo mode. Change Impact is a frontend preview pending the Phase 8 backend implementation.
+
+### Next session — Open issues
+
+1. Improve AI Assistant retrieval and natural-language intent handling. The owner's project-wide question about implemented modules returned ambiguous matches for unrelated symbols named `project`. Verify grounded project overview answers and preserve precise entity disambiguation.
+2. Open Code Editor at the proper project, file and available source line when a source-code action is selected from graph evidence. Show a clear unavailable-source state when neither retained source nor an excerpt exists.
+3. Fix the local draft workflow. Reopen a modified file when reviewing changes, navigate Previous and Next Change across modified files, and expose a clear revert action. Avoid reverting unrelated drafts. The owner observed the editor selecting `AGENTS.md` instead of the changed file.
+4. Provide one supported Windows command for the live browser smoke test using the existing disposable-backend harness. Cover ZIP upload, actual source lookup and cleanup with demo mode disabled. Replace the README's pasted Python wrapper with the supported command.
+5. Preserve the selected Change Impact requirement when another code entity is selected or its graph reloads. Only reset the requirement when the project changes or the selected requirement is no longer available.
+
+These five items are pending investigation and verification. The owner deferred implementation to the next session.
+
+### Follow-up — Implementation ready for review
+
+- Project-inventory questions now retrieve the matching stored project entities instead of treating generic project wording as a code symbol. Inventory counts disclose omitted entries. The browser smoke imported GraphTrace's Git HEAD and verified the exact reported question through AI Assistant using real graph evidence. Live hosted generation was not exercised.
+- The graph source inspector provides an Open in Code Editor action for entities with a source path. The editor opens the qualified file and source line, and a retained excerpt is clearly identified as read only.
+- Opening the editor with saved drafts selects a modified file by default. Review Diff selects a changed file, Previous/Next Change can move between modified files, and Revert file clears the selected draft. Chrome verified these actions on two sample files.
+- Change Impact retains its selected requirement when the code entity changes. The connected browser test verified the requirement selection before and after switching entities.
+- The supported command is `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome 'C:/Program Files/Google/Chrome/Application/chrome.exe'`. Add `--self-check` to include GraphTrace itself. The runner uses temporary storage and explicitly disables demo mode.
+- Verification passed 187 backend tests on disposable Neo4j with zero skips, 33 frontend unit tests, all 23 demo E2E tests, the connected smoke with ten project routes and deletion cleanup, frontend lint and build, and `git diff --check`. Human review remains open.
+
+### Phase 8 — Stored graph impact, first implementation
+
+- Added the read-only project-scoped impact API for selected entities and requirements.
+  Dependent traversal, explicit ownership, and implementation mapping are bounded
+  and preserve the original edge evidence. Linked tests, requirements and
+  documentation are categorized separately.
+- Connected the live Change Impact workspace to the API. Result tables and JSON
+  exports expose evidence paths. Depth changes, loading, unavailable analysis
+  and retry are handled explicitly. Editor draft analysis remains a local preview.
+- Four focused backend tests passed. The full disposable Neo4j regression passed
+  191 tests with zero skips, and 34 frontend unit tests passed. The live browser
+  smoke verified the actual CloudScale sample, linked login tests, exclusion of
+  unrelated tests, original edge paths, error recovery and requirement selection.
+- All 23 demo browser tests passed on the final serial run. Frontend lint,
+  production build and diff checks passed. One earlier parallel editor-loading
+  timeout passed when rerun in isolation.
+- This slice is ready for owner review. Revision comparison, stale-link analysis,
+  incremental updates and impact-specific AI reasoning remain open.
+  See [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md).
+
+### Phase 8 — Stored revision comparison
+
+- Added full-file, Python syntax, documentation section and recognized SRS
+  block fingerprints during static parsing, and a read-only two-snapshot
+  comparison endpoint. Qualified identities, unique move/rename candidates,
+  ambiguous matches and unavailable evidence have explicit statuses.
+- Connected the Snapshot Comparison workspace to the backend with counts,
+  filtering, paging, original/current graph links and back navigation. Both
+  stored projects remain independent.
+- The final backend regression passed 196 tests with zero skips, including
+  actual parsed comparisons on temporary local storage and disposable Neo4j.
+  All 34 frontend unit tests, lint and production build passed. The connected
+  Chrome test uploaded a modified CloudScale revision and verified the
+  comparison, retry, pagination, navigation and mobile width.
+- All 23 demo browser regression tests passed.
+- Stale-link review, incremental updates and impact-specific AI reasoning
+  remain open. See [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md).
+
+---
+
+## Session 17 — Phase 8 relationship and revision impact review
+
+_Date_: 2026-12-22
+
+- Added read-only review of historical and current dependency and
+  traceability links, with explicit stale-candidate, review-required,
+  retained, added, ambiguous and not-evaluated statuses. Each side preserves
+  its original edge direction and source provenance.
+- Added separate baseline/current impact reports for selected changed
+  artifacts, including potential dependents, tests, requirements and
+  documentation. The UI exposes the original graph paths, bounded depth,
+  filters, retry, pagination and back navigation.
+- The final backend regression passed 199 tests with zero skips on the
+  disposable Neo4j harness, including real parsed comparison tests on both
+  stores. All 34 frontend unit tests, lint and production build passed.
+  The live Chrome sample confirmed that removal of a direct test link can
+  coexist with a valid alternate class-level impact path.
+- All 23 demo browser tests and the final diff check passed.
+- The implementation is ready for owner review. Revision-aware link
+  resolution, incremental updates and impact-specific risk/AI reasoning
+  remain open. See [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md).
+
+### Small follow-up
+
+- Added an Export impact JSON action for the current revision review.
+  The connected Chrome test verified that the download preserves both
+  complete snapshot reports and original graph evidence, with export disabled
+  when analysis is unavailable. All 34 frontend unit tests, lint, build
+  and the diff check passed.
+- The owner deferred Git-based revision comparison and optional read-only
+  GitHub integration to the next session. Implementation has not started.

@@ -297,7 +297,9 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
           {overviewStats.length > 0 && <ul>{overviewStats.map(([label, count]) =>
             <li key={label}>{label} {count.toLocaleString()}</li>)}</ul>}
         </section>
-        {evidenceGroup('Architecture and requirements', result.highlights ?? [], 'No architecture or requirements in this snapshot.')}
+        {evidenceGroup(result.inventory
+          ? `Project ${result.inventory} (${result.highlights?.length ?? 0} of ${result.inventory_total ?? 0})`
+          : 'Project entities', result.highlights ?? [], 'No matching project entities in this snapshot.')}
         {evidenceGroup('Project documentation', result.documents, 'No document sections in this snapshot.')}
       </> : <>
         {result.entity.type === 'REQUIREMENT' && evidenceGroup('Implementations', result.implementations, 'No implementation mapping found.')}

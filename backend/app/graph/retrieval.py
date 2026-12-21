@@ -22,6 +22,22 @@ OVERVIEW_QUESTION = re.compile(
 QUESTION_WORDS = {"about", "could", "describe", "documentation", "explain", "implemented",
                   "implementation", "project", "requirement", "support", "tests", "their",
                   "these", "where", "which", "would"}
+INVENTORY_TYPES = {
+    "modules": {"MODULE", "PACKAGE", "COMPONENT", "SERVICE"},
+    "packages": {"PACKAGE", "MODULE"},
+    "components": {"COMPONENT", "SERVICE"},
+    "services": {"SERVICE"},
+    "technologies": {"TECHNOLOGY"},
+    "requirements": {"REQUIREMENT"},
+}
+INVENTORY_QUESTION = re.compile(
+    rf"(?:please )?(?:list|show(?: me)?|tell me|describe|explain|give me (?:a |the )?list of|"
+    rf"what(?: are)?|which|how many) (?:all (?:of )?)?(?:the )?"
+    rf"(?:(?:project|repository|repo|codebase|system)'s )?"
+    rf"(?P<kind>{'|'.join(INVENTORY_TYPES)})"
+    rf"(?: (?:are |have been )?(?:implemented|defined|used|present|there)| are| exist)?"
+    rf"(?: (?:in|of|for|by) {PROJECT_SUBJECT})?[.?!]*"
+)
 
 
 def bound_evidence(evidence, max_items, max_excerpt):
@@ -62,7 +78,7 @@ def _cite(nodes, node, path):
     }
 
 
-def _project_overview(graph):
+def _project_overview(graph, inventory=None):
     nodes = {node.id: node for node in graph.nodes}
     root = nodes[graph.project_id]
     _, parents, _ = traverse(root.id, adjacency(graph.relationships, {"CONTAINS"}), 6)
@@ -76,14 +92,20 @@ def _project_overview(graph):
                 "excerpt": item["excerpt"] or str(node.properties.get("description") or "")}
 
     categories = {"SYSTEM": 0, "COMPONENT": 1, "REQUIREMENT": 2}
+    if inventory:
+        categories = {kind: index for index, kind in enumerate(sorted(INVENTORY_TYPES[inventory]))}
     highlights = sorted((node for node in graph.nodes if node.type in categories),
                         key=lambda node: (categories[node.type], node.name.casefold(), node.id))
+    inventory_terms = {inventory, inventory.rstrip("s")} if inventory else set()
+    if inventory in {"modules", "packages", "components", "services"}:
+        inventory_terms.update({"module", "modules", "member", "architecture", "component", "components", "service"})
     documents = sorted((node for node in graph.nodes if node.type == "SECTION"),
                        key=lambda node: (
+                           not bool(inventory_terms & set(re.findall(r"[a-z]+", node.name.casefold()))) if inventory else False,
                            not str(node.properties.get("path", "")).casefold().startswith("readme."),
                            str(node.properties.get("path", "")), node.properties.get("line_start") or 0, node.id,
                        ))
-    return {
+    evidence = {
         "status": "resolved", "scope": "project", "entity": root,
         "overview": {"node_count": len(nodes), "relationship_count": len(graph.relationships),
                      "counts": dict(Counter(node.type for node in graph.nodes))},
@@ -92,11 +114,18 @@ def _project_overview(graph):
         "implementations": [], "tests": [],
         "test_status": None, "documentation_status": None,
     }
+    if inventory:
+        evidence["inventory"] = inventory
+        evidence["inventory_total"] = len(highlights)
+    return evidence
 
 
 def retrieve_evidence(graph: ArtifactGraph, question: str):
     question = " ".join(question.casefold().split())
     references = set(REQUIREMENT_REFERENCE.findall(question))
+    inventory = INVENTORY_QUESTION.fullmatch(question)
+    if not references and inventory:
+        return _project_overview(graph, inventory.group("kind"))
     if not references and OVERVIEW_QUESTION.fullmatch(question):
         return _project_overview(graph)
     matches = []

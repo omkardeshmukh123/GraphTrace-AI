@@ -132,6 +132,8 @@ interface LoadedSource {
   text: string;
   reason?: string;
   isFixture: boolean;
+  excerptStart?: number;
+  excerptNode?: string;
 }
 
 const LANGUAGES = [
@@ -197,9 +199,13 @@ export default function CodeEditor() {
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [selectedSymbolId, setSelectedSymbolId] = useState<string | null>(searchParams.get('nodeId'));
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [revealRevision, setRevealRevision] = useState(0);
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const diffEditorRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
+  const handledLink = useRef('');
+  const pendingLocation = useRef<{path: string; line: number} | null>(null);
+  const pendingDiff = useRef<{path: string; direction: 'next' | 'previous'} | null>(null);
 
   // Load graph + retained IndexedDB source + sample_project manifest (ONLY ecommerce-platform)
   useEffect(() => {
@@ -307,13 +313,15 @@ export default function CodeEditor() {
 
   // Load source text safely for a file path
   const openFile = useCallback(
-    async (path: string, targetLine?: number) => {
+    async (path: string, targetLine?: number, sourceNodeId?: string) => {
+      pendingLocation.current = targetLine ? {path, line: targetLine} : null;
+      if (targetLine) setRevealRevision(previous => previous + 1);
       setActivePath(path);
       setLanguageOverride(null);
       setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
       setRecentFiles((prev) => [path, ...prev.filter((p) => p !== path)].slice(0, 8));
 
-      if (!sources[path]) {
+      if (!sources[path] || (sourceNodeId && sources[path].excerptNode && sources[path].excerptNode !== sourceNodeId)) {
         const entry = fileEntries.find((f) => f.path === path);
         let loaded: LoadedSource | null = null;
 
@@ -330,12 +338,17 @@ export default function CodeEditor() {
         }
 
         // 1. Try backend source excerpt API if nodeId exists
-        if (!loaded && entry?.nodeId) {
+        if (!loaded && drafts[path]) {
+          loaded = { status: 'ready', text: drafts[path].original, isFixture: drafts[path].isFixture };
+        }
+        if (!loaded && (sourceNodeId || entry?.nodeId)) {
           try {
             const controller = new AbortController();
-            const res = await api.sourceExcerpt(projectId, entry.nodeId, controller.signal);
+            const excerptNode = sourceNodeId || entry!.nodeId!;
+            const res = await api.sourceExcerpt(projectId, excerptNode, controller.signal);
             if (res.status === 'available' && res.text) {
-              loaded = { status: 'ready', text: res.text, isFixture: false };
+              loaded = { status: 'ready', text: res.text, isFixture: false,
+                excerptStart: res.line_start, excerptNode };
             }
           } catch {
             // Fall through to fixture or unavailable state
@@ -378,47 +391,53 @@ export default function CodeEditor() {
         setSources((prev) => ({ ...prev, [path]: loaded! }));
       }
 
-      if (targetLine && editorRef.current) {
-        window.setTimeout(() => {
-          editorRef.current?.revealLineInCenter(targetLine);
-          editorRef.current?.setPosition({ lineNumber: targetLine, column: 1 });
-        }, 120);
-      }
     },
-    [sources, fileEntries, projectId, fixtureManifest, retainedSource]
+    [sources, fileEntries, projectId, fixtureManifest, retainedSource, drafts]
   );
 
   // Auto-open file from ?nodeId= or ?path= or default to first available file
   useEffect(() => {
     if (loading || !fileEntries.length) return;
     const nodeParam = searchParams.get('nodeId');
-    const pathParam = searchParams.get('path');
-    if (pathParam && fileEntries.some((f) => f.path === pathParam)) {
-      queueMicrotask(() => void openFile(pathParam));
+    const pathParam = searchParams.get('path')?.replaceAll('\\', '/');
+    const linkKey = projectId + ':' + searchParams.toString();
+    const node = graphData?.nodes.find(n => n.id === nodeParam);
+    const linkedPath = pathParam || (typeof node?.properties.path === 'string' ? node.properties.path.replaceAll('\\', '/') : '');
+    if (linkedPath && fileEntries.some(f => f.path === linkedPath) && handledLink.current !== linkKey) {
+      handledLink.current = linkKey;
+      const line = Number(searchParams.get('line') || node?.properties.line_start);
+      queueMicrotask(() => {
+        if (node) setSelectedSymbolId(node.id);
+        void openFile(linkedPath, Number.isInteger(line) && line > 0 ? line : undefined, node?.id);
+      });
       return;
     }
-    if (nodeParam && graphData) {
-      const node = graphData.nodes.find((n) => n.id === nodeParam);
-      const p = typeof node?.properties?.path === 'string' ? node.properties.path.replaceAll('\\', '/') : '';
-      if (p) {
-        const line = typeof node?.properties?.line_start === 'number' ? node.properties.line_start : undefined;
-        queueMicrotask(() => {
-          setSelectedSymbolId(nodeParam);
-          void openFile(p, line);
-        });
-        return;
+    if ((nodeParam || pathParam) && !activePath && !linkedPath) {
+      if (handledLink.current !== linkKey) {
+        handledLink.current = linkKey;
+        queueMicrotask(() => setStatusNotice('This graph entity has no associated source file. Select a file from the explorer.'));
       }
+      return;
+    }
+    if (linkedPath && !fileEntries.some(f => f.path === linkedPath) && !activePath) {
+      if (handledLink.current !== linkKey) {
+        handledLink.current = linkKey;
+        queueMicrotask(() => setStatusNotice(`Source file ${linkedPath} is unavailable in this project. Select a file from the explorer.`));
+      }
+      return;
     }
     if (!activePath) {
       const preferred =
+        fileEntries.find(f => drafts[f.path]) ??
         fileEntries.find((f) => f.path === 'src/payment_gateway.py') ??
         fileEntries.find((f) => f.isFixtureFile) ??
         fileEntries[0];
       if (preferred) queueMicrotask(() => void openFile(preferred.path));
     }
-  }, [loading, fileEntries, searchParams, graphData, activePath, openFile]);
+  }, [loading, fileEntries, searchParams, graphData, activePath, openFile, projectId, drafts]);
 
   const currentSource = activePath ? sources[activePath] : undefined;
+  const excerptOnly = currentSource?.excerptStart !== undefined;
   const currentDraft = activePath ? drafts[activePath] : undefined;
   const originalText = currentDraft?.original ?? currentSource?.text ?? '';
   const workingText = currentDraft?.draft ?? currentSource?.text ?? '';
@@ -426,6 +445,69 @@ export default function CodeEditor() {
   const isStaleDraft = Boolean(currentDraft && graphData && currentDraft.snapshotVersion !== snapshotVersion);
 
   const modifiedPaths = useMemo(() => Object.keys(drafts), [drafts]);
+
+  const revealLocation = useCallback((editor: monaco.editor.IStandaloneCodeEditor) => {
+    const pending = pendingLocation.current;
+    if (!pending || pending.path !== activePath || currentSource?.status !== 'ready') return;
+    const line = Math.max(1, pending.line - (currentSource.excerptStart ?? 1) + 1);
+    const position = editor.getModel()?.validatePosition({lineNumber: line, column: 1});
+    if (position) {
+      editor.revealLineInCenter(position.lineNumber);
+      editor.setPosition(position);
+      setCursorPos({ line: position.lineNumber + (currentSource.excerptStart ?? 1) - 1, col: position.column });
+      pendingLocation.current = null;
+    }
+  }, [activePath, currentSource]);
+
+  useEffect(() => {
+    if (viewMode === 'editor' && editorRef.current) revealLocation(editorRef.current);
+  }, [viewMode, revealLocation, revealRevision]);
+
+  function selectDiff(path: string, direction: 'next' | 'previous' = 'next') {
+    pendingDiff.current = {path, direction};
+    setViewMode('diff');
+    void openFile(path);
+  }
+
+  function revealPendingDiff(editor: monaco.editor.IStandaloneDiffEditor, path: string) {
+    const pending = pendingDiff.current;
+    const changes = editor.getLineChanges();
+    if (!pending || pending.path !== path || !changes?.length) return;
+    const change = pending.direction === 'next' ? changes[0] : changes.at(-1)!;
+    const line = Math.max(1, change.modifiedStartLineNumber);
+    editor.getModifiedEditor().setPosition({lineNumber: line, column: 1});
+    editor.getModifiedEditor().revealLineInCenter(line);
+    pendingDiff.current = null;
+  }
+
+  function reviewDiff() {
+    const path = activePath && drafts[activePath] ? activePath : modifiedPaths[0];
+    if (path) {
+      selectDiff(path);
+      if (viewMode === 'diff' && path === activePath && diffEditorRef.current) {
+        revealPendingDiff(diffEditorRef.current, path);
+      }
+    } else setViewMode('diff');
+  }
+
+  function navigateChange(direction: 'next' | 'previous') {
+    if (!modifiedPaths.length) return;
+    const editor = diffEditorRef.current;
+    const index = activePath ? modifiedPaths.indexOf(activePath) : -1;
+    if (index >= 0 && editor) {
+      const currentLine = editor.getModifiedEditor().getPosition()?.lineNumber ?? 1;
+      const changes = editor.getLineChanges();
+      const hasNext = changes?.some(change => direction === 'next'
+        ? change.modifiedStartLineNumber > currentLine : change.modifiedStartLineNumber < currentLine);
+      if (hasNext || modifiedPaths.length === 1) {
+        editor.goToDiff(direction);
+        return;
+      }
+    }
+    const next = index < 0 ? (direction === 'next' ? 0 : modifiedPaths.length - 1)
+      : (index + (direction === 'next' ? 1 : -1) + modifiedPaths.length) % modifiedPaths.length;
+    selectDiff(modifiedPaths[next], direction);
+  }
 
   const lineDiff = useMemo(() => {
     if (!activePath || currentSource?.status !== 'ready') return null;
@@ -552,7 +634,7 @@ export default function CodeEditor() {
   }, [graphData, activePath, fileEntities, projectId]);
 
   const handleEditorChange = (val: string | undefined) => {
-    if (!activePath || val === undefined || currentSource?.status !== 'ready') return;
+    if (!activePath || val === undefined || currentSource?.status !== 'ready' || excerptOnly) return;
     const entry: FileDraft = {
       path: activePath,
       original: originalText,
@@ -566,10 +648,10 @@ export default function CodeEditor() {
   };
 
   const handleSaveDraft = useCallback(() => {
-    if (!activePath || currentSource?.status !== 'ready') return;
+    if (!activePath || currentSource?.status !== 'ready' || excerptOnly) return;
     setStatusNotice(`Saved local draft for ${activePath} in browser storage.`);
     window.setTimeout(() => setStatusNotice(null), 2600);
-  }, [activePath, currentSource?.status]);
+  }, [activePath, currentSource?.status, excerptOnly]);
 
   const handleResetFile = (path: string) => {
     setDrafts(discardFileDraft(projectId, path));
@@ -726,7 +808,7 @@ export default function CodeEditor() {
               role="tab"
               aria-selected={viewMode === 'diff'}
               className={viewMode === 'diff' ? 'active' : ''}
-              onClick={() => setViewMode('diff')}
+              onClick={reviewDiff}
             >
               Compare Changes {modifiedPaths.length > 0 && `(${modifiedPaths.length})`}
             </button>
@@ -759,23 +841,25 @@ export default function CodeEditor() {
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => diffEditorRef.current?.goToDiff('previous')}
+                onClick={() => navigateChange('previous')}
+                disabled={modifiedPaths.length === 0}
               >
                 Prev change
               </button>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => diffEditorRef.current?.goToDiff('next')}
+                onClick={() => navigateChange('next')}
+                disabled={modifiedPaths.length === 0}
               >
                 Next change
               </button>
             </>
           )}
-          <button type="button" className="btn btn-secondary btn-sm" onClick={handleSaveDraft} disabled={!activePath} title="Save local draft (Cmd/Ctrl+S)">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleSaveDraft} disabled={!activePath || excerptOnly} title="Save local draft (Cmd/Ctrl+S)">
             Save draft
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownloadFile} disabled={!activePath} title="Download modified file">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownloadFile} disabled={!activePath || excerptOnly} title="Download modified file">
             <Icon name="download" size={14} /> Download
           </button>
 
@@ -875,9 +959,11 @@ export default function CodeEditor() {
                 : `Changes detected (${modifiedPaths.length} modified ${modifiedPaths.length === 1 ? 'file' : 'files'}) — Saved locally`)}
           </span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setViewMode('diff')}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={reviewDiff}>
               Review Diff
             </button>
+            {activePath && drafts[activePath] && <button type="button" className="btn btn-secondary btn-sm"
+              onClick={() => handleResetFile(activePath)}>Revert file</button>}
           </div>
         </div>
       )}
@@ -1021,6 +1107,7 @@ export default function CodeEditor() {
               <span>{projectId}</span>
               <Icon name="next" size={12} />
               <span>{activePath}</span>
+              {excerptOnly && <span className="ide-fixture-badge">Retained excerpt · read only</span>}
               {lineDiff && isDirty && (
                 <span className="ide-diff-counts">
                   +{lineDiff.added} / -{lineDiff.removed} lines
@@ -1047,6 +1134,7 @@ export default function CodeEditor() {
               </div>
             ) : viewMode === 'diff' ? (
               <DiffEditor
+                key={activePath}
                 height="100%"
                 theme={monacoTheme}
                 language={activeLanguage}
@@ -1056,6 +1144,8 @@ export default function CodeEditor() {
                 keepCurrentModifiedModel
                 onMount={(editor) => {
                   diffEditorRef.current = editor;
+                  editor.onDidUpdateDiff(() => revealPendingDiff(editor, activePath));
+                  revealPendingDiff(editor, activePath);
                   const models = editor.getModel();
                   editor.onDidDispose(() => {
                     if (diffEditorRef.current === editor) diffEditorRef.current = null;
@@ -1076,6 +1166,7 @@ export default function CodeEditor() {
               />
             ) : (
               <Editor
+                key={activePath}
                 height="100%"
                 theme={monacoTheme}
                 language={activeLanguage}
@@ -1083,11 +1174,15 @@ export default function CodeEditor() {
                 onChange={handleEditorChange}
                 onMount={(editor) => {
                   editorRef.current = editor;
+                  editor.onDidDispose(() => { if (editorRef.current === editor) editorRef.current = null; });
                   editor.onDidChangeCursorPosition((e) => {
-                    setCursorPos({ line: e.position.lineNumber, col: e.position.column });
+                    setCursorPos({ line: e.position.lineNumber + (currentSource?.excerptStart ?? 1) - 1, col: e.position.column });
                   });
+                  revealLocation(editor);
                 }}
                 options={{
+                  readOnly: excerptOnly,
+                  lineNumbers: excerptOnly ? line => String(line + (currentSource?.excerptStart ?? 1) - 1) : 'on',
                   fontSize,
                   lineHeight: 22,
                   fontFamily: 'JetBrains Mono, ui-monospace, monospace',

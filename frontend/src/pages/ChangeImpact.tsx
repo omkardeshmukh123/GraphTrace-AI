@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, isDemoMode } from '../api';
 import type { GraphView, ProjectSummary } from '../api';
 import FlowGraphCanvas from '../components/FlowGraphCanvas';
 import type { FlowGraphHandle } from '../components/FlowGraphCanvas';
@@ -8,21 +8,35 @@ import { Icon } from '../components/Icon';
 import { computeGraphLayout, edgePairKey, formatTypeLabel } from '../graphLayout';
 import type { PositionedNode } from '../graphLayout';
 import { discardAllDrafts, loadProjectDrafts, markDraftsAnalyzed } from '../draftStore';
-import { analyzeImpact, buildImpactReportJson, diffGraphs } from '../impactEngine';
-import type { ImpactedEntity } from '../impactEngine';
+import { analyzeImpact, buildImpactReportJson, diffGraphs, fromStoredImpact } from '../impactEngine';
+import type { ImpactedEntity, ImpactStep, StoredImpact } from '../impactEngine';
 import { analyzeSemanticFileDiff, buildDraftGraphOverlay } from '../semanticAnalyzer';
 import type { SemanticFileDiff } from '../semanticAnalyzer';
 import { nodeColor } from '../nodeColors';
+import RevisionComparison from './RevisionComparison';
 import './ChangeImpact.css';
 
 type ImpactMode = 'editor' | 'entity' | 'snapshot' | 'requirement';
 type ImpactLayoutKind = 'wave' | 'radial' | 'flow';
 type GraphCompareMode = 'impact' | 'original' | 'modified' | 'diff' | 'split';
-type BottomTab = 'impacted' | 'tests' | 'files' | 'diff' | 'diagnostics';
+type BottomTab = 'impacted' | 'tests' | 'requirements' | 'docs' | 'files' | 'diff' | 'diagnostics';
+
+function EvidencePath({ path, graph }: { path: ImpactStep[]; graph: GraphView | null }) {
+  const name = (id: string) => graph?.nodes.find(node => node.id === id)?.name ?? id;
+  return <ol>
+    {path.map((step, index) => {
+      const edge = step.relationship;
+      return <li key={index}>
+        {edge ? `${name(edge.source)} → ${edge.type} → ${name(edge.target)}` : `${name(step.fromId)} · ${step.edgeType} · ${name(step.toId)}`}
+        {edge && <small> · {String(edge.properties?.provenance ?? 'Stored edge')}</small>}
+      </li>;
+    })}
+  </ol>;
+}
 
 export default function ChangeImpact() {
   const { projectId = 'ecommerce-platform' } = useParams<{ projectId: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
   const initialMode = (searchParams.get('mode') as ImpactMode) || 'entity';
@@ -49,12 +63,15 @@ export default function ChangeImpact() {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [motion, setMotion] = useState(!reduced);
 
-  const [selectedImpacted, setSelectedImpacted] = useState<ImpactedEntity | null>(null);
+  const [selectedItem, setSelectedImpacted] = useState<ImpactedEntity | null>(null);
+  const [storedImpact, setStoredImpact] = useState<{ key: string; result?: StoredImpact; error?: string } | null>(null);
+  const [retryImpact, setRetryImpact] = useState(0);
   const [bottomTab, setBottomTab] = useState<BottomTab>('impacted');
   const [impactLayoutKind, setImpactLayoutKind] = useState<ImpactLayoutKind>('radial');
-  const [graphCompareMode, setGraphCompareMode] = useState<GraphCompareMode>('impact');
+  const [editorCompareMode, setGraphCompareMode] = useState<GraphCompareMode>('impact');
+  const graphCompareMode = mode === 'editor' ? editorCompareMode : 'impact';
   const [semanticDiffs, setSemanticDiffs] = useState<Record<string, SemanticFileDiff>>({});
-  const [aiExplain, setAiExplain] = useState<{ label: string; text: string; source: 'ai' | 'deterministic' } | null>(null);
+  const [aiExplain, setAiExplain] = useState<{ label: string; text: string; source: 'ai' | 'deterministic'; scope: string } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
   const flowRef = useRef<FlowGraphHandle>(null);
@@ -71,15 +88,16 @@ export default function ChangeImpact() {
         const other = projList.find((p) => p.id !== projectId);
         if (other) setCompareProjectId(other.id);
 
-        if (!selectedEntityId && g.nodes.length) {
+        if (g.nodes.length) {
           const preferred =
             g.nodes.find((n) => n.name.includes('Payment') || n.name.includes('Stripe')) ??
             g.nodes.find((n) => n.type === 'CLASS' || n.type === 'SERVICE' || n.type === 'FILE') ??
             g.nodes[0];
-          setSelectedEntityId(preferred.id);
+          setSelectedEntityId(previous => g.nodes.some(node => node.id === previous) ? previous : preferred.id);
         }
         const firstReq = g.nodes.find((n) => n.type === 'REQUIREMENT');
-        if (firstReq) setSelectedReqId(firstReq.id);
+        setSelectedReqId(previous => g.nodes.some(node => node.id === previous && node.type === 'REQUIREMENT')
+          ? previous : firstReq?.id ?? '');
       })
       .catch((e) => {
         if (active) setError(e instanceof Error ? e.message : 'Failed to load impact data');
@@ -91,10 +109,10 @@ export default function ChangeImpact() {
     return () => {
       active = false;
     };
-  }, [projectId, selectedEntityId]);
+  }, [projectId]);
 
   useEffect(() => {
-    if (mode !== 'snapshot' || !compareProjectId) return;
+    if (!isDemoMode || mode !== 'snapshot' || !compareProjectId) return;
     let active = true;
     api
       .getGraph(compareProjectId)
@@ -131,9 +149,27 @@ export default function ChangeImpact() {
   );
 
   const draftOverlay = useMemo(() => {
-    if (!graphData) return null;
+    if (!graphData || mode !== 'editor') return null;
     return buildDraftGraphOverlay(graphData, modifiedFileList, activeSemanticDiffs);
-  }, [graphData, modifiedFileList, activeSemanticDiffs]);
+  }, [graphData, mode, modifiedFileList, activeSemanticDiffs]);
+
+  const storedMode = !isDemoMode && (mode === 'entity' || mode === 'requirement');
+  const storedSeed = mode === 'requirement' ? selectedReqId : selectedEntityId;
+  const impactKey = storedMode && graphData?.project_id === projectId && storedSeed
+    ? JSON.stringify([projectId, storedSeed, maxDepth]) : '';
+  useEffect(() => {
+    if (!impactKey) return;
+    const controller = new AbortController();
+    api.getImpact(projectId, storedSeed, maxDepth, controller.signal).then(result => {
+      if (!controller.signal.aborted) setStoredImpact({ key: impactKey, result });
+    }).catch((err: unknown) => {
+      if (!controller.signal.aborted) setStoredImpact({ key: impactKey, error: err instanceof Error ? err.message : 'Impact request failed' });
+    });
+    return () => controller.abort();
+  }, [impactKey, projectId, storedSeed, maxDepth, retryImpact]);
+  const currentStoredImpact = storedImpact?.key === impactKey ? storedImpact : null;
+  const impactPending = storedMode && Boolean(impactKey) && !currentStoredImpact;
+  const impactUnavailable = storedMode && !currentStoredImpact?.result;
 
   const activeGraph = useMemo(() => {
     if (!graphData) return null;
@@ -160,12 +196,18 @@ export default function ChangeImpact() {
   }, [activeGraph, graphData, mode, modifiedFileList, selectedEntityId, selectedReqId]);
 
   const impactResult = useMemo(() => {
+    if (storedMode) return currentStoredImpact?.result
+      ? fromStoredImpact(currentStoredImpact.result) : analyzeImpact([], [], [], maxDepth);
     const g = activeGraph ?? graphData;
     if (!g) {
       return analyzeImpact([], [], [], maxDepth);
     }
     return analyzeImpact(seedIds, g.nodes, g.relationships, maxDepth, 200);
-  }, [activeGraph, graphData, seedIds, maxDepth]);
+  }, [activeGraph, graphData, seedIds, maxDepth, storedMode, currentStoredImpact]);
+  const selectedImpacted = selectedItem && [
+    ...impactResult.directDependents, ...impactResult.transitiveDependents,
+    ...impactResult.connectedRequirements, ...impactResult.relatedDocs,
+  ].find(item => item.node.id === selectedItem.node.id);
 
   const snapshotDiff = useMemo(() => {
     if (mode !== 'snapshot' || !graphData || !compareGraph || graphData.project_id !== compareGraph.project_id) return null;
@@ -184,6 +226,7 @@ export default function ChangeImpact() {
     if (waveStep >= 3) {
       for (const t of impactResult.affectedTests) set.add(t.testNode.id);
       for (const r of impactResult.connectedRequirements) set.add(r.node.id);
+      for (const d of impactResult.relatedDocs) set.add(d.node.id);
     }
     return set;
   }, [impactResult, waveStep]);
@@ -211,8 +254,6 @@ export default function ChangeImpact() {
     const nodeOverrides: Record<string, string> = {};
     const edgeOverrides: Record<string, string> = {};
     const dashedKeys = new Set<string>();
-    if (!draftOverlay) return { nodeOverrides, edgeOverrides, dashedKeys };
-
     const isDiffHighlight = graphCompareMode === 'diff' || graphCompareMode === 'modified' || graphCompareMode === 'split';
     if (graphCompareMode === 'impact') {
       for (const sid of impactResult.seedIds) nodeOverrides[sid] = '#FF9857';
@@ -232,13 +273,13 @@ export default function ChangeImpact() {
         else if (graphCompareMode === 'diff') nodeOverrides[n.id] = '#475569';
       }
     }
-    for (const rel of draftOverlay.draftGraph.relationships) {
+    for (const rel of draftOverlay?.draftGraph.relationships ?? []) {
       const k = `${rel.source}::${rel.type}::${rel.target}`;
       const pair = edgePairKey(rel.source, rel.target);
-      if (draftOverlay.diff.addedEdgeKeys.has(k)) {
+      if (draftOverlay?.diff.addedEdgeKeys.has(k)) {
         edgeOverrides[pair] = '#B9D0E3';
         dashedKeys.add(pair);
-      } else if (draftOverlay.diff.removedEdgeKeys.has(k)) {
+      } else if (draftOverlay?.diff.removedEdgeKeys.has(k)) {
         edgeOverrides[pair] = '#E07A7A';
         dashedKeys.add(pair);
       }
@@ -286,11 +327,18 @@ export default function ChangeImpact() {
   }, [mode, projectId, reduced, seedIds]);
 
   const handleAskExplanation = async (promptLabel: string) => {
+    const scope = JSON.stringify([projectId, mode, seedIds, maxDepth]);
     setAiLoading(true);
     const seedNames = seedIds
       .map((id) => graphData?.nodes.find((n) => n.id === id)?.name ?? id)
       .join(', ');
-    const deterministic = `${promptLabel}: Changing ${seedNames || 'the selected entity'} may affect ${impactResult.directDependents.length} direct dependent(s), ${impactResult.transitiveDependents.length} transitive dependent(s), ${impactResult.affectedTests.length} test(s), and ${impactResult.connectedRequirements.length} requirement(s) based on stored and draft graph links.`;
+    const deterministic = `${promptLabel}: Changing ${seedNames || 'the selected entity'} may affect ${impactResult.directDependents.length} direct dependent(s), ${impactResult.transitiveDependents.length} transitive dependent(s), ${impactResult.affectedTests.length} test(s), and ${impactResult.connectedRequirements.length} requirement(s) based on ${storedMode ? 'stored graph paths' : 'stored and draft graph links'}.`;
+
+    if (storedMode) {
+      setAiExplain({ label: promptLabel, text: deterministic, source: 'deterministic', scope });
+      setAiLoading(false);
+      return;
+    }
 
     try {
       const res = await api.askProject(projectId, `${promptLabel} for ${seedNames}`);
@@ -299,12 +347,13 @@ export default function ChangeImpact() {
           label: promptLabel,
           text: res.answer.claims.map((c) => c.text).join(' '),
           source: 'ai',
+          scope,
         });
       } else {
-        setAiExplain({ label: promptLabel, text: deterministic, source: 'deterministic' });
+        setAiExplain({ label: promptLabel, text: deterministic, source: 'deterministic', scope });
       }
     } catch {
-      setAiExplain({ label: promptLabel, text: deterministic, source: 'deterministic' });
+      setAiExplain({ label: promptLabel, text: deterministic, source: 'deterministic', scope });
     } finally {
       setAiLoading(false);
     }
@@ -316,7 +365,7 @@ export default function ChangeImpact() {
       projectId,
       projectName,
       mode,
-      modifiedFileList.map((d) => d.path),
+      mode === 'editor' ? modifiedFileList.map((d) => d.path) : [],
       impactResult
     );
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
@@ -357,6 +406,7 @@ export default function ChangeImpact() {
     .slice(0, 60);
 
   const requirementNodes = (graphData?.nodes ?? []).filter((n) => n.type === 'REQUIREMENT');
+  const liveComparison = mode === 'snapshot' && !isDemoMode;
 
   return (
     <div className={`impact-page ${fullscreen ? 'impact-fullscreen' : ''}`}>
@@ -364,7 +414,7 @@ export default function ChangeImpact() {
       <header className="impact-header">
         <div>
           <h1>Change Impact</h1>
-          <p>Frontend impact preview. Stored graph links and local draft suggestions are review candidates. Backend change analysis is pending.</p>
+          <p>{liveComparison ? 'Compare two stored repository snapshots and inspect detected changes.' : storedMode ? 'Potential impact from stored graph evidence. Review candidates before changing code.' : 'Frontend impact preview. Local draft suggestions and demo results are review candidates.'}</p>
         </div>
         <div className="impact-header-actions">
           <div className="ide-segmented" role="tablist" aria-label="Investigation mode">
@@ -382,16 +432,24 @@ export default function ChangeImpact() {
                 role="tab"
                 aria-selected={mode === k}
                 className={mode === k ? 'active' : ''}
-                onClick={() => setMode(k)}
+                onClick={() => {
+                  setMode(k);
+                  setSearchParams(previous => {
+                    const next = new URLSearchParams(previous);
+                    next.set('mode', k);
+                    return next;
+                  }, { replace: true });
+                }}
               >
                 {label}
               </button>
             ))}
           </div>
-          <button type="button" className="btn btn-primary btn-sm" disabled={mode === 'snapshot'} onClick={handleAnalyzeClick}>
+          {!liveComparison && <>
+          <button type="button" className="btn btn-primary btn-sm" disabled={mode === 'snapshot' || impactUnavailable} onClick={handleAnalyzeClick}>
             <Icon name="zap" size={14} /> Analyze
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={mode === 'snapshot'} onClick={handleExportJson}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={mode === 'snapshot' || impactUnavailable} onClick={handleExportJson}>
             <Icon name="download" size={14} /> Export JSON
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportGraphPng}>
@@ -400,9 +458,11 @@ export default function ChangeImpact() {
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
             Print Report
           </button>
+          </>}
         </div>
       </header>
 
+      {liveComparison ? <RevisionComparison projectId={projectId} projects={projects} /> : <>
       {mode === 'editor' && (
         <div className="ide-banner" role="status">
           <span>
@@ -420,6 +480,19 @@ export default function ChangeImpact() {
         </div>
       )}
 
+      {impactPending && <p role="status">Calculating stored impact paths…</p>}
+      {currentStoredImpact?.error && <div className="ide-banner">
+        <span role="alert">{currentStoredImpact.error}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+          setStoredImpact(null);
+          setRetryImpact(attempt => attempt + 1);
+        }}>Retry impact</button>
+      </div>}
+      {storedMode && !impactKey && <p role="status">Select an available entity to review potential impact.</p>}
+      {storedMode && currentStoredImpact?.result && (
+        <p role="status">Stored graph analysis · {impactResult.allImpactedIds.size - 1} review candidates for {currentStoredImpact.result.seed.name}
+          {impactResult.truncated ? ' · Results bounded by depth or node limit' : ''}</p>
+      )}
       {/* SUMMARY STRIP */}
       <section className="impact-summary-strip" aria-label="Impact summary metrics">
         <div className="impact-metric">
@@ -428,23 +501,23 @@ export default function ChangeImpact() {
         </div>
         <div className="impact-metric">
           <span>Seed entities</span>
-          <strong>{impactResult.seedIds.length}</strong>
+          <strong>{impactUnavailable ? '—' : impactResult.seedIds.length}</strong>
         </div>
         <div className="impact-metric">
           <span>Direct dependents</span>
-          <strong>{impactResult.directDependents.length}</strong>
+          <strong>{impactUnavailable ? '—' : impactResult.directDependents.length}</strong>
         </div>
         <div className="impact-metric">
           <span>Transitive dependents</span>
-          <strong>{impactResult.transitiveDependents.length}</strong>
+          <strong>{impactUnavailable ? '—' : impactResult.transitiveDependents.length}</strong>
         </div>
         <div className="impact-metric">
           <span>Affected tests</span>
-          <strong>{impactResult.affectedTests.length}</strong>
+          <strong>{impactUnavailable ? '—' : impactResult.affectedTests.length}</strong>
         </div>
         <div className="impact-metric">
           <span>Related requirements</span>
-          <strong>{impactResult.connectedRequirements.length}</strong>
+          <strong>{impactUnavailable ? '—' : impactResult.connectedRequirements.length}</strong>
         </div>
       </section>
 
@@ -465,7 +538,7 @@ export default function ChangeImpact() {
               <option value={1}>1 hop (Direct only)</option>
               <option value={2}>2 hops (Direct + Indirect)</option>
               <option value={3}>3 hops (Deep propagation)</option>
-              <option value={8}>All reachable (bounded 200)</option>
+              <option value={8}>8 hops (bounded 200)</option>
             </select>
           </div>
 
@@ -590,7 +663,8 @@ export default function ChangeImpact() {
             </select>
             <select
               aria-label="Graph comparison mode"
-              value={graphCompareMode}
+              value={mode === 'editor' ? graphCompareMode : 'impact'}
+              disabled={mode !== 'editor'}
               onChange={(e) => setGraphCompareMode(e.target.value as GraphCompareMode)}
               style={{ fontSize: 12, padding: '4px 8px' }}
             >
@@ -801,6 +875,7 @@ export default function ChangeImpact() {
               <div className="inspector-kv">
                 <span>Reason</span>
                 <p>{selectedImpacted.reason}</p>
+                <EvidencePath path={selectedImpacted.path} graph={graphData} />
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <span className={`evidence-pill ${selectedImpacted.status}`}>{selectedImpacted.status}</span>
@@ -823,7 +898,7 @@ export default function ChangeImpact() {
           )}
 
           <div className="inspector-box-title" style={{ marginTop: 12 }}>
-            AI &amp; Deterministic Explanations
+            {storedMode ? 'Impact Explanations' : 'AI & Deterministic Explanations'}
           </div>
           <div className="ask-quick-list">
             {[
@@ -832,12 +907,12 @@ export default function ChangeImpact() {
               'Which tests should I review?',
               'Which requirements are connected?',
             ].map((q) => (
-              <button key={q} type="button" onClick={() => void handleAskExplanation(q)} disabled={aiLoading}>
+              <button key={q} type="button" onClick={() => void handleAskExplanation(q)} disabled={aiLoading || impactUnavailable}>
                 {q}
               </button>
             ))}
           </div>
-          {aiExplain && (
+          {aiExplain && aiExplain.scope === JSON.stringify([projectId, mode, seedIds, maxDepth]) && !impactUnavailable && (
             <div className="inspector-card-box" style={{ marginTop: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong style={{ fontSize: 12 }}>{aiExplain.label}</strong>
@@ -858,6 +933,8 @@ export default function ChangeImpact() {
             [
               ['impacted', `Impacted Entities (${impactResult.directDependents.length + impactResult.transitiveDependents.length})`],
               ['tests', `Recommended Tests to Review (${impactResult.affectedTests.length})`],
+              ['requirements', `Requirements (${impactResult.connectedRequirements.length})`],
+              ['docs', `Documentation (${impactResult.relatedDocs.length})`],
               ['files', `Changed Files (${modifiedFileList.length})`],
               ['diff', 'Graph Diff'],
               ['diagnostics', 'Diagnostics & Limits'],
@@ -890,13 +967,15 @@ export default function ChangeImpact() {
                 </tr>
               </thead>
               <tbody>
+                {impactResult.directDependents.length + impactResult.transitiveDependents.length === 0 &&
+                  <tr><td colSpan={6}>{impactUnavailable ? 'Analysis unavailable' : 'No dependents found at the selected depth.'}</td></tr>}
                 {[...impactResult.directDependents, ...impactResult.transitiveDependents].map((item) => (
                   <tr key={item.node.id} onClick={() => setSelectedImpacted(item)} style={{ cursor: 'pointer' }}>
                     <td><b>{item.node.name}</b></td>
                     <td>{formatTypeLabel(item.node.type)}</td>
                     <td>{item.depth} hop{item.depth > 1 ? 's' : ''}</td>
                     <td><span className={`evidence-pill ${item.status}`}>{item.status}</span></td>
-                    <td>{item.reason}</td>
+                    <td>{item.reason}<details><summary>Evidence path</summary><EvidencePath path={item.path} graph={graphData} /></details></td>
                     <td>
                       <button
                         type="button"
@@ -934,14 +1013,33 @@ export default function ChangeImpact() {
                       <td><code>{t.testFile}</code></td>
                       <td>{t.direct ? 'Direct (1 hop)' : `Indirect (${t.distance} hops)`}</td>
                       <td>{t.relationship}</td>
-                      <td>{t.reason}</td>
+                      <td>{t.reason}{t.path && <details><summary>Evidence path</summary><EvidencePath path={t.path} graph={graphData} /></details>}</td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={5}>No linked tests found at the selected depth.</td>
+                    <td colSpan={5}>{impactUnavailable ? 'Analysis unavailable' : 'No linked tests found at the selected depth.'}</td>
                   </tr>
                 )}
+              </tbody>
+            </table>
+          )}
+
+          {(bottomTab === 'requirements' || bottomTab === 'docs') && (
+            <table className="impact-table">
+              <thead><tr><th>Entity</th><th>Source</th><th>Status</th><th>Evidence</th><th>Action</th></tr></thead>
+              <tbody>
+                {(bottomTab === 'requirements' ? impactResult.connectedRequirements : impactResult.relatedDocs).map(item => (
+                  <tr key={item.node.id}>
+                    <td>{item.node.name}</td>
+                    <td>{String(item.node.properties?.path ?? 'Source unavailable')}</td>
+                    <td>{item.status}</td>
+                    <td><details><summary>Evidence path</summary><EvidencePath path={item.path} graph={graphData} /></details></td>
+                    <td><button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate(`/projects/${projectId}/graph?nodeId=${encodeURIComponent(item.node.id)}`)}>Inspect graph</button></td>
+                  </tr>
+                ))}
+                {(bottomTab === 'requirements' ? impactResult.connectedRequirements : impactResult.relatedDocs).length === 0 &&
+                  <tr><td colSpan={5}>{impactUnavailable ? 'Analysis unavailable' : 'No linked evidence found at the selected depth.'}</td></tr>}
               </tbody>
             </table>
           )}
@@ -966,11 +1064,12 @@ export default function ChangeImpact() {
             <div style={{ padding: 12, fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.6 }}>
               • Depth limit: {impactResult.maxDepth} · Node cap: {impactResult.limit} · Truncated: {String(impactResult.truncated)}
               <br />
-              • Potential impact represents review candidates from static graph edges, not confirmed runtime breakage.
+              • Potential impact represents review candidates from static graph edges. Verified evidence indicates reviewed graph links; runtime breakage has not been evaluated.
             </div>
           )}
         </div>
       </section>
+      </>}
     </div>
   );
 }

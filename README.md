@@ -39,6 +39,7 @@ Local project data lives in `.data/`. Local configuration, uploaded archives, ex
 | Looking for | Start here |
 | --- | --- |
 | Current checkpoint, owner decisions and deferred checks | [Pre–Phase 8 readiness audit](docs/PRE_PHASE_8_READINESS_AUDIT.md) |
+| Change Impact implementation and revision comparison | [Phase 8 acceptance](docs/PHASE_8_ACCEPTANCE.md) |
 | Product scope and team ownership | [Master specification](docs/GraphTrace%20AI%20%E2%80%94%20Complete%20Project%20Master%20Specification.md) and [module breakdown](docs/GT_Modules.md) |
 | Development rules and integration contracts | [Repository instructions](AGENTS.md), [development protocol](DEVELOPMENT_PROTOCOL.md) and [integration guide](docs/INTEGRATION.md) |
 | Hardening scope, implementation and verification | [Plan](docs/PRE_PHASE_8_HARDENING_PLAN.md), [implementation report](docs/HARDENING_IMPLEMENTATION_REPORT.md), [acceptance evidence](docs/HARDENING_ACCEPTANCE.md) and [audit ledger](docs/PRE_PHASE_8_AUDIT_LEDGER.csv) |

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
+import JSZip from 'jszip';
 
 const [base, executable, directory] = process.argv.slice(2);
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/$/);
@@ -72,6 +74,263 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   console.log('PASS live scoped documentation and mobile width');
   await page.setViewportSize({ width: 1440, height: 900 });
+  const graph = await (await page.request.get(base + 'api' + projectPath + '/graph')).json();
+  const login = graph.nodes.find(node => node.properties?.reference === 'src/auth_service.py::AuthService.login');
+  assert.ok(login);
+  await go(projectPath + '/graph?nodeId=' + login.id);
+  await page.getByRole('button', { name: /Inspect node/ }).click();
+  await page.getByRole('tab', { name: 'Source code' }).click();
+  await page.getByRole('button', { name: 'Open in Code Editor' }).click();
+  await wait(() => location.pathname.endsWith('/editor'));
+  await page.locator('.ide-tab.active').getByText('auth_service.py').waitFor();
+  await page.locator('.monaco-editor .view-lines').first().waitFor();
+  await page.locator('.ide-statusbar').getByText(new RegExp('Ln ' + login.properties.line_start + ',')).waitFor();
+  console.log('PASS source evidence opens auth_service.py in the editor');
+
+  const projectId = projectPath.split('/').at(-1);
+  await page.evaluate(async id => {
+    const {loadRetainedSource} = await import('/src/sourceStore.ts');
+    const {saveFileDraft} = await import('/src/draftStore.ts');
+    const source = await loadRetainedSource(id);
+    for (const path of ['src/auth_service.py', 'src/order_service.py']) {
+      const original = source.files[path];
+      saveFileDraft(id, {path, original, draft: original + '\n# review draft\n',
+        lastAnalyzed: null, snapshotVersion: 'test', updatedAt: 0, isFixture: false});
+    }
+  }, projectId);
+  await go(projectPath + '/editor');
+  await page.locator('.ide-tab.active').getByText('auth_service.py').waitFor();
+  await page.getByRole('button', {name:'Review Diff'}).click();
+  await page.locator('.monaco-diff-editor').waitFor();
+  await page.getByRole('button', {name:'Next change'}).click();
+  // If the first click selects the initial hunk, the second advances to the next draft.
+  if (!(await page.locator('.ide-tab.active').innerText()).includes('order_service.py')) {
+    await page.getByRole('button', {name:'Next change'}).click();
+  }
+  await page.locator('.ide-tab.active').getByText('order_service.py').waitFor();
+  await page.getByRole('button', {name:'Prev change'}).click();
+  await page.locator('.ide-tab.active').getByText('auth_service.py').waitFor();
+  await page.getByRole('button', {name:'Next change'}).click();
+  await page.locator('.ide-tab.active').getByText('order_service.py').waitFor();
+  await page.getByRole('button', {name:'Revert file'}).click();
+  const remaining = await page.evaluate(async id => {
+    const {loadProjectDrafts} = await import('/src/draftStore.ts');
+    return Object.keys(loadProjectDrafts(id));
+  }, projectId);
+  assert.deepEqual(remaining, ['src/auth_service.py']);
+  console.log('PASS draft reopen, cross-file diff navigation and targeted revert');
+
+  await go(projectPath + '/change-impact?mode=requirement');
+  const reqRows = page.locator('.spatial-feed-row');
+  await reqRows.nth(1).click();
+  const selectedRequirement = await page.locator('.spatial-feed-row.active').innerText();
+  await page.getByRole('tab', {name:'Entity Impact'}).click();
+  await page.getByPlaceholder(/Search entities/).fill('AuthService');
+  await page.locator('.spatial-feed-row').filter({hasText:'AuthService'}).first().click();
+  await page.getByRole('tab', {name:'Requirement Impact'}).click();
+  assert.equal(await page.locator('.spatial-feed-row.active').innerText(), selectedRequirement);
+  console.log('PASS selected requirement survives an entity change');
+
+  await go(projectPath + '/change-impact?mode=entity&entityId=' + login.id);
+  await page.locator('#depth-select').selectOption('3');
+  const impact = await (await page.request.get(base + 'api' + projectPath + '/impact/' + login.id + '?max_depth=3')).json();
+  assert.equal(impact.seed.id, login.id);
+  assert.ok(impact.items.some(item => item.category === 'test' && item.node.name === 'test_auth_service_successful_login'));
+  assert.ok(!impact.items.some(item => item.category === 'test' && /inventory|order_service/.test(item.node.name)));
+  for (const item of impact.items) {
+    for (const step of item.path) {
+      assert.ok(graph.relationships.some(edge =>
+        edge.source === step.relationship.source && edge.target === step.relationship.target && edge.type === step.relationship.type));
+    }
+  }
+  await page.getByText('Stored graph analysis · ' + impact.items.length + ' review candidates', {exact:false}).waitFor();
+  await page.getByRole('tab', {name:/Recommended Tests to Review/}).click();
+  await page.locator('.impact-table').getByText('test_auth_service_successful_login', {exact:true}).waitFor();
+  await page.locator('.impact-table').getByText('Evidence path', {exact:true}).first().click();
+  assert.ok((await page.locator('.impact-table details[open]').innerText()).includes('TESTED_BY'));
+  console.log('PASS live stored impact, scoped linked tests and original graph evidence');
+  await page.route('**/api/projects/*/impact/*?max_depth=1', route => route.fulfill({
+    status: 503, contentType: 'application/json', body: '{"error":{"message":"Impact temporarily unavailable"}}',
+  }), {times: 1});
+  await page.locator('#depth-select').selectOption('1');
+  await page.getByRole('alert').filter({hasText:'Impact temporarily unavailable'}).waitFor();
+  assert.equal(await page.getByRole('button', {name:'Export JSON'}).isEnabled(), false);
+  await page.getByRole('button', {name:'Retry impact'}).click();
+  const direct = await (await page.request.get(base + 'api' + projectPath + '/impact/' + login.id + '?max_depth=1')).json();
+  await page.getByText('Stored graph analysis · ' + direct.items.length + ' review candidates', {exact:false}).waitFor();
+  assert.equal(await page.getByRole('button', {name:'Export JSON'}).isEnabled(), true);
+  await page.getByRole('tab', {name:'Requirement Impact'}).click();
+  const requirementNode = graph.nodes.find(node => node.id === requirement);
+  assert.ok(requirementNode);
+  await page.locator('.spatial-feed-row').filter({hasText:requirementNode.name}).click();
+  await page.locator('#depth-select').selectOption('3');
+  const requirementImpact = await (await page.request.get(base + 'api' + projectPath + '/impact/' + requirement + '?max_depth=3')).json();
+  assert.equal(requirementImpact.seed.id, requirement);
+  assert.ok(requirementImpact.items.some(item => item.path[0].relationship.type === 'IMPLEMENTED_BY'));
+  await page.getByText('Stored graph analysis · ' + requirementImpact.items.length + ' review candidates', {exact:false}).waitFor();
+  console.log('PASS live impact depth changes, error recovery and requirement mapping');
+
+  const revisionZip = await JSZip.loadAsync(readFileSync(join(directory, 'sample.zip')));
+  const authFile = Object.keys(revisionZip.files).find(path => path.endsWith('src/auth_service.py'));
+  assert.ok(authFile);
+  const originalAuth = await revisionZip.file(authFile).async('string');
+  const modifiedAuth = originalAuth.replace('raise ValueError("Invalid credentials")', 'raise ValueError("Authentication denied")');
+  assert.notEqual(originalAuth, modifiedAuth);
+  revisionZip.file(authFile, modifiedAuth);
+  const authTests = Object.keys(revisionZip.files).find(path => path.endsWith('tests/test_auth.py'));
+  assert.ok(authTests);
+  const originalTests = await revisionZip.file(authTests).async('string');
+  const modifiedTests = originalTests.replace('service.login("admin", "wrongpassword")', 'service.verify_token("invalid")');
+  assert.notEqual(originalTests, modifiedTests);
+  revisionZip.file(authTests, modifiedTests);
+  const revisedUpload = await page.request.post(base + 'api/projects/analyze', {multipart: {
+    repository: {name:'sample-revision.zip', mimeType:'application/zip', buffer:await revisionZip.generateAsync({type:'nodebuffer'})},
+    requirements: {name:'requirements.md', mimeType:'text/markdown', buffer:readFileSync(join(directory, 'requirements.md'))},
+    mappings: {name:'mappings.json', mimeType:'application/json', buffer:readFileSync(join(directory, 'mappings.json'))},
+  }});
+  assert.ok(revisedUpload.ok(), await revisedUpload.text());
+  const revised = await revisedUpload.json();
+  try {
+    const comparisonUrl = base + 'api/projects/' + revised.id + '/revisions/compare';
+    const compare = await page.request.get(comparisonUrl, {params:{baseline_id:projectId, status:'modified'}});
+    assert.ok(compare.ok(), await compare.text());
+    const changed = await compare.json();
+    assert.ok(changed.items.some(item => item.after?.reference === 'src/auth_service.py::AuthService.login'));
+    assert.ok(!changed.items.some(item => /inventory_service|order_service/.test(item.after?.path ?? '')));
+    await go('/projects/' + revised.id + '/change-impact?mode=snapshot');
+    await page.getByLabel('Baseline (older snapshot)').waitFor();
+    await page.route('**/api/projects/*/revisions/compare?*', route => route.fulfill({
+      status:503, contentType:'application/json', body:'{"error":{"message":"Comparison temporarily unavailable"}}',
+    }), {times:1});
+    await page.getByLabel('Baseline (older snapshot)').selectOption(projectId);
+    await page.getByRole('alert').filter({hasText:'Comparison temporarily unavailable'}).waitFor();
+    await page.getByRole('button', {name:'Retry comparison'}).click();
+    await page.getByLabel('Show', {exact:true}).selectOption('modified');
+    const loginChange = page.getByRole('row').filter({hasText:'src/auth_service.py::AuthService.login'});
+    await loginChange.waitFor();
+    assert.ok((await loginChange.innerText()).includes('Modified'));
+    assert.ok((await loginChange.getByRole('link').nth(0).getAttribute('href')).includes(projectId));
+    assert.ok((await loginChange.getByRole('link').nth(1).getAttribute('href')).includes(revised.id));
+    await loginChange.getByRole('link').nth(0).click();
+    await page.waitForURL(new RegExp('/projects/' + projectId + '/graph'));
+    await page.goBack();
+    await page.getByLabel('Baseline (older snapshot)').waitFor();
+    assert.equal(await page.getByLabel('Baseline (older snapshot)').inputValue(), projectId);
+    assert.equal(await page.getByLabel('Show', {exact:true}).inputValue(), 'modified');
+    await loginChange.waitFor();
+    const changedLogin = changed.items.find(item => item.after?.reference === 'src/auth_service.py::AuthService.login');
+    const revisionImpactUrl = base + 'api/projects/' + revised.id + '/revisions/impact';
+    const revisionImpactResponse = await page.request.get(revisionImpactUrl, {
+      params:{baseline_id:projectId,side:'current',entity_id:changedLogin.after.id,max_depth:3},
+    });
+    assert.ok(revisionImpactResponse.ok(), await revisionImpactResponse.text());
+    const revisionImpact = await revisionImpactResponse.json();
+    const oldTestPath = revisionImpact.baseline.items.find(item => item.node.name === 'test_auth_service_invalid_credentials');
+    const newTestPath = revisionImpact.current.items.find(item => item.node.name === 'test_auth_service_invalid_credentials');
+    assert.deepEqual(oldTestPath.path.map(step => step.relationship.type), ['TESTED_BY']);
+    assert.deepEqual(newTestPath.path.map(step => step.relationship.type), ['CONTAINS', 'TESTED_BY']);
+    assert.equal(newTestPath.path[0].relationship.target, changedLogin.after.id);
+    await page.route('**/api/projects/*/revisions/impact?*', route => route.fulfill({
+      status:503, contentType:'application/json', body:'{"error":{"message":"Impact review temporarily unavailable"}}',
+    }), {times:1});
+    await loginChange.getByRole('button', {name:'Review impact'}).click();
+    await page.getByRole('alert').filter({hasText:'Impact review temporarily unavailable'}).waitFor();
+    const exportRevisionImpact = page.getByRole('button', {name:'Export impact JSON',exact:true});
+    assert.equal(await exportRevisionImpact.count(), 1);
+    assert.equal(await exportRevisionImpact.isEnabled(), false);
+    await page.getByRole('button', {name:'Retry impact review'}).click();
+    await page.getByLabel('Depth', {exact:true}).selectOption('3');
+    const baselineImpact = page.getByRole('region', {name:'Baseline impact'});
+    const currentImpact = page.getByRole('region', {name:'Current impact'});
+    await baselineImpact.getByRole('link', {name:'test_auth_service_invalid_credentials',exact:true}).waitFor();
+    await currentImpact.getByRole('link', {name:'test_auth_service_successful_login',exact:true}).waitFor();
+    await currentImpact.getByRole('link', {name:'test_auth_service_invalid_credentials',exact:true}).waitFor();
+    await baselineImpact.getByRole('row').filter({hasText:'test_auth_service_invalid_credentials'}).locator('summary').click();
+    assert.match(await baselineImpact.locator('details[open]').innerText(), /TESTED_BY/);
+    await currentImpact.getByRole('row').filter({hasText:'test_auth_service_invalid_credentials'}).locator('summary').click();
+    assert.match(await currentImpact.locator('details[open]').innerText(), /AuthService.*CONTAINS.*login/);
+    const exported = page.waitForEvent('download');
+    await exportRevisionImpact.click();
+    const download = await exported;
+    assert.match(download.suggestedFilename(), /revision-impact.*\.json$/);
+    const report = JSON.parse(readFileSync(await download.path(), 'utf8'));
+    assert.equal(report.report_type, 'graphtrace_revision_impact');
+    assert.equal(report.report_version, 1);
+    assert.equal(report.baseline_id, projectId);
+    assert.equal(report.project_id, revised.id);
+    assert.deepEqual(report.change, revisionImpact.change);
+    assert.deepEqual(report.baseline, revisionImpact.baseline);
+    assert.deepEqual(report.current, revisionImpact.current);
+    console.log('PASS live revision impact JSON export preserves both reports and graph evidence');
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({width:1440,height:900});
+    await page.getByRole('button', {name:'Close impact review'}).click();
+    console.log('PASS live revision impact, independent direct and alternate class evidence paths, retry and mobile layout');
+    await page.route('**/api/projects/*/revisions/links?*', route => route.fulfill({
+      status:503, contentType:'application/json', body:'{"error":{"message":"Relationship review temporarily unavailable"}}',
+    }), {times:1});
+    await page.getByRole('tab', {name:'Relationship review',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'Relationship review temporarily unavailable'}).waitFor();
+    await page.getByRole('button', {name:'Retry relationship review'}).click();
+    await page.getByLabel('Relationship status').selectOption('stale_candidate');
+    const staleLink = page.getByRole('row').filter({hasText:'test_auth_service_invalid_credentials'})
+      .filter({hasText:'TESTED_BY'}).filter({hasText:'src/auth_service.py::AuthService.login'});
+    await staleLink.waitFor();
+    assert.match(await staleLink.innerText(), /Stale candidate/);
+    assert.match(await staleLink.innerText(), /No matched relationship/);
+    await staleLink.getByText('Stored evidence', {exact:true}).click();
+    assert.match(await staleLink.locator('details[open]').innerText(), /static_reference/);
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({width:1440,height:900});
+    await staleLink.getByRole('link', {name:'test_auth_service_invalid_credentials'}).click();
+    await page.waitForURL(new RegExp('/projects/' + projectId + '/graph'));
+    await page.goBack();
+    await page.getByLabel('Relationship status').waitFor();
+    assert.equal(await page.getByLabel('Relationship status').inputValue(), 'stale_candidate');
+    await staleLink.waitFor();
+    await page.getByRole('tab', {name:'Artifact changes',exact:true}).click();
+    console.log('PASS live stale-link review, stored historical provenance, retry, back navigation and mobile layout');
+    await page.getByLabel('Show', {exact:true}).selectOption('unchanged');
+    assert.ok((await page.request.get(comparisonUrl, {params:{baseline_id:projectId,status:'unchanged',limit:1}})).ok());
+    await page.getByRole('button', {name:'Next',exact:true}).waitFor();
+    await page.getByRole('button', {name:'Next',exact:true}).click();
+    await page.getByText(/^26–/).waitFor();
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize({width:1440,height:900});
+    console.log('PASS live parsed revision comparison, original and current source links, retry, pagination and mobile layout');
+  } finally {
+    assert.ok((await page.request.delete(base + 'api/projects/' + revised.id)).ok());
+  }
+
+  if (existsSync(join(directory, 'self.zip'))) {
+    const uploaded = await page.request.post(base + 'api/projects/analyze', {multipart: {
+      repository: {name:'GraphTrace-AI.zip', mimeType:'application/zip', buffer:readFileSync(join(directory, 'self.zip'))},
+    }});
+    assert.ok(uploaded.ok(), await uploaded.text());
+    const self = await uploaded.json();
+    try {
+      const question = 'tell me all the modules implemented in the project';
+      const response = await page.request.get(base + 'api/projects/' + self.id + '/evidence', {params:{question}});
+      const evidence = await response.json();
+      assert.equal(evidence.scope, 'project');
+      assert.equal(evidence.status, 'resolved');
+      assert.ok(evidence.highlights.some(item => /backend|frontend/i.test(item.name)));
+      await go('/projects/' + self.id + '/ask');
+      await page.locator('#evidence-question').fill(question);
+      await page.getByRole('button', {name:'Send question'}).click();
+      const inventoryTitle = page.getByRole('heading', {name:/Project modules \(/});
+      await inventoryTitle.waitFor({state:'attached', timeout:30000});
+      if (!(await inventoryTitle.isVisible())) await page.getByText('Sources and graph details').click();
+      await inventoryTitle.waitFor();
+      assert.equal(await page.getByText('Multiple matching entities', {exact:true}).count(), 0);
+      console.log('PASS GraphTrace itself: AI Assistant shows the natural-language module inventory from actual graph evidence');
+    } finally {
+      assert.ok((await page.request.delete(base + 'api/projects/' + self.id)).ok());
+    }
+  }
   const disposable = 'm4-review-delete';
   const imported = await page.request.post(base + 'api/projects/import', {data: {
     project_id: disposable, nodes: [{id: disposable, type: 'PROJECT', name: 'M4 deletion fixture'}], relationships: [],

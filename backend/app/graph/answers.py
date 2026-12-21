@@ -32,7 +32,9 @@ OVERVIEW_INSTRUCTIONS = (
     "the project. Start with the project's purpose, then explain a concrete user journey or workflow "
     "when supported. Mention how the parts work together if it helps explain that flow. Omit graph "
     "counts, test counts, setup steps, and stack inventories unless asked. Distinguish documented "
-    "requirements from observed implementation and do not claim production readiness."
+    "requirements from observed implementation and do not claim production readiness. "
+    "For an inventory request, enumerate the supplied matching entities with citations. "
+    "Use graph counts to indicate when the supplied evidence is incomplete."
 )
 
 
@@ -121,9 +123,14 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
         instructions += OVERVIEW_INSTRUCTIONS
         context["entity"][0]["overview"] = evidence["overview"]
         context["highlights"] = [
-            {key: item[key] for key in ("id", "name", "type")} for item in evidence["highlights"]
+            {key: item[key] for key in ("id", "name", "type", "path")} for item in evidence["highlights"]
         ]
-        overview_sources = sorted(evidence["documents"], key=_overview_document_rank)[:3]
+        if evidence.get("inventory"):
+            context["entity"][0]["inventory"] = evidence["inventory"]
+            context["entity"][0]["inventory_total"] = evidence["inventory_total"]
+            overview_sources = evidence["documents"][:3]
+        else:
+            overview_sources = sorted(evidence["documents"], key=_overview_document_rank)[:3]
         context["documents"] = [
             {key: item[key] for key in ("id", "name", "path", "line_start", "line_end", "excerpt")}
             for item in overview_sources

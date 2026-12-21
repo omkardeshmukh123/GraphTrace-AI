@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -35,7 +36,10 @@ def parse_with_cancellation_fixture(parser, project_id, root, requirements, work
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--chrome", type=Path, help="Run browser acceptance using this Chrome executable")
+    cli.add_argument("--self-check", action="store_true", help="Also test module retrieval on a ZIP of Git HEAD")
     args = cli.parse_args()
+    if args.self_check and not args.chrome:
+        cli.error("--self-check requires --chrome")
     frontend = Path(__file__).resolve().parents[1] / "frontend"
     parser_patch = patch("backend.app.analysis.run_parser", parse_with_cancellation_fixture) if args.chrome else nullcontext()
     with parser_patch, TemporaryDirectory(prefix="graphtrace-audit-") as folder, socket.socket() as listener:
@@ -56,7 +60,8 @@ def main():
         """
         try:
             with subprocess.Popen([shutil.which("node") or "node", "--input-type=module", "-e",
-                                   launch, backend_url], cwd=frontend, stdout=subprocess.PIPE, text=True) as vite:
+                                   launch, backend_url], cwd=frontend, stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "VITE_DEMO_MODE": "0", "VITE_BASE_PATH": "/"}) as vite:
                 try:
                     url = vite.stdout.readline().strip()
                     if not url.startswith("http://127.0.0.1:"):
@@ -73,7 +78,11 @@ def main():
                                     (inputs / name).write_bytes(contents)
                                 with ZipFile(inputs / "cancel.zip", "w") as archive:
                                     archive.writestr("audit_cancel.py", "pass\n")
-                                command = Path(__file__).with_name("audit_browser.mjs")
+                                if args.self_check:
+                                    subprocess.run(["git", "archive", "--format=zip",
+                                                    f"--output={inputs / 'self.zip'}", "HEAD"],
+                                                   check=True, cwd=frontend.parent)
+                                command = frontend / "e2e" / "live_smoke.mjs"
                                 subprocess.run([shutil.which("node") or "node", str(command), url,
                                                 str(args.chrome.resolve()), browser_dir],
                                                check=True, timeout=150)
@@ -87,11 +96,11 @@ def main():
                             project = upload.json()["id"]
                         verify_fixture(client, project)
                         for page in ("", "/architecture", "/dependencies", "/traceability", "/graph",
-                                     "/tests", "/documentation", "/ask"):
+                                     "/tests", "/documentation", "/ask", "/editor", "/change-impact"):
                             result = client.get(f"{url}projects/{project}{page}")
                             result.raise_for_status()
                             assert 'id="root"' in result.text
-                        print(f"PASS {FIXTURE}: upload, REQ-001 evidence and exclusions, eight SPA routes")
+                        print(f"PASS {FIXTURE}: upload, REQ-001 evidence and exclusions, ten SPA routes")
                 finally:
                     vite.terminate()
         finally:

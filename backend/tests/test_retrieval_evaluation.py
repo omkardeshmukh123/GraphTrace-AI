@@ -79,3 +79,18 @@ def test_project_overview_uses_graph_facts_even_when_provider_fails(project, mon
     monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", answer)
     generated = client.post(f"/projects/{project_id}/ask", json={"question": "Summarize this repository."}).json()
     assert generated["answer"]["status"] == "generated"
+
+
+@pytest.mark.parametrize("question", [
+    "tell me all the modules implemented in the project",
+    "What modules are in this repository?",
+    "List the project's components.",
+])
+def test_project_inventory_questions_retrieve_graph_entities(project, question):
+    client, project_id = project
+    result = client.get(f"/projects/{project_id}/evidence", params={"question": question}).json()
+    assert result["status"] == "resolved"
+    assert result["scope"] == "project"
+    assert result["highlights"]
+    assert result["inventory_total"] >= len(result["highlights"])
+    assert all(item["type"] in {"MODULE", "PACKAGE", "COMPONENT", "SERVICE"} for item in result["highlights"])

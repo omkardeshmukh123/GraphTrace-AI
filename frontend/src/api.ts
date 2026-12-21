@@ -6,6 +6,7 @@
 import { isDemoMode } from './dataMode.ts';
 import { clearRetainedSource } from './sourceStore.ts';
 import { discardAllDrafts } from './draftStore.ts';
+import type { StoredImpact } from './impactEngine.ts';
 export { isDemoMode } from './dataMode.ts';
 
 const BASE = '/api';
@@ -146,7 +147,7 @@ export type ProjectEvidence =
       tests: EvidenceCitation[]; documents: EvidenceCitation[]; test_status: string | null;
       documentation_status: string | null; truncated?: boolean; scope?: 'project';
       overview?: { node_count: number; relationship_count: number; counts: Record<string, number> };
-      highlights?: EvidenceCitation[] };
+      highlights?: EvidenceCitation[]; inventory?: string; inventory_total?: number };
 
 export type ProjectAnswer = (
   | { status: 'generated'; model: string; claims: { text: string; citations: string[] }[] }
@@ -166,6 +167,70 @@ export interface GraphView {
   truncated?: boolean;
   nodes: GraphNode[];
   relationships: GraphEdge[];
+}
+
+export type RevisionStatus = 'added' | 'removed' | 'modified' | 'moved' | 'renamed' |
+  'moved_and_renamed' | 'unchanged' | 'ambiguous' | 'not_evaluated';
+
+export interface RevisionEntity {
+  id: string;
+  type: string;
+  name: string;
+  reference: string | null;
+  path: string | null;
+  line_start: number | null;
+  line_end: number | null;
+  fingerprint_kind: string | null;
+}
+
+export interface RevisionComparisonView {
+  baseline_id: string;
+  project_id: string;
+  counts: Record<RevisionStatus, number>;
+  excluded_types: string[];
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  items: {
+    status: RevisionStatus;
+    match_basis: 'qualified_identity' | 'unique_fingerprint_candidate' | 'unmatched' | 'ambiguous';
+    before: RevisionEntity | null;
+    after: RevisionEntity | null;
+    reason: string;
+  }[];
+}
+
+export type LinkReviewStatus = 'stale_candidate' | 'review_required' | 'added' | 'retained' | 'ambiguous' | 'not_evaluated';
+
+export interface SnapshotRelationship {
+  source: RevisionEntity;
+  target: RevisionEntity;
+  relationship: GraphEdge;
+}
+
+export interface LinkReviewView {
+  baseline_id: string;
+  project_id: string;
+  counts: Record<LinkReviewStatus, number>;
+  total: number;
+  offset: number;
+  limit: number;
+  has_more: boolean;
+  items: {
+    status: LinkReviewStatus;
+    reason: string;
+    before: SnapshotRelationship | null;
+    after: SnapshotRelationship | null;
+  }[];
+}
+
+export interface RevisionImpactView {
+  baseline_id: string;
+  project_id: string;
+  change: RevisionComparisonView['items'][number];
+  baseline: StoredImpact | null;
+  current: StoredImpact | null;
 }
 
 export interface DependencyView {
@@ -373,6 +438,29 @@ export const api = {
     req<DependencyView>(
       `/projects/${projectId}/dependencies/${nodeId}?direction=${direction}&max_depth=${maxDepth}`
     ),
+
+  getImpact: (projectId: string, nodeId: string, maxDepth: number, signal?: AbortSignal) =>
+    req<StoredImpact>(
+      `/projects/${encodeURIComponent(projectId)}/impact/${encodeURIComponent(nodeId)}?max_depth=${maxDepth}`,
+      { signal },
+    ),
+
+  compareRevisions: (projectId: string, baselineId: string, status: RevisionStatus | '', offset: number, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ baseline_id: baselineId, offset: String(offset), limit: '25' });
+    if (status) params.set('status', status);
+    return req<RevisionComparisonView>(`/projects/${encodeURIComponent(projectId)}/revisions/compare?${params}`, { signal });
+  },
+
+  reviewRevisionLinks: (projectId: string, baselineId: string, status: LinkReviewStatus | '', offset: number, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ baseline_id: baselineId, offset: String(offset), limit: '25' });
+    if (status) params.set('status', status);
+    return req<LinkReviewView>(`/projects/${encodeURIComponent(projectId)}/revisions/links?${params}`, { signal });
+  },
+
+  getRevisionImpact: (projectId: string, baselineId: string, side: 'baseline' | 'current', entityId: string, maxDepth: number, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ baseline_id: baselineId, side, entity_id: entityId, max_depth: String(maxDepth) });
+    return req<RevisionImpactView>(`/projects/${encodeURIComponent(projectId)}/revisions/impact?${params}`, { signal });
+  },
 
   getPaths: (
     projectId: string,
