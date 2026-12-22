@@ -3,7 +3,9 @@
 from collections import Counter, defaultdict
 from typing import Literal
 
-from backend.app.models import ArtifactGraph, Contract, Node
+from pydantic import ValidationError
+
+from backend.app.models import ArtifactGraph, Contract, Node, GitRevision, GitFileChange
 
 RevisionStatus = Literal[
     "added", "removed", "modified", "moved", "renamed", "moved_and_renamed",
@@ -29,10 +31,17 @@ class RevisionEntity(Contract):
 
 class RevisionItem(Contract):
     status: RevisionStatus
-    match_basis: Literal["qualified_identity", "unique_fingerprint_candidate", "unmatched", "ambiguous"]
+    match_basis: Literal["qualified_identity", "unique_fingerprint_candidate", "git_rename_candidate", "unmatched", "ambiguous"]
     before: RevisionEntity | None = None
     after: RevisionEntity | None = None
     reason: str
+
+
+class GitComparisonEvidence(Contract):
+    baseline_commit: str
+    current_commit: str
+    changes: list[GitFileChange]
+    omitted_changes: int
 
 
 class RevisionView(Contract):
@@ -45,6 +54,21 @@ class RevisionView(Contract):
     limit: int
     has_more: bool
     items: list[RevisionItem]
+    git_evidence: GitComparisonEvidence | None = None
+
+
+def git_comparison(baseline: ArtifactGraph, current: ArtifactGraph) -> GitComparisonEvidence | None:
+    try:
+        old, new = [
+            GitRevision.model_validate(next(node for node in graph.nodes if node.id == graph.project_id).properties.get("git_revision"))
+            for graph in (baseline, current)
+        ]
+    except ValidationError:
+        return None
+    if old.repository_key == new.repository_key and old.commit == new.baseline_commit:
+        return GitComparisonEvidence(baseline_commit=old.commit, current_commit=new.commit,
+                                     changes=new.changes, omitted_changes=new.omitted_changes)
+    return None
 
 
 def string(value) -> str | None:
@@ -163,6 +187,34 @@ def revision_items(baseline: ArtifactGraph, current: ArtifactGraph) -> list[Revi
             state, reason = "modified", "Content fingerprint changed at the same qualified identity."
         record(state, "qualified_identity", reason, old, new)
 
+    git_evidence = git_comparison(baseline, current)
+    if git_evidence:
+        renames = {change.old_path: change.new_path for change in git_evidence.changes
+                   if change.status == "R" and change.old_path and change.new_path}
+        for (kind, key), old_group in sorted(old_keys.items()):
+            if len(old_group) != 1 or old_group[0].id in matched_old:
+                continue
+            path = string(old_group[0].properties.get("path"))
+            if path not in renames:
+                continue
+            new_path = renames[path]
+            if key != path and not key.startswith((path + "::", path + "#")):
+                continue
+            new_group = new_keys.get((kind, new_path + key[len(path):]), [])
+            if len(new_group) != 1 or new_group[0].id in matched_new:
+                continue
+            old, new = old_group[0], new_group[0]
+            old_hash, new_hash = fingerprint(old), fingerprint(new)
+            if not old_hash or not new_hash or old_hash[0] != new_hash[0]:
+                detail = " Comparable content fingerprints are unavailable."
+            elif old_hash == new_hash:
+                detail = " The artifact content fingerprint matches."
+            else:
+                detail = " The artifact content fingerprint also changed."
+            record("moved", "git_rename_candidate",
+                   "Git detected a file rename; this qualified artifact correspondence requires review." + detail,
+                   old, new)
+
     for key in sorted(old_moves.keys() & new_moves.keys()):
         old_group, new_group = old_moves[key], new_moves[key]
         old_remaining = [node for node in old_group if node.id not in matched_old]
@@ -222,4 +274,5 @@ def compare_revisions(baseline: ArtifactGraph, current: ArtifactGraph, status: R
                         excluded_types=sorted({node.type for node in baseline.nodes + current.nodes}
                                               - TRACKED_TYPES),
                         total=len(selected), offset=offset, limit=limit,
-                        has_more=offset + limit < len(selected), items=selected[offset:offset + limit])
+                        has_more=offset + limit < len(selected), items=selected[offset:offset + limit],
+                        git_evidence=git_comparison(baseline, current))

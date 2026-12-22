@@ -84,6 +84,28 @@ class AnalysisDiagnostics(Contract):
     exclusions: dict[str, int]
 
 
+class GitFileChange(Contract):
+    status: Literal["A", "D", "M", "R", "C", "T"]
+    old_path: str | None = None
+    new_path: str | None = None
+    similarity: int | None = Field(None, ge=0, le=100)
+
+
+class GitRevisionInfo(Contract):
+    repository_key: str
+    repository_name: str
+    repository_url: str | None = None
+    commit: str
+    parents: list[str]
+    baseline_commit: str | None = None
+
+
+class GitRevision(GitRevisionInfo):
+    changes: list[GitFileChange] = Field(default_factory=list)
+    omitted_changes: int = Field(0, ge=0)
+    exclusions: dict[str, int] = Field(default_factory=dict)
+
+
 class ProjectSummary(Contract):
     id: Identifier
     name: str
@@ -93,6 +115,7 @@ class ProjectSummary(Contract):
     status: Literal["ready"] = "ready"
     source: str
     analysis: AnalysisDiagnostics | None = None
+    git_revision: GitRevisionInfo | None = None
 
 
 class GraphView(Contract):

@@ -1,7 +1,7 @@
 import { Icon } from './Icon';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import type { ProjectSummary } from '../api';
+import type { ProjectSummary, GitInspection, GitRepositoryList } from '../api';
 import { extractZipToRetainedSource } from '../sourceStore';
 
 interface Props {
@@ -10,7 +10,7 @@ interface Props {
   onSuccess: (project: ProjectSummary) => void;
 }
 
-type Tab = 'zip' | 'json';
+type Tab = 'zip' | 'json' | 'git';
 
 export default function UploadModal({ open, onClose, onSuccess }: Props) {
   const [tab, setTab] = useState<Tab>('zip');
@@ -18,6 +18,19 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
   const [reqFile, setReqFile] = useState<File | null>(null);
   const [mappingsFile, setMappingsFile] = useState<File | null>(null);
   const [jsonText, setJsonText] = useState('');
+  const [gitPath, setGitPath] = useState('');
+  const [gitHubMode, setGitHubMode] = useState(false);
+  const [gitHubUrl, setGitHubUrl] = useState('');
+  const [gitDiscovery, setGitDiscovery] = useState<{ attempt: number; result?: GitRepositoryList; error?: string } | null>(null);
+  const [gitDiscoveryAttempt, setGitDiscoveryAttempt] = useState(0);
+  const [nativeGitRepo, setNativeGitRepo] = useState<{ name: string; path: string } | null>(null);
+  const [folderPicking, setFolderPicking] = useState(false);
+  const [gitRef, setGitRef] = useState('HEAD');
+  const [gitRefs, setGitRefs] = useState<string[]>([]);
+  const [gitHistory, setGitHistory] = useState<GitInspection | null>(null);
+  const [gitKnownBaselines, setGitKnownBaselines] = useState<{ commit: string; subject: string }[]>([]);
+  const [gitCommit, setGitCommit] = useState('');
+  const [gitBaseline, setGitBaseline] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [dragOver, setDragOver] = useState(false);
@@ -29,6 +42,12 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
   const pendingZipRef = useRef<File | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const notifySuccess = useEffectEvent(onSuccess);
+  const activeDiscovery = gitDiscovery?.attempt === gitDiscoveryAttempt ? gitDiscovery : null;
+  const gitRepositories = activeDiscovery?.result;
+  const gitDiscoveryLoading = !activeDiscovery;
+  const repositoryOptions = [...(gitRepositories?.repositories ?? [])];
+  if (nativeGitRepo && !repositoryOptions.some(repo => repo.path === nativeGitRepo.path)) repositoryOptions.push(nativeGitRepo);
+  const selectedGitRepo = repositoryOptions.find(repo => repo.path === gitPath);
 
   useEffect(() => {
     if (!open) return;
@@ -36,6 +55,24 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
     dialog.current?.focus();
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || tab !== 'git' || gitHubMode || activeDiscovery) return;
+    const controller = new AbortController();
+    api.discoverGitRepositories(controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setGitDiscovery({ attempt: gitDiscoveryAttempt, result });
+        setGitPath(previous => nativeGitRepo?.path === previous || result.repositories.some(repo => repo.path === previous)
+          ? previous : result.repositories.length === 1 ? result.repositories[0].path : '');
+        setGitRef('HEAD');
+      })
+      .catch(reason => {
+        if (!controller.signal.aborted) setGitDiscovery({ attempt: gitDiscoveryAttempt,
+          error: reason instanceof Error ? reason.message : 'Repository discovery failed.' });
+      });
+    return () => controller.abort();
+  }, [open, tab, gitHubMode, gitDiscoveryAttempt, activeDiscovery, nativeGitRepo]);
 
   function clearJob() {
     sessionStorage.removeItem('graphtrace.analysisJob');
@@ -137,6 +174,24 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         sessionStorage.setItem('graphtrace.analysisJob', job.id);
         setJobId(job.id);
         setJobStage(job.stage);
+      } else if (tab === 'git') {
+        if (!gitHistory || !gitCommit) {
+          setError('Inspect Git history and select a commit first.');
+          return;
+        }
+        const fd = new FormData();
+        fd.append(gitHubMode ? 'url' : 'path', gitHubMode ? gitHubUrl.trim() : gitPath.trim());
+        fd.append('commit', gitCommit);
+        if (gitBaseline) fd.append('baseline_commit', gitBaseline);
+        if (reqFile) fd.append('requirements', reqFile);
+        if (mappingsFile) fd.append('mappings', mappingsFile);
+        const project = await api.analyzeGit(fd, gitHubMode);
+        setGitHistory(null);
+        setGitCommit('');
+        setGitBaseline('');
+        setReqFile(null);
+        setMappingsFile(null);
+        onSuccess(project);
       } else {
         if (!jsonText.trim()) {
           setError('Please paste a valid ArtifactGraph JSON.');
@@ -152,6 +207,82 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
       setError(e instanceof Error ? e.message : 'Upload failed. Please check backend logs.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function inspectGit(ref = gitRef, path = gitPath, refresh = true) {
+    setError('');
+    setGitHistory(null);
+    setReqFile(null);
+    setMappingsFile(null);
+    setLoading(true);
+    try {
+      const [history, saved] = await Promise.all([
+        gitHubMode ? api.inspectGitHub(gitHubUrl, ref, refresh) : api.inspectGit(path, ref),
+        api.listProjects(),
+      ]);
+      setGitHistory(history);
+      setGitRefs(gitHubMode ? history.refs.filter(ref => ref.startsWith('refs/remotes/origin/') && !ref.endsWith('/HEAD')) : history.refs);
+      const known = new Map(history.commits.map(commit => [commit.commit, commit]));
+      for (const project of saved) {
+        const revision = project.git_revision;
+        if (!gitHubMode && revision?.repository_key === history.repository_key && !known.has(revision.commit)) {
+          known.set(revision.commit, { commit: revision.commit, subject: project.name + ' (imported snapshot)' });
+        }
+      }
+      setGitKnownBaselines([...known.values()]);
+      setGitCommit(history.head);
+      setGitBaseline('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not inspect Git history.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function refreshGitRepositories() {
+    setGitHistory(null);
+    setGitRefs([]);
+    setGitCommit('');
+    setGitBaseline('');
+    setGitDiscoveryAttempt(value => value + 1);
+  }
+
+  function chooseGitMode(github: boolean) {
+    setGitHubMode(github);
+    setGitRef('HEAD');
+    setError('');
+    refreshGitRepositories();
+  }
+
+  async function chooseGitFolder() {
+    setError('');
+    setLoading(true);
+    setFolderPicking(true);
+    try {
+      const selected = await api.selectGitRepository();
+      if (selected.cancelled || !selected.repository) return;
+      setNativeGitRepo(selected.repository);
+      setGitPath(selected.repository.path);
+      setGitRef('HEAD');
+      setGitRefs([]);
+      setFolderPicking(false);
+      await inspectGit('HEAD', selected.repository.path);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not choose a local folder.');
+    } finally {
+      setFolderPicking(false);
+      setLoading(false);
+    }
+  }
+
+  function selectTab(next: Tab) {
+    if (next !== tab) {
+      setReqFile(null);
+      setMappingsFile(null);
+      setError('');
+      setTab(next);
+      if (next === 'git') refreshGitRepositories();
     }
   }
 
@@ -189,7 +320,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
           <div>
             <h2 id="upload-dialog-title" style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)' }}>Import project</h2>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-              Choose a repository archive or a knowledge graph.
+              Choose a repository archive, Git commit or knowledge graph.
             </p>
           </div>
           <button
@@ -265,7 +396,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               alignItems: 'center',
               gap: 8,
             }}
-            aria-pressed={tab === 'zip'} onClick={() => setTab('zip')}
+            aria-pressed={tab === 'zip'} disabled={loading || Boolean(jobId)} onClick={() => selectTab('zip')}
           >
             Source ZIP
           </button>
@@ -283,10 +414,15 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               alignItems: 'center',
               gap: 8,
             }}
-            aria-pressed={tab === 'json'} onClick={() => setTab('json')}
+            aria-pressed={tab === 'json'} disabled={loading || Boolean(jobId)} onClick={() => selectTab('json')}
           >
             Graph JSON
           </button>
+          <button type="button" disabled={loading || Boolean(jobId)}
+            style={{ padding: '12px 18px', fontSize: 13, fontWeight: 600, background: 'transparent',
+              border: 'none', color: tab === 'git' ? 'var(--text-primary)' : 'var(--text-muted)',
+              borderBottom: `2px solid ${tab === 'git' ? 'var(--primary-light)' : 'transparent'}` }}
+            aria-pressed={tab === 'git'} onClick={() => selectTab('git')}>Git / GitHub</button>
         </div>
 
         {/* Modal Body */}
@@ -357,6 +493,103 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               <input id="upload-mappings" type="file" accept=".json"
                 onChange={event => { uploadKey.current = ''; setMappingsFile(event.target.files?.[0] ?? null); }} />
             </div>
+          ) : tab === 'git' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div role="group" aria-label="Git repository source" style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className={gitHubMode ? 'btn btn-secondary' : 'btn btn-primary'} aria-pressed={!gitHubMode}
+                  disabled={loading} onClick={() => chooseGitMode(false)}>Local folder</button>
+                <button type="button" className={gitHubMode ? 'btn btn-primary' : 'btn btn-secondary'} aria-pressed={gitHubMode}
+                  disabled={loading} onClick={() => chooseGitMode(true)}>GitHub</button>
+              </div>
+              {gitHubMode ? <>
+                <label htmlFor="github-repository-url">GitHub repository URL</label>
+                <input id="github-repository-url" type="url" value={gitHubUrl} disabled={loading}
+                  placeholder="https://github.com/owner/repository" onChange={event => {
+                    setGitHubUrl(event.target.value);
+                    setGitRef('HEAD');
+                    setGitRefs([]);
+                    setGitHistory(null);
+                    setGitCommit('');
+                    setGitBaseline('');
+                  }} />
+                <p style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Fetch recent branch history from GitHub. Analysis and stored source stay on this computer.</p>
+                <button type="button" className="btn btn-secondary" disabled={loading || !gitHubUrl.trim()}
+                  onClick={() => void inspectGit('HEAD')}>Fetch GitHub history</button>
+              </> : <>
+              <button type="button" className="dropzone" style={{ width: '100%' }} aria-label="Browse for a Git repository folder"
+                disabled={loading || gitDiscoveryLoading} onClick={() => void chooseGitFolder()}>
+                <div style={{ fontSize: 36, marginBottom: 10 }}><Icon name={selectedGitRepo ? 'check' : 'projects'} size={28} /></div>
+                <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>
+                  {selectedGitRepo ? selectedGitRepo.name : 'Select a Git repository folder'}
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>
+                  {folderPicking ? 'Waiting for folder selection…' : selectedGitRepo ? 'Click to choose a different folder' : 'Browse your local folders'}
+                </div>
+              </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <label htmlFor="git-repository-picker">Local repository</label>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={loading || gitDiscoveryLoading}
+                  onClick={refreshGitRepositories}>Refresh repositories</button>
+              </div>
+              <select id="git-repository-picker" value={gitPath} disabled={loading || gitDiscoveryLoading || !repositoryOptions.length}
+                style={{ width: '100%', minWidth: 0 }}
+                onChange={event => {
+                  setGitPath(event.target.value);
+                  setGitRef('HEAD');
+                  setGitRefs([]);
+                  setGitHistory(null);
+                  setGitCommit('');
+                  setGitBaseline('');
+                }}>
+                <option value="">Select a repository</option>
+                {repositoryOptions.map(repo => <option key={repo.path} value={repo.path}>{repo.name} · {repo.path}</option>)}
+              </select>
+              {gitDiscoveryLoading && <p role="status">Finding local Git repositories…</p>}
+              {activeDiscovery?.error && <p role="alert">{activeDiscovery.error}</p>}
+              {gitRepositories && !repositoryOptions.length && <p role="status">
+                No saved repositories found. Browse for a local Git folder above.
+              </p>}
+              {gitRepositories && (gitRepositories.truncated || gitRepositories.unavailable_roots > 0) &&
+                <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Some configured directories could not be searched completely. You can configure the repository directory directly if it is missing.
+                </p>}
+              <button type="button" className="btn btn-secondary" disabled={loading || gitDiscoveryLoading ||
+                !selectedGitRepo}
+                onClick={() => void inspectGit()}>Inspect Git history</button>
+              </>}
+              {(gitHistory || gitRefs.length > 0) && <>
+                <label htmlFor="git-ref">{gitHubMode ? 'Branch' : 'Branch or tag'}</label>
+                <select id="git-ref" value={gitRef} disabled={loading} onChange={event => {
+                  const ref = event.target.value;
+                  setGitRef(ref);
+                  void inspectGit(ref, gitPath, false);
+                }}>
+                  <option value="HEAD">HEAD (current branch)</option>
+                  {gitRefs.map(ref => <option key={ref} value={ref}>{ref.replace(/^refs\/(heads|remotes|tags)\//, '')}</option>)}
+                </select>
+              </>}
+              {gitHistory && <>
+                <label htmlFor="git-commit">Commit to import</label>
+                <select id="git-commit" disabled={loading} value={gitCommit} onChange={event => {
+                  setGitCommit(event.target.value);
+                  if (event.target.value === gitBaseline) setGitBaseline('');
+                }}>
+                  {gitHistory.commits.map(commit => <option key={commit.commit} value={commit.commit}>{commit.commit.slice(0, 8)} · {commit.subject}</option>)}
+                </select>
+                <label htmlFor="git-baseline">Baseline commit for Git change evidence (optional)</label>
+                <select id="git-baseline" disabled={loading} value={gitBaseline} onChange={event => setGitBaseline(event.target.value)}>
+                  <option value="">No baseline</option>
+                  {gitKnownBaselines.filter(commit => commit.commit !== gitCommit).map(commit =>
+                    <option key={commit.commit} value={commit.commit}>{commit.commit.slice(0, 8)} · {commit.subject}</option>)}
+                </select>
+                <label htmlFor="git-requirements">Requirements (optional Markdown)</label>
+                <input id="git-requirements" type="file" accept=".md,.markdown" disabled={loading}
+                  onChange={event => setReqFile(event.target.files?.[0] ?? null)} />
+                <label htmlFor="git-mappings">Manual mappings (optional JSON)</label>
+                <input id="git-mappings" type="file" accept=".json" disabled={loading}
+                  onChange={event => setMappingsFile(event.target.files?.[0] ?? null)} />
+              </>}
+            </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <label style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
@@ -395,14 +628,14 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
           <button className="btn btn-secondary" onClick={onClose} disabled={loading}>
             {jobId ? 'Close' : 'Cancel'}
           </button>
-          <button className="btn btn-primary" onClick={handleSubmit} disabled={loading || Boolean(jobId)}>
+          <button className="btn btn-primary" onClick={handleSubmit} disabled={loading || Boolean(jobId) || (tab === 'git' && !gitHistory)}>
             {loading ? (
               <>
                 <span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
-                Analyzing Project…
+                {folderPicking ? 'Select a folder…' : 'Analyzing Project…'}
               </>
             ) : (
-              tab === 'zip' ? 'Analyze Repository' : 'Import Graph'
+              tab === 'zip' ? 'Analyze Repository' : tab === 'git' ? 'Import Git commit' : 'Import Graph'
             )}
           </button>
         </div>

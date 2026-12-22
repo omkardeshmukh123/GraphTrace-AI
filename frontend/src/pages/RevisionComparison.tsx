@@ -22,6 +22,35 @@ function EntityLocation({ entity, projectId }: { entity: RevisionEntity | null; 
   );
 }
 
+function GitEvidence({ evidence }: { evidence: NonNullable<RevisionComparisonView['git_evidence']> }) {
+  const [offset, setOffset] = useState(0);
+  const page = evidence.changes.slice(offset, offset + 25);
+  return <section className="impact-bottom" aria-label="Git file changes">
+    <div className="revision-results-heading">
+      <div><h2>Git file changes</h2><small>{evidence.baseline_commit.slice(0, 12)} → {evidence.current_commit.slice(0, 12)}</small></div>
+      <span>{evidence.changes.length} included file changes · {evidence.omitted_changes} omitted</span>
+    </div>
+    <div className="impact-table-wrap">
+      <table className="impact-table">
+        <thead><tr><th>Change</th><th>Baseline path</th><th>Current path</th><th>Rename similarity</th></tr></thead>
+        <tbody>
+          {page.map((change, index) => <tr key={offset + index}>
+            <td>{({ A: 'Added', D: 'Deleted', M: 'Modified', R: 'Renamed', C: 'Copied', T: 'Type changed' })[change.status]}</td>
+            <td>{change.old_path ?? '—'}</td><td>{change.new_path ?? '—'}</td>
+            <td>{change.similarity == null ? '—' : `${change.similarity}%`}</td>
+          </tr>)}
+          {!page.length && <tr><td colSpan={4}>No included tracked file changes.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+    <div className="revision-pagination">
+      <button type="button" className="btn btn-secondary btn-sm" disabled={offset === 0} onClick={() => setOffset(offset - 25)}>Previous Git files</button>
+      <span>{page.length ? `${offset + 1}–${offset + page.length} of ${evidence.changes.length}` : '0 files'}</span>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={offset + 25 >= evidence.changes.length} onClick={() => setOffset(offset + 25)}>Next Git files</button>
+    </div>
+  </section>;
+}
+
 export default function RevisionComparison({ projectId, projects }: {
   projectId: string;
   projects: ProjectSummary[];
@@ -29,6 +58,8 @@ export default function RevisionComparison({ projectId, projects }: {
   const baselines = projects.filter(project => project.id !== projectId);
   const [params, setParams] = useSearchParams();
   const baselineId = baselines.find(project => project.id === params.get('baseline'))?.id ?? '';
+  const baselineGit = baselines.find(project => project.id === baselineId)?.git_revision;
+  const currentGit = projects.find(project => project.id === projectId)?.git_revision;
   const linkMode = params.get('revisionView') === 'links';
   const impactEntityId = params.get('impactEntity') ?? '';
   const impactSide = params.get('impactSide') === 'baseline' ? 'baseline' : 'current';
@@ -121,6 +152,10 @@ export default function RevisionComparison({ projectId, projects }: {
       </div>}
       {baselineId && linkMode && <RevisionLinkReview projectId={projectId} baselineId={baselineId} />}
       {result && <>
+        {result.git_evidence && <GitEvidence key={result.git_evidence.baseline_commit + result.git_evidence.current_commit}
+          evidence={result.git_evidence} />}
+        {!result.git_evidence && baselineGit && currentGit && baselineGit.repository_key === currentGit.repository_key &&
+          <div className="ide-banner">Git file evidence was not captured for this commit pair. Import the current commit with the selected older commit as its Git baseline to include it.</div>}
         <div className="revision-metrics" aria-label="Revision summary">
           {statuses.map(([value, label]) => <button type="button" className="impact-metric" key={value}
             aria-pressed={status === value} onClick={() => updateSelection(baselineId, status === value ? '' : value, 0)}>

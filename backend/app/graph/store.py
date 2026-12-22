@@ -11,9 +11,19 @@ from pydantic import TypeAdapter, ValidationError
 
 from backend.app.config import Settings
 from backend.app.errors import AppError
-from backend.app.models import AnalysisDiagnostics, ArtifactGraph, Identifier, ProjectSummary, Relationship
+from backend.app.models import AnalysisDiagnostics, ArtifactGraph, Identifier, ProjectSummary, Relationship, GitRevision, GitRevisionInfo
 from backend.app.graph.project_evidence import mapping_review
 from backend.app.plugins import load_plugin
+
+
+def git_revision_info(properties) -> GitRevisionInfo | None:
+    if properties.get("git_revision"):
+        try:
+            metadata = GitRevision.model_validate(properties["git_revision"])
+            return GitRevisionInfo.model_validate(metadata.model_dump(exclude={"changes", "exclusions", "omitted_changes"}))
+        except ValidationError:
+            pass
+    return None
 
 
 def summarize(graph: ArtifactGraph) -> ProjectSummary:
@@ -30,6 +40,7 @@ def summarize(graph: ArtifactGraph) -> ProjectSummary:
         counts=dict(Counter(node.type for node in graph.nodes)),
         source=str(project.properties.get("source", "import")),
         analysis=analysis,
+        git_revision=git_revision_info(project.properties),
     )
 
 
@@ -261,7 +272,8 @@ class Neo4jGraphStore:
                                              node_count=sum(counts.values()),
                                              relationship_count=edge_counts.get(row["id"], 0),
                                              source=str(props.get("source", "import")),
-                                             analysis=props.get("analysis")))
+                                             analysis=props.get("analysis"),
+                                             git_revision=git_revision_info(props)))
             return result
         with self.driver.session(database=self.settings.neo4j_database) as session:
             return session.execute_read(read)

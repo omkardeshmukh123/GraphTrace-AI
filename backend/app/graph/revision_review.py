@@ -67,7 +67,7 @@ def classify_link(endpoints: tuple[RevisionItem | None, RevisionItem | None],
         return "not_evaluated", "At least one endpoint is outside the supported identity comparison."
 
     statuses = {item.status for item in endpoints if item}
-    tentative = any(item and item.match_basis == "unique_fingerprint_candidate" for item in endpoints)
+    tentative = any(item and item.match_basis in {"unique_fingerprint_candidate", "git_rename_candidate"} for item in endpoints)
     if tentative:
         return "review_required", "Endpoint correspondence is a move or rename candidate."
     if before and after:

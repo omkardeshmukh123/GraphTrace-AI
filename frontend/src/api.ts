@@ -109,6 +109,30 @@ export interface ProjectSummary {
   status?: string;
   source: string;
   analysis?: { files: Record<string, number>; exclusions: Record<string, number> } | null;
+  git_revision?: { repository_key: string; repository_name: string; repository_url?: string | null; commit: string; parents: string[]; baseline_commit: string | null } | null;
+}
+
+export interface GitInspection {
+  repository_name: string;
+  repository_key: string;
+  repository_url?: string | null;
+  head: string;
+  refs: string[];
+  commits: { commit: string; subject: string }[];
+}
+
+export interface GitRepositoryList {
+  repositories: { name: string; path: string }[];
+  configured_roots: number;
+  unavailable_roots: number;
+  truncated: boolean;
+}
+
+export interface GitFileChange {
+  status: 'A' | 'D' | 'M' | 'R' | 'C' | 'T';
+  old_path: string | null;
+  new_path: string | null;
+  similarity: number | null;
 }
 
 export interface AnalysisJob {
@@ -122,6 +146,10 @@ export interface AnalysisJob {
 export type SourceExcerpt =
   | { status: 'available'; path: string; line_start: number; line_end: number; text: string; truncated: boolean }
   | { status: 'unavailable' };
+
+export type GitFileSource =
+  | { status: 'available'; path: string; text: string; commit: string; content_sha256: string }
+  | { status: 'unavailable'; reason: string };
 
 export interface GraphNode {
   id: string;
@@ -194,11 +222,12 @@ export interface RevisionComparisonView {
   has_more: boolean;
   items: {
     status: RevisionStatus;
-    match_basis: 'qualified_identity' | 'unique_fingerprint_candidate' | 'unmatched' | 'ambiguous';
+    match_basis: 'qualified_identity' | 'unique_fingerprint_candidate' | 'git_rename_candidate' | 'unmatched' | 'ambiguous';
     before: RevisionEntity | null;
     after: RevisionEntity | null;
     reason: string;
   }[];
+  git_evidence?: { baseline_commit: string; current_commit: string; changes: GitFileChange[]; omitted_changes: number } | null;
 }
 
 export type LinkReviewStatus = 'stale_candidate' | 'review_required' | 'added' | 'retained' | 'ambiguous' | 'not_evaluated';
@@ -337,6 +366,9 @@ interface DocumentationReport {
 export const api = {
   sourceExcerpt: (projectId: string, id: string, signal: AbortSignal) =>
     req<SourceExcerpt>(`/projects/${projectId}/source/${encodeURIComponent(id)}`, { signal }),
+
+  gitFile: (projectId: string, path: string, signal?: AbortSignal) =>
+    fetchJson<GitFileSource>(`/projects/${encodeURIComponent(projectId)}/git/file?${new URLSearchParams({ path })}`, { signal }),
   searchEntities: (projectId: string, search: string, signal?: AbortSignal) =>
     req<{ entities: GraphNode[]; total: number; has_more: boolean }>(
       `/projects/${projectId}/entities?${new URLSearchParams({ search })}`, { signal }),
@@ -401,6 +433,29 @@ export const api = {
         reads.clear();
         return res.json() as Promise<ProjectSummary>;
       }),
+
+  inspectGit: (path: string, ref: string) => req<GitInspection>('/git/inspect', {
+    method: 'POST', body: JSON.stringify({ path, ref }),
+  }),
+
+  inspectGitHub: (url: string, ref = 'HEAD', refresh = true) => req<GitInspection>('/git/github/inspect', {
+    method: 'POST', body: JSON.stringify({ url, ref, refresh }),
+  }),
+
+  discoverGitRepositories: (signal?: AbortSignal) => req<GitRepositoryList>('/git/repositories', { signal }),
+
+  selectGitRepository: () => req<{ cancelled: boolean; repository: { name: string; path: string } | null }>('/git/select-repository', {
+    method: 'POST',
+  }),
+
+  analyzeGit: async (formData: FormData, github = false) => {
+    if (isDemoMode) throw new ApiError(501, 'The demo cannot import Git snapshots.');
+    const res = await fetch(`${BASE}/projects/git/${github ? 'github/' : ''}analyze`, { method: 'POST', body: formData });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`);
+    reads.clear();
+    return body as ProjectSummary;
+  },
 
   importProject: (graph: unknown) =>
     req<ProjectSummary>('/projects/import', {

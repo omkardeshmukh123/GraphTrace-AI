@@ -305,6 +305,138 @@ try {
     assert.ok((await page.request.delete(base + 'api/projects/' + revised.id)).ok());
   }
 
+  if (existsSync(join(directory, 'git-fixture.txt'))) {
+    const gitPath = readFileSync(join(directory, 'git-fixture.txt'), 'utf8');
+    const gitProjects = [];
+    const openGit = async () => {
+      await go('projects');
+      await openUpload();
+      await page.getByRole('button', {name:'Git / GitHub',exact:true}).click();
+      assert.equal(await page.getByLabel('Local repository path').count(), 0);
+    };
+    const importCommit = async (commit, baseline = '') => {
+      await page.getByLabel('Commit to import').selectOption(commit);
+      if (baseline) await page.getByLabel('Baseline commit for Git change evidence (optional)').selectOption(baseline);
+      await page.locator('#git-requirements').setInputFiles(join(directory, 'requirements.md'));
+      await page.locator('#git-mappings').setInputFiles(join(directory, 'mappings.json'));
+      await page.getByRole('button', {name:'Import Git commit'}).click();
+      await wait(() => /^\/projects\/[^/]+$/.test(location.pathname) && !document.querySelector('[role=dialog]'));
+      const id = new URL(page.url()).pathname.split('/').at(-1);
+      gitProjects.push(id);
+      const project = await (await page.request.get(base + 'api/projects/' + id)).json();
+      assert.equal(project.git_revision.commit, commit);
+      return id;
+    };
+    try {
+      assert.equal((await page.request.post(base + 'api/git/inspect', {data:{path:gitPath,ref:'HEAD'}})).status(), 403);
+      await openGit();
+      await page.getByRole('button', {name:'Browse for a Git repository folder',exact:true}).click();
+      await page.getByLabel('Commit to import').waitFor();
+      const inspected = await page.request.post(base + 'api/git/inspect', {data:{path:gitPath,ref:'HEAD'}});
+      assert.ok(inspected.ok(), await inspected.text());
+      const history = await inspected.json();
+      assert.equal(history.commits.length, 2);
+      const newest = history.commits[0].commit;
+      const oldest = history.commits[1].commit;
+      const oldId = await importCommit(oldest);
+      await openGit();
+      const picker = page.getByLabel('Local repository', {exact:true});
+      await picker.locator('option').filter({hasText:'git-fixture'}).waitFor({state:'attached'});
+      await picker.selectOption(gitPath);
+      await page.getByRole('button', {name:'Inspect Git history'}).click();
+      const newId = await importCommit(newest, oldest);
+      for (const [id, commit, message] of [[oldId, oldest, 'Invalid credentials'], [newId, newest, 'Authentication denied']]) {
+        const sourceResponse = await page.request.get(base + 'api/projects/' + id + '/git/file', {params:{path:'src/auth_service.py'}});
+        assert.ok(sourceResponse.ok());
+        const source = await sourceResponse.json();
+        assert.equal(source.status, 'available');
+        assert.equal(source.commit, commit);
+        assert.ok(source.text.includes(message) && source.text.includes('class JWTService:'));
+        await go('/projects/' + id + '/editor?path=src%2Fauth_service.py&line=18');
+        await page.getByText('Git commit ' + commit.slice(0, 8), {exact:true}).waitFor();
+        await page.locator('.monaco-editor .view-lines').getByText(message, {exact:false}).waitFor();
+      }
+      console.log('PASS full committed source opens in the editor for both Git revisions');
+      await go('/projects/' + newId + '/change-impact?mode=snapshot');
+      await page.getByLabel('Baseline (older snapshot)').selectOption(oldId);
+      const gitEvidence = page.getByRole('region', {name:'Git file changes'});
+      await gitEvidence.getByRole('row').filter({hasText:'PROJECT_README.md'}).waitFor();
+      assert.match(await gitEvidence.getByRole('row').filter({hasText:'PROJECT_README.md'}).innerText(), /Renamed.*README\.md.*PROJECT_README\.md.*100%/s);
+      await gitEvidence.getByRole('row').filter({hasText:'src/auth_service.py'}).waitFor();
+      await page.setViewportSize({width:390,height:844});
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.setViewportSize({width:1440,height:900});
+      console.log('PASS live Git folder-selection flow (desktop choice simulated), repository discovery, committed snapshots and comparison');
+    } finally {
+      for (const id of gitProjects) assert.ok((await page.request.delete(base + 'api/projects/' + id)).ok());
+    }
+  }
+
+  if (existsSync(join(directory, 'github-fixture.txt'))) {
+    const githubUrl = readFileSync(join(directory, 'github-fixture.txt'), 'utf8');
+    const githubProjects = [];
+    const openGitHub = async (checkInvalid = false) => {
+      await go('projects');
+      await openUpload();
+      await page.getByRole('button', {name:'Git / GitHub',exact:true}).click();
+      await page.getByRole('button', {name:'GitHub',exact:true}).click();
+      if (checkInvalid) {
+        await page.getByLabel('GitHub repository URL').fill('https://example.com/owner/repo');
+        await page.getByRole('button', {name:'Fetch GitHub history'}).click();
+        await page.getByRole('alert').filter({hasText:'Enter an HTTPS GitHub repository URL'}).waitFor();
+        assert.equal(await page.getByLabel('Commit to import').count(), 0);
+      }
+      await page.getByLabel('GitHub repository URL').fill(githubUrl);
+      await page.getByRole('button', {name:'Fetch GitHub history'}).click();
+      await page.getByLabel('Commit to import').waitFor({timeout:60000});
+      if (checkInvalid) {
+        await page.setViewportSize({width:390,height:844});
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await page.setViewportSize({width:1440,height:900});
+      }
+    };
+    const importGitHub = async (commit, baseline = '') => {
+      await page.getByLabel('Commit to import').selectOption(commit);
+      if (baseline) await page.getByLabel('Baseline commit for Git change evidence (optional)').selectOption(baseline);
+      await page.getByRole('button', {name:'Import Git commit'}).click();
+      await wait(() => /^\/projects\/[^/]+$/.test(location.pathname) && !document.querySelector('[role=dialog]'));
+      const id = new URL(page.url()).pathname.split('/').at(-1);
+      githubProjects.push(id);
+      const project = await (await page.request.get(base + 'api/projects/' + id)).json();
+      assert.equal(project.git_revision.commit, commit);
+      assert.equal(project.git_revision.repository_url, githubUrl.toLowerCase());
+      return id;
+    };
+    try {
+      await openGitHub(true);
+      const options = await page.getByLabel('Commit to import').locator('option').evaluateAll(nodes => nodes.map(node => node.value));
+      assert.ok(options.length >= 2);
+      const [newest, older] = options;
+      const oldId = await importGitHub(older);
+      await openGitHub();
+      const newId = await importGitHub(newest, older);
+      const graph = await (await page.request.get(base + 'api/projects/' + newId + '/graph')).json();
+      const file = graph.nodes.find(node => node.type === 'FILE' && node.properties?.path?.endsWith('.py'));
+      assert.ok(file, 'The public acceptance repository must contain a Python source file');
+      const path = file.properties.path;
+      const source = await (await page.request.get(base + 'api/projects/' + newId + '/git/file', {params:{path}})).json();
+      assert.equal(source.status, 'available');
+      assert.ok(source.text.length);
+      await go('/projects/' + newId + '/editor?path=' + encodeURIComponent(path));
+      await page.getByText('Git commit ' + newest.slice(0, 8), {exact:true}).waitFor();
+      await page.locator('.monaco-editor .view-lines').waitFor();
+      await go('/projects/' + newId + '/change-impact?mode=snapshot');
+      await page.getByLabel('Baseline (older snapshot)').selectOption(oldId);
+      await page.getByRole('region', {name:'Git file changes'}).waitFor();
+      const result = await (await page.request.get(base + 'api/projects/' + newId + '/revisions/compare', {params:{baseline_id:oldId}})).json();
+      assert.equal(result.git_evidence.baseline_commit, older);
+      assert.equal(result.git_evidence.current_commit, newest);
+      console.log(`PASS live GitHub download, committed snapshots ${older} -> ${newest}, editor source ${path}, Git comparison and mobile width`);
+    } finally {
+      for (const id of githubProjects) assert.ok((await page.request.delete(base + 'api/projects/' + id)).ok());
+    }
+  }
+
   if (existsSync(join(directory, 'self.zip'))) {
     const uploaded = await page.request.post(base + 'api/projects/analyze', {multipart: {
       repository: {name:'GraphTrace-AI.zip', mimeType:'application/zip', buffer:readFileSync(join(directory, 'self.zip'))},

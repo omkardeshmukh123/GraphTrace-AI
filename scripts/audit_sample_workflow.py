@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
+from io import BytesIO
 import os
 from pathlib import Path
 import shutil
@@ -33,18 +34,45 @@ def parse_with_cancellation_fixture(parser, project_id, root, requirements, work
     return run_parser(parser, project_id, root, requirements, workspace, timeout, check_cancel)
 
 
+def make_git_fixture(root, files):
+    root.mkdir()
+    with ZipFile(BytesIO(files["repository"][1])) as archive:
+        # The pinned, checked-in sample is the fixture, never an uploaded repo.
+        archive.extractall(root)
+    def git(*arguments):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=GraphTrace smoke",
+                        "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false",
+                        "-c", "core.autocrlf=false", *arguments],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    git("init", "--template=", "-b", "main")
+    git("add", ".")
+    git("commit", "-m", "Pinned CloudScale baseline")
+    git("mv", "README.md", "PROJECT_README.md")
+    source = root / "src/auth_service.py"
+    text = source.read_text(encoding="utf-8")
+    assert 'raise ValueError("Invalid credentials")' in text
+    source.write_text(text.replace('raise ValueError("Invalid credentials")',
+                                   'raise ValueError("Authentication denied")'), encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Rename README and update login error")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--chrome", type=Path, help="Run browser acceptance using this Chrome executable")
     cli.add_argument("--self-check", action="store_true", help="Also test module retrieval on a ZIP of Git HEAD")
+    cli.add_argument("--github-check", help="Also test read-only import of the specified public GitHub repository")
     args = cli.parse_args()
     if args.self_check and not args.chrome:
         cli.error("--self-check requires --chrome")
+    if args.github_check and not args.chrome:
+        cli.error("--github-check requires --chrome")
     frontend = Path(__file__).resolve().parents[1] / "frontend"
     parser_patch = patch("backend.app.analysis.run_parser", parse_with_cancellation_fixture) if args.chrome else nullcontext()
     with parser_patch, TemporaryDirectory(prefix="graphtrace-audit-") as folder, socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         backend_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        git_fixture = Path(folder) / "git-fixture"
         settings = Settings(_env_file=None, store="local", parser=PARSER, data_dir=Path(folder),
                             ai_provider="ollama")
         server = uvicorn.Server(uvicorn.Config(create_app(settings), log_level="warning"))
@@ -76,6 +104,10 @@ def main():
                                 inputs = Path(browser_dir)
                                 for name, contents, _ in files.values():
                                     (inputs / name).write_bytes(contents)
+                                make_git_fixture(git_fixture, files)
+                                (inputs / "git-fixture.txt").write_text(str(git_fixture), encoding="utf-8")
+                                if args.github_check:
+                                    (inputs / "github-fixture.txt").write_text(args.github_check, encoding="utf-8")
                                 with ZipFile(inputs / "cancel.zip", "w") as archive:
                                     archive.writestr("audit_cancel.py", "pass\n")
                                 if args.self_check:
@@ -83,9 +115,12 @@ def main():
                                                     f"--output={inputs / 'self.zip'}", "HEAD"],
                                                    check=True, cwd=frontend.parent)
                                 command = frontend / "e2e" / "live_smoke.mjs"
-                                subprocess.run([shutil.which("node") or "node", str(command), url,
-                                                str(args.chrome.resolve()), browser_dir],
-                                               check=True, timeout=150)
+                                # Simulate only the user's desktop folder choice. The live
+                                # admission, inspection, parsing and browser UI remain real.
+                                with patch("backend.app.git_repository._choose_local_folder", return_value=str(git_fixture)):
+                                    subprocess.run([shutil.which("node") or "node", str(command), url,
+                                                    str(args.chrome.resolve()), browser_dir],
+                                                   check=True, timeout=210)
                                 projects = client.get("projects")
                                 projects.raise_for_status()
                                 [created] = projects.json()

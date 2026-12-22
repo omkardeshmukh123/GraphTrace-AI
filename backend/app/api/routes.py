@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, File, Header, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, Header, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -10,6 +10,9 @@ from backend.app.graph import queries
 from backend.app.graph.change_impact import ImpactView, potential_impact
 from backend.app.graph.revisions import RevisionStatus, RevisionView, compare_revisions
 from backend.app.graph.revision_review import LinkReviewView, LinkStatus, RevisionImpactView, review_links, revision_impact
+from backend.app.git_repository import (LocalGitRepository, analyze_git, discover_repositories, select_repository_folder,
+                                        read_git_file, git_source_archive_path, GIT_SOURCE_LOCK)
+from backend.app.github_repository import analyze_github, inspect_github
 from backend.app.errors import AppError
 from backend.app.graph.store import summarize
 from backend.app.models import (
@@ -27,6 +30,17 @@ Depth = Annotated[int, Query(ge=1, le=10)]
 
 class ProjectQuestion(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class GitInspection(BaseModel):
+    path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+    ref: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] = "HEAD"
+
+
+class GitHubInspection(BaseModel):
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+    ref: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] = "HEAD"
+    refresh: bool = True
 
 
 class SemanticDocSearch(BaseModel):
@@ -134,6 +148,46 @@ def analyze_project(request: Request, repository: Annotated[UploadFile, File()],
     return analyze(repository, requirements, mappings, request.app.state.settings, request.app.state.store)
 
 
+@router.get("/git/repositories", tags=["Projects"])
+def list_git_repositories(request: Request):
+    return discover_repositories(request.app.state.settings)
+
+
+@router.post("/git/select-repository", tags=["Projects"])
+def choose_git_repository(request: Request):
+    return select_repository_folder(request.app.state.settings)
+
+
+@router.post("/git/inspect", tags=["Projects"])
+def inspect_git(body: GitInspection, request: Request):
+    return LocalGitRepository(body.path, request.app.state.settings).inspect(body.ref)
+
+
+@router.post("/projects/git/analyze", response_model=ProjectSummary, status_code=201, tags=["Projects"])
+def import_git_commit(request: Request, path: Annotated[str, Form(max_length=2048)],
+                      commit: Annotated[str, Form(max_length=64)],
+                      baseline_commit: Annotated[str | None, Form(max_length=64)] = None,
+                      requirements: Annotated[UploadFile | None, File()] = None,
+                      mappings: Annotated[UploadFile | None, File()] = None):
+    return analyze_git(path, commit, baseline_commit, requirements, mappings,
+                       request.app.state.settings, request.app.state.store)
+
+
+@router.post("/git/github/inspect", tags=["Projects"])
+def inspect_github_repository(body: GitHubInspection, request: Request):
+    return inspect_github(body.url, body.ref, request.app.state.settings, body.refresh)
+
+
+@router.post("/projects/git/github/analyze", response_model=ProjectSummary, status_code=201, tags=["Projects"])
+def import_github_commit(request: Request, url: Annotated[str, Form(max_length=2048)],
+                         commit: Annotated[str, Form(max_length=64)],
+                         baseline_commit: Annotated[str | None, Form(max_length=64)] = None,
+                         requirements: Annotated[UploadFile | None, File()] = None,
+                         mappings: Annotated[UploadFile | None, File()] = None):
+    return analyze_github(url, commit, baseline_commit, requirements, mappings,
+                          request.app.state.settings, request.app.state.store)
+
+
 @router.post("/analysis-jobs", status_code=202, tags=["Projects"])
 def start_analysis_job(request: Request, repository: Annotated[UploadFile, File()],
                        idempotency_key: Annotated[str, Header(min_length=1, max_length=160)],
@@ -183,6 +237,11 @@ def entities(project_id: Identifier, request: Request, search: Annotated[str, Qu
 def source_excerpt(project_id: Identifier, node_id: Identifier, request: Request):
     node = queries.find_node(request.app.state.store.get(project_id), node_id)
     return node.properties.get("source_excerpt") or {"status": "unavailable"}
+
+
+@router.get("/projects/{project_id}/git/file", tags=["Graph"])
+def git_committed_file(project_id: Identifier, request: Request, path: Annotated[str, Query(min_length=1, max_length=2048)]):
+    return read_git_file(request.app.state.store, request.app.state.settings, project_id, path)
 
 
 @router.get("/projects/{project_id}/mapping-reviews", tags=["Requirements"])
@@ -236,8 +295,10 @@ def delete_project(project_id: Identifier, request: Request):
     """Delete a project from the store so it can be re-analyzed or reset."""
     index = request.app.state.semantic_documents
     with index.project_lock(project_id):
-        request.app.state.analysis_jobs.delete_project(project_id)
-        index.discard(project_id)
+        with GIT_SOURCE_LOCK:
+            request.app.state.analysis_jobs.delete_project(project_id)
+            git_source_archive_path(request.app.state.settings, project_id).unlink(missing_ok=True)
+            index.discard(project_id)
     return {"status": "deleted", "id": project_id}
 
 

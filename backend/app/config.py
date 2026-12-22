@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
     cors_methods: list[Literal["GET", "POST", "DELETE", "OPTIONS"]] = ["GET", "POST", "DELETE"]
     archive_excludes: list[str] = Field(default_factory=list)
+    git_repository_roots: list[Path] = Field(default_factory=list)
+    git_timeout_seconds: float = Field(default=30, gt=0)
+    github_token: SecretStr = SecretStr("")
     max_parse_file_bytes: int = Field(default=4 * 1024 * 1024, gt=0)
     parser_timeout_seconds: float = Field(default=60, gt=0)
     analysis_workers: int = Field(default=1, ge=1)

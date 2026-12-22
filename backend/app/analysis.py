@@ -11,7 +11,7 @@ from backend.app.config import Settings
 from backend.app.errors import AppError
 from backend.app.graph.store import GraphStore, summarize
 from backend.app.graph.project_evidence import retain_excerpts
-from backend.app.models import ArtifactGraph, CODE_TYPES, ManualMapping, Relationship
+from backend.app.models import ArtifactGraph, CODE_TYPES, ManualMapping, Relationship, GitRevision
 from backend.app.parser_worker import run_parser
 from backend.app.plugins import load_plugin
 from backend.app.uploads import extract_repository, read_sidecar
@@ -47,7 +47,7 @@ def apply_mappings(graph: ArtifactGraph, mappings: list[ManualMapping]) -> Artif
 
 def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: UploadFile | None,
             settings: Settings, store: GraphStore, *, project_id=None, stage=None, check_cancel=None,
-            publish=None):
+            publish=None, git_revision: GitRevision | None = None):
     def report(value):
         if stage:
             stage(value)
@@ -104,8 +104,14 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
             "files": dict(states),
             "exclusions": {key: count for key, count in inventory.items() if key != "included"},
         }
+        if git_revision:
+            diagnostics["exclusions"] = dict(Counter(diagnostics["exclusions"]) + Counter(git_revision.exclusions))
+        metadata = {"source": "repository", "analysis": diagnostics}
+        if git_revision:
+            metadata.update(source="git", git_revision=git_revision.model_dump(mode="json"))
         updated_nodes = [
-            node.model_copy(update={"properties": {**node.properties, "source": "repository", "analysis": diagnostics}})
+            node.model_copy(update={"properties": {**node.properties, **metadata},
+                                    **({"name": f"{git_revision.repository_name} · {git_revision.commit[:8]}"} if git_revision else {})})
             if node.id == project_id else node
             for node in graph.nodes
         ]

@@ -988,3 +988,78 @@ _Date_: 2026-12-22
   and the diff check passed.
 - The owner deferred Git-based revision comparison and optional read-only
   GitHub integration to the next session. Implementation has not started.
+
+---
+
+## Session 18 — Local Git revision integration
+
+_Date_: 2026-12-22
+
+- Added configured local repository admission, Git history inspection and
+  exact commit snapshot imports through the existing static parser and
+  storage pipeline. Git metadata records commit IDs and baseline evidence.
+- Added Local Git to the import dialog and a Git file-change table in
+  Snapshot Comparison. Git rename candidates can match edited, relocated
+  artifacts while preserving their original graph IDs and evidence.
+- Kept excluded paths out of the imported source and Git change table,
+  reporting omitted change counts. The ignored local environment is
+  configured to admit the current GraphTrace repository only.
+- Verification passed 201 backend tests with zero skips on the disposable
+  Neo4j harness, 34 frontend unit tests, all 23 demo browser tests, the
+  actual connected Git/CloudScale smoke, frontend lint/build and diff
+  checks. The implementation is ready for owner review.
+- The next stage will extend the local workflow to optional read-only
+  GitHub access. Incremental updates remain open.
+
+### Folder selection refinement
+
+- Replaced typed Git paths with a folder-browse control matching the ZIP
+  import workflow and a discovered repository list. The selected native
+  folder is admitted for the running local backend; selecting it loads
+  commit history. Cancellation leaves admission unchanged.
+- Final backend regression passed 203 tests with zero skips; frontend
+  unit tests, lint and build passed. The connected Chrome rerun passed
+  actual Git import and comparison with the desktop folder choice simulated
+  at its boundary. Tk initialization was verified on a backend worker.
+  Visual native-dialog review is still pending.
+
+### Git editor source retention
+
+- Resolved the missing editor source for Git snapshots. Imports retain the
+  committed archive in local backend storage and the editor loads complete
+  text verified against the graph's file hashes. Older imports recover from
+  the original commit, with a reconnect-folder action when necessary.
+- The disposable Neo4j regression passed 203 tests with zero skips. Frontend
+  tests (34), lint and build passed. The connected Chrome smoke verified both
+  committed file revisions in the editor and the existing ZIP and revision
+  workflows. The owner's screenshot project was unavailable from the local
+  API, so direct owner-snapshot verification remains pending.
+
+### Read-only GitHub ingestion
+
+- Added the GitHub URL source within the Git import workflow and optional
+  fine-grained read-only token configuration. Local and remote revision
+  imports now use the same parser, graph storage, immutable committed
+  source retrieval and baseline comparison. GitHub repository downloads
+  use a shallow clone without checkout in backend-local storage.
+- The owner approved live access to a small public repository. The
+  connected Chrome workflow imported two revisions of `pypa/sampleproject`,
+  checked source retrieval in the editor and verified the Git comparison.
+  The full disposable Neo4j regression passed 205 tests with zero skips,
+  and all 34 frontend unit tests, lint and build passed. Private token
+  acceptance remains NOT_RUN. The GitHub slice is ready for owner review.
+
+### Session 18 closeout
+
+- The final connected browser rerun verified GitHub import, source editor
+  access to `src/sample/__init__.py`, comparison from commit `8603eaf898a2`
+  to `621e4974ca25`, and the 390-pixel mobile layout. Existing ZIP and
+  local Git workflows passed in the same run. Final lint, production build
+  and diff checks passed.
+- Local Git and read-only GitHub integration are ready for owner review.
+  Private GitHub authentication and native-dialog interaction still need
+  owner verification. Backend-owned draft analysis, durable Git analysis
+  jobs, incremental graph updates and revision-aware link resolution are
+  the next Phase 8 implementation work.
+- See [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md) for the verification
+  commands, results and limitations.

@@ -134,6 +134,7 @@ interface LoadedSource {
   isFixture: boolean;
   excerptStart?: number;
   excerptNode?: string;
+  gitCommit?: string;
 }
 
 const LANGUAGES = [
@@ -199,6 +200,7 @@ export default function CodeEditor() {
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [selectedSymbolId, setSelectedSymbolId] = useState<string | null>(searchParams.get('nodeId'));
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [gitReconnecting, setGitReconnecting] = useState(false);
   const [revealRevision, setRevealRevision] = useState(0);
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -247,6 +249,10 @@ export default function CodeEditor() {
   }, [projectId]);
 
   const snapshotVersion = graphData ? `${graphData.nodes.length}:${graphData.relationships.length}` : '0:0';
+  const gitRevision = graphData?.nodes.find(n => n.id === projectId)?.properties.git_revision;
+  const gitSnapshot = Boolean(gitRevision);
+  const gitHubUrl = gitRevision && typeof gitRevision === 'object' && 'repository_url' in gitRevision &&
+    typeof gitRevision.repository_url === 'string' ? gitRevision.repository_url : null;
 
   // Build deduplicated file list from graph FILE/TEST_FILE/DOCUMENT nodes + retained local source + sample fixture (ecommerce-platform only)
   const fileEntries = useMemo<FileEntry[]>(() => {
@@ -313,7 +319,7 @@ export default function CodeEditor() {
 
   // Load source text safely for a file path
   const openFile = useCallback(
-    async (path: string, targetLine?: number, sourceNodeId?: string) => {
+    async (path: string, targetLine?: number, sourceNodeId?: string, forceReload = false) => {
       pendingLocation.current = targetLine ? {path, line: targetLine} : null;
       if (targetLine) setRevealRevision(previous => previous + 1);
       setActivePath(path);
@@ -321,14 +327,28 @@ export default function CodeEditor() {
       setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
       setRecentFiles((prev) => [path, ...prev.filter((p) => p !== path)].slice(0, 8));
 
-      if (!sources[path] || (sourceNodeId && sources[path].excerptNode && sources[path].excerptNode !== sourceNodeId)) {
+      if (forceReload || !sources[path] || (sourceNodeId && sources[path].excerptNode && sources[path].excerptNode !== sourceNodeId)) {
         const entry = fileEntries.find((f) => f.path === path);
         let loaded: LoadedSource | null = null;
+        let gitReason = '';
+
+        if (gitSnapshot) {
+          try {
+            const source = await api.gitFile(projectId, path);
+            if (source.status === 'available') {
+              loaded = { status: 'ready', text: source.text, isFixture: false, gitCommit: source.commit };
+            } else {
+              gitReason = source.reason;
+            }
+          } catch (error) {
+            gitReason = error instanceof Error ? error.message : 'Could not load the committed source.';
+          }
+        }
 
         // 0. Check frontend-local retained source (IndexedDB for this projectId only)
-        if (retainedSource?.files[path] !== undefined) {
+        if (!loaded && retainedSource?.files[path] !== undefined) {
           loaded = { status: 'ready', text: retainedSource.files[path], isFixture: false };
-        } else if (retainedSource?.binaryPaths.includes(path)) {
+        } else if (!loaded && retainedSource?.binaryPaths.includes(path)) {
           loaded = {
             status: 'unavailable',
             text: '',
@@ -382,7 +402,7 @@ export default function CodeEditor() {
           loaded = {
             status: 'unavailable',
             text: '',
-            reason:
+            reason: gitReason ||
               'Source content is not retained in the backend snapshot for this file (metadata-only graph node or binary/excluded asset).',
             isFixture: false,
           };
@@ -392,8 +412,26 @@ export default function CodeEditor() {
       }
 
     },
-    [sources, fileEntries, projectId, fixtureManifest, retainedSource, drafts]
+    [sources, fileEntries, projectId, fixtureManifest, retainedSource, drafts, gitSnapshot]
   );
+
+  async function reconnectGitSource() {
+    if (!activePath) return;
+    setGitReconnecting(true);
+    try {
+      if (gitHubUrl) {
+        await api.inspectGitHub(gitHubUrl);
+        await openFile(activePath, undefined, undefined, true);
+      } else {
+        const selected = await api.selectGitRepository();
+        if (!selected.cancelled && selected.repository) await openFile(activePath, undefined, undefined, true);
+      }
+    } catch (error) {
+      setStatusNotice(error instanceof Error ? error.message : 'Could not reconnect the Git repository.');
+    } finally {
+      setGitReconnecting(false);
+    }
+  }
 
   // Auto-open file from ?nodeId= or ?path= or default to first available file
   useEffect(() => {
@@ -821,7 +859,11 @@ export default function CodeEditor() {
           >
             <Icon name="changeImpact" size={14} /> Analyze Impact
           </button>
-          {retainedSource && !currentSource?.isFixture ? (
+          {currentSource?.gitCommit ? (
+            <span className="ide-fixture-badge" title={currentSource.gitCommit}>
+              Git commit {currentSource.gitCommit.slice(0, 8)}
+            </span>
+          ) : retainedSource && !currentSource?.isFixture ? (
             <span className="ide-fixture-badge" title={retainedSource.sourceLabel}>
               {retainedSource.sourceLabel}
             </span>
@@ -1108,6 +1150,10 @@ export default function CodeEditor() {
               <Icon name="next" size={12} />
               <span>{activePath}</span>
               {excerptOnly && <span className="ide-fixture-badge">Retained excerpt · read only</span>}
+              {gitSnapshot && currentSource?.gitCommit && currentDraft && currentDraft.original !== currentSource.text &&
+                <span className="ide-fixture-badge" title="The saved draft uses a different original file">Saved draft has a different baseline</span>}
+              {gitSnapshot && excerptOnly && <button type="button" className="btn btn-secondary btn-sm"
+                disabled={gitReconnecting} onClick={() => void reconnectGitSource()}>{gitHubUrl ? 'Reconnect GitHub repository' : 'Reconnect Git folder'}</button>}
               {lineDiff && isDirty && (
                 <span className="ide-diff-counts">
                   +{lineDiff.added} / -{lineDiff.removed} lines
@@ -1119,11 +1165,17 @@ export default function CodeEditor() {
           <div className="ide-editor-host">
             {!activePath ? (
               <div className="ide-empty-state">Select a repository file from the explorer to view or edit locally.</div>
+            ) : !currentSource ? (
+              <div className="ide-empty-state" role="status">Loading {activePath}…</div>
             ) : currentSource?.status === 'unavailable' ? (
               <div className="ide-empty-state">
                 <strong>Source unavailable for {activePath}</strong>
                 <p>{currentSource.reason}</p>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 8 }}>
+                  {gitSnapshot && <button type="button" className="btn btn-primary btn-sm"
+                    disabled={gitReconnecting} onClick={() => void reconnectGitSource()}>
+                    {gitReconnecting ? 'Connecting repository…' : gitHubUrl ? 'Reconnect GitHub repository' : 'Reconnect Git folder'}
+                  </button>}
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => zipInputRef.current?.click()}>
                     Load Local ZIP
                   </button>
