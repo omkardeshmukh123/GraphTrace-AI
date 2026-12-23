@@ -2,9 +2,9 @@
 
 Date: 2026-12-24
 
-Status: Confirmed remaining implementation scope. Development and final owner acceptance are pending.
+Status: Confirmed remaining implementation scope. C1 and C5 are READY_FOR_REVIEW within their verified local scopes. Remote CI acceptance, C2–C4 and final owner acceptance remain open.
 
-The eight core phases have been implemented within their documented supported scopes. Phase 8 is currently READY_FOR_REVIEW. The latest recorded disposable Neo4j regression passed 216 backend tests with zero skips, and all 34 frontend unit tests, lint, production build and connected Chrome acceptance passed. Sessions 21 and 22 remain local at the time of this plan.
+The eight core phases have been implemented within their documented supported scopes. Phase 8 is currently READY_FOR_REVIEW. The latest recorded disposable Neo4j regression passed 216 backend tests with zero skips, and all 34 frontend unit tests, lint, production build and connected Chrome acceptance passed. Sessions 21 and 22 were pushed in checkpoint `6267e04`.
 
 This document consolidates the project specification, module roadmap, development guide, hardening plan, acceptance records, repository implementation and the owner's latest scope clarification. The five items below define the remaining implementation required for project closeout. Broader refinements and extensions require their own prioritization.
 
@@ -12,11 +12,11 @@ This document consolidates the project specification, module roadmap, developmen
 
 | ID | Priority | Ownership | Remaining feature | Current state |
 | --- | --- | --- | --- | --- |
-| C1 | High | M1, M2 | Complete Python dependency and inheritance extraction | Partial. Python extraction uses structural patterns and selected AST evidence, including typed receiver calls. General imports, direct calls, relative imports, class inheritance and broader symbol resolution still need work. |
+| C1 | High | M1, M2 | Complete Python dependency and inheritance extraction | READY_FOR_REVIEW. Python AST declarations, relative/absolute imports, aliases, direct and resolved method calls, and known inheritance paths are implemented. Dynamic or ambiguous behavior remains explicitly partial. |
 | C2 | High | M3, M4 | Strengthen GraphRAG retrieval beyond entity-name matching | Partial. Ask AI supports project inventories, named entities, requirements and their linked tests/docs. Semantic ranking currently concentrates on documentation. General graph-backed question retrieval, hybrid ranking and dependency-path context need expansion. |
 | C3 | High | M1, M2, M3, M4 | Implement individual API endpoint intelligence and API impact analysis | Partial. Architecture detection identifies API surfaces and route files. Individual endpoint identities, HTTP methods, route paths, handler mappings and endpoint-specific impact are missing. |
 | C4 | High | M1, M2, M3 | Implement incremental graph updates across revisions | Partial. Edited-file preview reparses changed source, while publication performs a full reconstruction. Cross-revision artifact reuse and dependency-aware invalidation remain outstanding (hardening item 51). |
-| C5 | High | Integration | Fix the GitHub Actions dependency installation order | Confirmed integration defect. Backend JavaScript/TypeScript parsing and tests use the frontend-installed TypeScript compiler. The current workflow runs pytest before `npm ci --prefix frontend`. |
+| C5 | High | Integration | Fix the GitHub Actions dependency installation order | READY_FOR_REVIEW. The workflow installs the pinned frontend dependencies before running backend regression. Clean frontend installation and local regression passed. Remote CI acceptance remains pending. |
 
 ### C1 — Python dependency and inheritance extraction
 
@@ -25,6 +25,28 @@ This document consolidates the project specification, module roadmap, developmen
 - Preserve established graph identities, original edge direction and source locations. Use actual `IMPORTS`, `CALLS` and `EXTENDS` relationships where supported, with provenance and explicit uncertainty for incomplete extraction.
 - Verify the authentication controller impact gap identified by the pinned baseline. If its receiver remains unresolved, report the missing source evidence and keep the link a review candidate rather than guessing.
 - Acceptance: real imported fixtures cover relative imports, aliasing, inheritance, direct and cross-file calls, malformed input and unrelated negative controls. Dependency and Change Impact reports must traverse stored edges correctly on both supported graph stores.
+
+#### C1 implementation verification — Session 24, 2026-12-24
+
+The Python parser extracts unique top-level classes and named synchronous or asynchronous functions and direct class methods from the AST. Existing qualified references and project-scoped identities are retained. Imports produce file-to-file `IMPORTS`, known bases produce child-to-base `EXTENDS`, and direct or statically resolved methods produce caller-to-callee `CALLS` with source ranges and `static_analysis` provenance.
+
+The resolver supports absolute and relative project-local modules, aliases, re-exports, local imports, constructed receivers, typed arguments and constructor fields, and statically known inherited methods. Multiple known bases use C3 method ordering; shadowing, rebinding, duplicate declarations, unresolved bases and malformed source are handled conservatively. Per-file `dependency_extraction` reports partial or not evaluated where evidence is incomplete. Python runtime dispatch, external packages, arbitrary monkey patching, nested scope and comprehension calls, and dynamic import behavior remain outside the complete static-resolution scope.
+
+The connected browser exposed a duplicate review candidate when one test was represented by both a code `FUNCTION` reached through `CALLS` and its `TEST_CASE` reached through `TESTED_BY`. Impact reports now count the same qualified source definition once if both paths are present. Both stored nodes and relationships remain available. A code-only dependent still appears if there is no linked test-case path.
+
+| Check or command | Observed result |
+| --- | --- |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_python_dependencies.py -k local -q -p no:cacheprovider` | Initially failed because the required import, call and inheritance edges were absent. The corrected real-import test passed with source locations, upstream/downstream dependency queries, reverse impact, changed call-target link review and original snapshot preservation. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_python_dependencies.py -k excludes -q -p no:cacheprovider` | Initially failed for an unconventional receiver name, and later exposed writes hidden by duplicate method declarations. The corrected test passed for C3 inheritance ordering, re-exports, same-line construction, shadowing, duplicate declarations and overwritten receivers. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_change_impact.py -k twice -q -p no:cacheprovider` | Failed before the duplicate-candidate fix. The corrected focused test passed and preserved the original graph and unrelated same-name definitions. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_python_dependencies.py backend/tests/test_parser_plugin.py backend/tests/test_change_impact.py -k 'not neo4j' -q -p no:cacheprovider` | 33 passed, one Neo4j case deliberately deselected before the disposable regression. |
+| `scripts/run_disposable_neo4j_tests.ps1 -Neo4jDirectory <disposable Neo4j 5.26.0 directory> -JavaDirectory <disposable JDK directory>` | Final complete backend regression passed 220 tests with zero skips and the existing Starlette deprecation warning. Includes the actual Python dependency fixtures on both stores and the impact-count regression. |
+| `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome 'C:/Program Files/Google/Chrome/Application/chrome.exe' --self-check` | First run exposed duplicate impact-test rows. Corrected connected run passed original Python self-method call evidence, stored impact, source navigation, draft/revision comparison, test impact, Git and actual checked-in GraphTrace repository analysis. |
+| `npm --prefix frontend test`, `npm --prefix frontend run lint`, `npm --prefix frontend run build` | 34 tests passed; lint and build passed with the existing large-chunk warning. |
+| `backend/venv/Scripts/python.exe -m scripts.phase8_baseline --samples 10` | Passed. The pinned sample produced 317 nodes and 645 relationships versus 317 nodes and 614 relationships in Session 22. All returned path edges were stored graph evidence. Nine historical login links required review, the unrelated order test remained unchanged, and preview/full reconstruction agreed on the modified login function. |
+| `git diff --check` | Passed. |
+
+The final labeled CloudScale evaluation still found four of six relevant targets and zero false positives among eight labeled negatives, with depth 3 and `truncated=true`. `AuthController.handle_login` remains unresolved because its injected `auth_service` receiver has no verified type or construction evidence in the pinned source. The architecture section without a file-qualified login reference remains the other miss. The added relationships improve available static dependency evidence. The small labeled evaluation establishes recall only within the labeled dataset. The recorded median request latency was 25.147 ms for graph impact and 32.185 ms for the changed-file heuristic. These are local fixture measurements only. The full baseline and historical snapshots remain unchanged.
 
 ### C2 — GraphRAG retrieval and reasoning
 
@@ -55,6 +77,23 @@ This document consolidates the project specification, module roadmap, developmen
 - Update `.github/workflows/hardening-checks.yml` so the pinned frontend dependencies are installed before backend tests invoke the TypeScript compiler.
 - Keep the existing Python installation, disposable Neo4j service, backend regression, frontend unit/lint/build checks and diff validation.
 - Acceptance: a clean checkout installs the declared dependencies using the documented order. The complete regression passes, including JavaScript/TypeScript tests, and a real GitHub Actions run is recorded once authorized.
+
+#### C5 implementation verification — Session 23, 2026-12-24
+
+The original workflow order assertion failed because frontend dependency installation followed backend pytest. The same assertion passed after moving `npm ci --prefix frontend` ahead of pytest. The Python installation, Neo4j service configuration and all existing verification steps were retained.
+
+| Check or command | Observed result |
+| --- | --- |
+| PowerShell `Get-Content -Raw '.github/workflows/hardening-checks.yml'` and order assertion for `run: npm ci --prefix frontend` preceding `run: python -m pytest backend/tests` | Failed before the edit and passed afterward. |
+| `npm ci --prefix <disposable frontend directory> --offline --no-audit --no-fund` | Passed. A new temporary directory containing only the checked-in frontend package manifest and lockfile installed 138 packages from the existing npm cache. |
+| `node <disposable backend/artifact_intelligence/javascript_ast.cjs>` with a one-function TypeScript source fixture on stdin | Passed against the freshly installed compiler. The parser returned `parsed` and identified the `run` function. The disposable files were cleaned up. |
+| `backend/venv/Scripts/python.exe -m pip check` | Passed. No broken requirements found in the existing Python environment. |
+| `scripts/run_disposable_neo4j_tests.ps1 -Neo4jDirectory <disposable Neo4j 5.26.0 directory> -JavaDirectory <disposable JDK directory>` | 216 backend tests passed, zero skips, with one existing Starlette deprecation warning. The test instance was stopped by the runner. |
+| `npm --prefix frontend test` | 34 passed. |
+| `npm --prefix frontend run lint` and `npm --prefix frontend run build` | Passed with the existing large-chunk build warning. |
+| `git diff --check` | Passed. |
+
+The fresh frontend check used Node.js 24.19.0 and npm 11.5.2 on Windows. A clean Python installation and the hosted Ubuntu GitHub Actions execution remain NOT_RUN. The existing local Python environment was used for the disposable Neo4j regression. C5 is READY_FOR_REVIEW pending the authorized remote workflow and owner acceptance.
 
 ## 2. Recommended execution order
 
@@ -113,7 +152,7 @@ Items 48–50 (change impact, revision comparisons and stale-link review) are im
 - Verify incremental publication, historical source, revision comparison, stale-link review decisions and graph equivalence with independent full analysis.
 - Complete the final regression on disposable Neo4j, frontend units/lint/build, connected browser acceptance and a clean setup/CI run. Record unavailable checks and their genuine prerequisites.
 - Obtain Phase 8/final owner acceptance. Update acceptance records, development diary, README and presentation material with observed results.
-- Commit and push the approved changes, including the still-local Sessions 21 and 22, when authorized.
+- Commit and push the approved closeout changes when authorized. Sessions 21 and 22 were pushed in checkpoint `6267e04`.
 
 ## 6. Optional extensions outside the confirmed closeout scope
 

@@ -57,6 +57,7 @@ _REL_TYPE_MAP: dict[str, str] = {
     M1RelType.DEFINES:    "CONTAINS",    # FILE defines CLASS → CONTAINS in M3
     M1RelType.CALLS:      "CALLS",
     M1RelType.IMPORTS:    "IMPORTS",
+    M1RelType.EXTENDS:    "EXTENDS",
     M1RelType.HAS_README: "DOCUMENTED_BY",
     # Phase 4 — Architecture Intelligence
     ArchRelType.CONTAINS:          "CONTAINS",

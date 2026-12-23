@@ -118,6 +118,10 @@ unambiguous symbol calls against admitted files only. Dynamic, CommonJS and
 external dependency resolution is limited. Reimport older JS/TS snapshots
 to obtain these dependency edges.
 
+Python source declarations, imports, statically resolved calls and class
+inheritance use the Python AST. A fresh import obtains this dependency evidence
+for earlier snapshots. Dynamic or ambiguous runtime bindings remain partial.
+
 ### 2. Configure Environment
 
 ```bash

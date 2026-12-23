@@ -4,8 +4,8 @@ M1 — Artifact Intelligence — Code Parser
 Walks the project's source tree and extracts:
   - FOLDER entities  (each unique directory)
   - FILE entities    (each source file)
-  - CLASS entities   (regex-detected class definitions)
-  - FUNCTION entities (regex-detected function / method definitions)
+  - CLASS entities   (static class declarations)
+  - FUNCTION entities (static function / method declarations)
 
 Relationships produced:
   - REPOSITORY → CONTAINS → FOLDER (top-level folders)
@@ -15,8 +15,8 @@ Relationships produced:
   - FILE → DEFINES → FUNCTION  (top-level functions)
   - CLASS → CONTAINS → FUNCTION (methods inside a class)
 
-Phase 1: regex-based (no Tree-sitter).
-Phase 2: replace with Tree-sitter AST for precision.
+Python declarations use the Python AST. JavaScript/TypeScript declarations
+use the installed compiler, with regex extraction as the unavailable-compiler fallback.
 
 Supported languages in Phase 1:
   - Python (.py)
@@ -32,7 +32,7 @@ from .models import (
     Entity, Relationship, ArtifactData,
     EntityType, RelationshipType,
 )
-from .python_evidence import python_source_evidence
+from .python_evidence import python_source_evidence, python_structure, read_python_modules
 from .javascript_evidence import JAVASCRIPT_EXTENSIONS, javascript_relationships, repository_javascript_evidence
 
 
@@ -83,10 +83,7 @@ class ParsedFile:
 
 
 class CodeParser:
-    """
-    Regex-based code parser for Phase 1.
-    Walks source files and extracts structural entities.
-    """
+    """Walk source files and extract structural entities and static dependencies."""
 
     def parse(
         self,
@@ -145,6 +142,7 @@ class CodeParser:
 
         # ── 3. Parse each file ─────────────────────────────────────────────
         javascript_records = repository_javascript_evidence(code_files, root_path)
+        python_modules = read_python_modules(code_files, root_path)
         for fp in code_files:
             ext = fp.suffix.lower()
             if ext not in LANG_MAP:
@@ -152,6 +150,9 @@ class CodeParser:
 
             language, patterns = LANG_MAP[ext]
             record = javascript_records.get(fp.relative_to(root_path).as_posix())
+            if ext == ".py":
+                status, symbols = python_structure(python_modules[fp.relative_to(root_path).as_posix()])
+                record = {"status": status, "symbols": symbols}
             evidence = {}
             if record is None:
                 parsed = self._parse_file(fp, language, patterns)
@@ -160,7 +161,7 @@ class CodeParser:
                 for symbol in record["symbols"]:
                     name, parent = symbol["name"], symbol["parent"]
                     evidence[(symbol["type"], parent, name)] = {
-                        key: symbol[key] for key in ("line_start", "line_end", "revision_fingerprint")
+                        key: symbol[key] for key in ("line_start", "line_end", "revision_fingerprint") if key in symbol
                     }
                     if symbol["type"] == "class":
                         parsed.classes.append(name)
@@ -186,7 +187,7 @@ class CodeParser:
                     "class_count": len(parsed.classes),
                     "function_count": len(parsed.top_functions),
                     **({"symbol_extraction": record["status"] if record else "partial"}
-                       if ext in JAVASCRIPT_EXTENSIONS else {}),
+                       if ext == ".py" or ext in JAVASCRIPT_EXTENSIONS else {}),
                     **({"dependency_extraction": record.get("dependency_extraction", "not_evaluated") if record else "not_evaluated"}
                        if ext in JAVASCRIPT_EXTENSIONS else {}),
                 },
@@ -263,12 +264,12 @@ class CodeParser:
                     target=func_id,
                 ))
 
-        relationships.extend(python_source_evidence(code_files, root_path, entities))
+        relationships.extend(python_source_evidence(python_modules, entities))
         relationships.extend(javascript_relationships(javascript_records, entities))
 
         # ── 4. Build summary metadata ──────────────────────────────────────
         metadata = {
-            "parser": "regex-phase1",
+            "parser": "static-ast",
             "folder_count": len(all_folders),
             "file_count": len(code_files),
             "supported_files": sum(

@@ -38,6 +38,7 @@ class RelationshipType:
     DEFINES      = "DEFINES"     # File→Class, File→Function
     CALLS        = "CALLS"       # Calling function → referenced function
     IMPORTS      = "IMPORTS"     # Importing file → imported file
+    EXTENDS      = "EXTENDS"     # Child class → base class
 
 
 # ─── Core Data Models ─────────────────────────────────────────────────────────

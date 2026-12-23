@@ -100,6 +100,33 @@ def test_owned_scope_still_expands_if_dependency_path_reaches_owner_first():
     assert len(result.items) == 2
 
 
+def test_impact_does_not_count_same_test_definition_twice():
+    from backend.app.graph.change_impact import potential_impact
+    from backend.app.models import ArtifactGraph
+
+    graph = ArtifactGraph.model_validate({"project_id": "p", "nodes": [
+        {"id": "p", "name": "p", "type": "PROJECT"},
+        {"id": "target", "name": "target", "type": "FUNCTION"},
+        {"id": "code-test", "name": "test_run", "type": "FUNCTION", "properties": {
+            "path": "tests/test_app.py", "line_start": 5, "reference": "tests/test_app.py::test_run"}},
+        {"id": "case", "name": "test_run", "type": "TEST_CASE", "properties": {
+            "path": "tests/test_app.py", "line_start": 5, "qualified_name": "test_run"}},
+        {"id": "other", "name": "test_run", "type": "FUNCTION", "properties": {
+            "path": "other/test_app.py", "line_start": 5, "reference": "other/test_app.py::test_run"}},
+    ], "relationships": [
+        {"source": "code-test", "target": "target", "type": "CALLS"},
+        {"source": "other", "target": "target", "type": "CALLS"},
+        {"source": "target", "target": "case", "type": "TESTED_BY"},
+    ]})
+    result = potential_impact(graph, "target", 2, 200)
+    assert {item.node.id for item in result.items} == {"case", "other"}
+    assert result.assessment.counts["tests"] == 1
+    assert result.assessment.counts["direct"] == 1
+    assert len(graph.relationships) == 3
+    unlinked = graph.model_copy(update={"relationships": graph.relationships[:2]})
+    assert {item.node.id for item in potential_impact(unlinked, "target", 2, 200).items} == {"code-test", "other"}
+
+
 def test_impact_ai_explanation_uses_only_report_paths(impact_client, monkeypatch):
     import json
 

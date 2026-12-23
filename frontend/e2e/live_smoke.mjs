@@ -77,6 +77,15 @@ try {
   const graph = await (await page.request.get(base + 'api' + projectPath + '/graph')).json();
   const login = graph.nodes.find(node => node.properties?.reference === 'src/auth_service.py::AuthService.login');
   assert.ok(login);
+  const verifier = graph.nodes.find(node => node.properties?.reference === 'src/auth_service.py::AuthService.verify_password');
+  assert.ok(verifier);
+  assert.ok(graph.relationships.some(edge => edge.source === login.id && edge.target === verifier.id && edge.type === 'CALLS'));
+  await go(projectPath + '/change-impact?mode=entity&entityId=' + verifier.id);
+  const loginCaller = page.locator('.impact-table').getByRole('row').filter({hasText:'login'}).filter({hasText:'Evidence path'}).first();
+  await loginCaller.waitFor();
+  await loginCaller.getByText('Evidence path', {exact:true}).click();
+  assert.match(await loginCaller.innerText(), /CALLS/);
+  console.log('PASS live Python self-method caller impact and original CALLS evidence');
   await go(projectPath + '/graph?nodeId=' + login.id);
   await page.getByRole('button', { name: /Inspect node/ }).click();
   await page.getByRole('tab', { name: 'Source code' }).click();

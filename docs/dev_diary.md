@@ -1174,3 +1174,49 @@ _Date_: 2026-12-24
   and final owner acceptance are tracked in the plan. PDF ingestion, additional
   languages, additional test frameworks, Ollama and multi-user operation remain
   deferred extensions.
+
+## Session 23 — C5 GitHub Actions dependency installation order
+
+_Date_: 2026-12-24
+
+- Fixed the CI dependency order in `.github/workflows/hardening-checks.yml` by
+  moving the pinned frontend `npm ci` step ahead of backend pytest. The backend
+  JavaScript/TypeScript parser uses the installed TypeScript compiler.
+- Reproduced the incorrect order with a pre-change assertion and verified the
+  corrected order. A clean offline install in disposable storage installed 138
+  packages and the trusted parser successfully extracted a TypeScript function.
+- The existing Python environment passed `pip check`. Disposable Neo4j
+  regression passed 216 tests with zero skips; all 34 frontend unit tests, lint,
+  build and diff checks passed.
+- C5 is READY_FOR_REVIEW. Hosted GitHub Actions execution and clean Python
+  installation remain NOT_RUN. Verification commands and results are recorded
+  in the [project closeout plan](PROJECT_CLOSEOUT_PLAN.md#c5-implementation-verification--session-23-2026-12-24).
+
+## Session 24 — C1 Python dependency and inheritance extraction
+
+_Date_: 2026-12-24
+
+- Replaced Python regex declaration inventory with AST-derived named classes,
+  functions and methods, retaining established qualified references. Added
+  repository-local import, call and inheritance edges with original source
+  ranges and conservative resolution, including aliases, re-exports, relative
+  imports, typed/constructed receivers and known multiple inheritance ordering.
+- Added real-import dependency and revision tests for local and Neo4j storage,
+  lexical shadowing, duplicate and overwritten bindings, malformed input and
+  negative controls. Unresolved runtime behavior remains partial.
+- The connected browser exposed two representations of the same source test
+  in impact reports. The corrected behavior retains both graph representations
+  and counts the TEST_CASE once when it has an actual impact path. The final
+  browser self-check passed Python caller evidence, revision impact, source
+  navigation, draft publication and the checked-in GraphTrace repository.
+- The pinned CloudScale re-evaluation returned 317 nodes and 645 relationships.
+  Four of six labeled relevant targets were found, with zero false positives
+  among eight labeled negatives. The untyped authentication controller receiver
+  and architecture prose without an exact file-qualified reference remain two
+  disclosed misses. Nine historical login links required review, and the
+  unrelated order test remained unchanged.
+- The final disposable Neo4j regression passed 220 backend tests with zero
+  skips. All 34 frontend unit tests, lint, build and diff checks passed.
+  C1 is READY_FOR_REVIEW within the completed static-analysis scope.
+- C1 commands, measurements, acceptance and limitations are recorded in the
+  [project closeout plan](PROJECT_CLOSEOUT_PLAN.md#c1-implementation-verification--session-24-2026-12-24).

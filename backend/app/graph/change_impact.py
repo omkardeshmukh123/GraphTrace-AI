@@ -140,6 +140,20 @@ def traverse_impact(graph: ArtifactGraph, seed_ids: list[str], max_depth: int, l
                 owned_expanded.add(target)
             if category == "dependent":
                 pending.append((target, steps, expand_target))
+    # A discovered pytest definition may also exist as a FUNCTION with resolved
+    # CALLS edges. When its canonical TEST_CASE has an actual impact path, count
+    # the source definition once. Keep both nodes and every stored relationship;
+    # a code-only dependent remains visible when no test case path was found.
+    test_definitions = set()
+    for item in items:
+        props = item.node.properties
+        if (item.node.type == "TEST_CASE" and isinstance(props.get("path"), str)
+                and isinstance(props.get("qualified_name"), str) and isinstance(props.get("line_start"), int)):
+            test_definitions.add((f"{props['path']}::{props['qualified_name']}", props["line_start"]))
+    items = [item for item in items if not (item.node.type in {"FUNCTION", "METHOD"}
+             and isinstance(item.node.properties.get("reference"), str)
+             and isinstance(item.node.properties.get("line_start"), int)
+             and (item.node.properties.get("reference"), item.node.properties.get("line_start")) in test_definitions)]
     return items, bool(omitted - seen)
 
 
