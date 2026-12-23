@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api';
+import { api, isDemoMode } from '../api';
 import type { ProjectSummary } from '../api';
 import { Icon } from '../components/Icon';
 import { nodeColor } from '../nodeColors';
+import RepositoryCache from '../components/RepositoryCache';
 
 export default function Projects({ openUpload, projectRevision }: { openUpload: () => void; projectRevision: number }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [showCache, setShowCache] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -72,11 +74,16 @@ export default function Projects({ openUpload, projectRevision }: { openUpload: 
               onChange={e => setSearchTerm(e.target.value)}
             />
           </label>
+          {!isDemoMode && <button className="btn btn-secondary" aria-expanded={showCache} onClick={() => setShowCache(value => !value)}>
+            Repository cache
+          </button>}
           <button className="btn btn-primary" onClick={openUpload}>
             <Icon name="upload" size={16} />Import project
           </button>
         </div>
       </header>
+
+      {showCache && <RepositoryCache />}
 
       {loading && <p role="status">Loading projects…</p>}
       {error && <p role="alert">{error}</p>}

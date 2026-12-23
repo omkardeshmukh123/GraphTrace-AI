@@ -242,14 +242,21 @@ def revision_items(baseline: ArtifactGraph, current: ArtifactGraph) -> list[Revi
         record(state, "unique_fingerprint_candidate",
                "Unique matching content suggests a changed location or name; review identity.", old, new)
 
-    for nodes, matched, keys, side in ((before, matched_old, old_keys, "before"),
-                                       (after, matched_new, new_keys, "after")):
+    for nodes, matched, keys, side, counterpart in ((before, matched_old, old_keys, "before", after),
+                                                    (after, matched_new, new_keys, "after", before)):
         identifiable = {node.id for group in keys.values() for node in group}
+        file_extraction = {node.properties.get("path"): node.properties.get("symbol_extraction")
+                           for node in counterpart.values() if node.type in {"FILE", "TEST_FILE"}}
         for node in nodes.values():
             if node.id in matched:
                 continue
             if node.id not in identifiable:
                 state, reason = "not_evaluated", "A qualified cross-snapshot identity is unavailable."
+            elif (node.type in SYMBOL_TYPES | {"TEST_CLASS", "TEST_CASE"} or
+                  (node.type in {"DOCUMENT", "SECTION"} and node.properties.get("format") == "python_docstring")) and (
+                    not fingerprint(node) or (node.properties.get("path") in file_extraction and
+                                              file_extraction[node.properties.get("path")] != "parsed")):
+                state, reason = "not_evaluated", "Comparable symbol evidence or complete counterpart extraction is unavailable."
             else:
                 state = "removed" if side == "before" else "added"
                 reason = "Qualified identity is present in only one extracted snapshot."

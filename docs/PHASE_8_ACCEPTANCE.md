@@ -417,21 +417,128 @@ files, under the local data directory. The analyzed graph and retained
 editor archive still enforce the snapshot exclusions. The generated
 GitHub repository cache is retained for later imports, independently of
 individual project deletion. No repository contents are sent to GitHub
-or an AI provider by this workflow. Remote imports remain synchronous.
+or an AI provider by this workflow. Remote imports used synchronous parsing
+in this initial slice; see the durable job follow-up below.
 
-### Remaining Phase 8 work
+### Repository cache manager (P8-GIT-CACHE)
 
-- Extend revision identity and change detection for edited moves, unsupported
-  languages, and partial extraction. Owner review of move and rename candidates
-  remains necessary.
-- Add explicit revision-aware stale-link resolution and evidence updates.
-  The current relationship review is read-only.
-- Extend Git integration to backend-owned incremental processing and
-  durable jobs. Develop backend-owned draft analysis.
-  The existing editor draft overlay is a local preview.
-- Develop risk assessment and explanations grounded specifically in the
-  computed impact report. The stored selection workflow currently provides
-  deterministic explanations without sending repository material to a provider.
-- Verify larger real-project impact workloads and owner review. Legacy
-  architectural placeholders that exist only in the graph presentation can
-  return unavailable from the stored-impact endpoint.
+Status: READY_FOR_REVIEW, pending owner acceptance.
+
+The Projects page exposes **Repository cache**, showing each managed
+GitHub history directory, its file-byte usage, total retained usage and
+the configured storage limit. Existing repositories are identified from
+their canonical origin and directory hash; interrupted downloads and
+unidentified cache entries can also be cleared. Cache deletion requires UI
+confirmation and targets only an inspected directory within the generated
+GitHub cache root. Listing, clearing and refresh use the GitHub lock;
+clearing also coordinates with committed-source recovery. Local Git folders,
+graph storage and retained per-snapshot source archives are independent.
+
+`GRAPHTRACE_GITHUB_CACHE_MAX_BYTES` defaults to 536870912 (512 MiB).
+Publication checks the actual staged file bytes against the remaining
+retained budget, accounting for replacement of the same repository.
+Over-limit downloads are rejected without evicting saved repositories.
+Existing caches over a reduced limit remain available for cleanup. Temporary
+download space can exceed the retained limit during staging. Source archives
+are excluded from this quota. A snapshot whose retained archive is already
+missing may require reconnecting its original repository after a cache clear.
+
+| Command | Observed result |
+| --- | --- |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_github_integration.py -k 'not neo4j' -q -p no:cacheprovider` | Initial two failures for missing cache endpoints; after implementation two passed, one Neo4j case deliberately deselected. |
+| Disposable Neo4j regression command recorded above | 206 passed with zero skips, one existing dependency deprecation warning. GitHub import/cache clear checked on both graph stores. Total limit rejection, net replacement accounting and successful download after clearing space verified. |
+| `npm.cmd --prefix frontend test` | 34 passed. |
+| `npm.cmd --prefix frontend run lint` and `npm.cmd --prefix frontend run build` | Passed with the existing large-chunk warning. |
+| `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome 'C:/Program Files/Google/Chrome/Application/chrome.exe' --github-check 'https://github.com/pypa/sampleproject'` | First run passed the imports and comparison but timed out waiting for an injected inventory error during React's development double mount. The corrected rerun passed the entire connected workflow, including inventory error/retry, confirmation cancellation, mobile width, actual cache deletion, empty inventory, both editor source views and unchanged graph/comparison responses. |
+
+The live rerun cleared 171853 measured file bytes of downloaded history
+for `pypa/sampleproject`, reducing its cache inventory to zero. Both
+`8603eaf898a2db2c89c36ad6b302f2994700ad6a` and
+`621e4974ca25ce531773def586ba3ed8e736b3fc` remained accessible, including
+`src/sample/__init__.py` and the captured Git comparison. The final diff
+check passed. All destructive checks used disposable data only.
+
+### Phase 8 completion implementation
+
+Status: READY_FOR_REVIEW. Owner acceptance is pending.
+
+- **Impact reasoning.** Selected-entity, requirement, revision and draft
+  reports include a deterministic review-priority assessment. Score equals
+  three times direct dependents plus indirect dependents, twice linked
+  requirements, linked tests and linked documentation. Scores 1–3 are low,
+  4–9 moderate, and 10 or higher high. Bounded or partially evaluated
+  reports are incomplete; no evidence is not evaluated. These are static
+  review priorities, with no runtime probability or coverage interpretation.
+  AI explanations use the configured provider and only the computed impact
+  evidence, with validated citation IDs and a deterministic UI fallback.
+- **Editor draft analysis.** The backend validates original source against
+  the stored file hash, rejects stale or excluded input, and reparses edited
+  Python files through the configured static parser in a temporary directory.
+  It compares the scoped artifacts and traverses the original graph from
+  changed files using one bounded multi-seed traversal. Syntax failures and
+  languages without comparable symbol fingerprints remain explicitly partial.
+  The frontend overlay continues to provide local visual diff context.
+- **Independent revised snapshots.** New imports retain admitted source and
+  requirement inputs in a backend-local source bundle. The editor can
+  publish verified edits into a new complete snapshot, using the trusted
+  full parser to refresh cross-file dependencies. Unchanged manual mappings
+  can carry forward with baseline provenance; changed mappings need review.
+  The original snapshot and source remain intact. The Code Editor retrieves
+  fingerprint-verified full text from ZIP, Git and draft snapshots.
+- **Durable Git jobs.** Local and GitHub commit imports use the existing
+  bounded SQLite job queue, including status, idempotency and cancellation.
+  Captured immutable archives are stored in the job payload, independent of
+  subsequent history-cache clearance. Existing synchronous import endpoints
+  remain compatible. Source archives are published with the graph under the
+  existing source lock; failed publication removes its incomplete archive.
+- **Revision link resolution.** Reviewers can acknowledge a historical
+  removal, verify existing current evidence or mark a link for follow-up
+  with a note. Local versioned review records are keyed to the actual pair of
+  snapshots, relationships and endpoint evidence; stale versions are rejected.
+  These human decisions preserve original graph edges. The existing manual
+  mapping workflow remains available for actual requirement-link changes.
+- **Partial extraction.** Python syntax errors and languages without complete
+  comparable symbol evidence are recorded as not evaluated when matching
+  symbols disappear, preserving file-level evidence without claiming a
+  definitive symbol removal.
+
+### Completion verification
+
+| Command | Observed result |
+| --- | --- |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_change_impact.py backend/tests/test_draft_impact.py -q -p no:cacheprovider` and focused Git/revision/hardening regressions | Initial missing assessment, draft and job endpoints failed as expected. Corrected local regression passed 26 tests with three Neo4j cases deliberately deselected before the full suite. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_revision_review.py -k 'not neo4j' -q -p no:cacheprovider` | Initial missing review identifiers failed; the final full suite verified persistent decisions and version conflicts on both graph stores. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_revision_comparison.py -k partial -q -p no:cacheprovider` | Initial malformed/partial-symbol regression failed because a symbol was reported removed. Final full regression passed after extraction-status handling was added. |
+| Disposable Neo4j regression command recorded above | Initial integration run 208 passed; final 210 passed, zero skips, one existing dependency deprecation warning. Includes risk, source-preserving draft publication, requirements/mapping carry-forward, Git job cancellation, provider citation checks and revision-link decisions. |
+| `npm.cmd --prefix frontend test` | 34 passed. |
+| `npm.cmd --prefix frontend run lint` and `npm.cmd --prefix frontend run build` | Passed, with existing large-chunk build warning. |
+| `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome 'C:/Program Files/Google/Chrome/Application/chrome.exe' --github-check 'https://github.com/pypa/sampleproject'` | First run created and opened the revised snapshot and saved a review, but the review-note locator matched both the saved note and the textarea. Corrected rerun passed every connected workflow, including source-preserving publication, review persistence, mobile width, local Git and real GitHub jobs, cache clear, and the existing ZIP/traceability workflows. |
+| `$env:PLAYWRIGHT_CHROME='C:/Program Files/Google/Chrome/Application/chrome.exe'; npm.cmd --prefix frontend run test:e2e -- --workers=1 --timeout=30000 --reporter=list` | 23 passed, including editor and impact preview, mobile navigation, graph rendering, theme switching and walkthrough recording. |
+| `backend/venv/Scripts/python.exe -` (synthetic provider acceptance through the real `/projects/{id}/impact/{node_id}/explain` endpoint) | Configured OpenAI provider returned `generated` with two validated cited claims for a four-node synthetic project containing a call and a linked test. Only synthetic graph evidence was used; no repository source was transmitted. |
+| `backend/venv/Scripts/python.exe -` (larger local acceptance using `git archive --format=zip 185f2f3a87a47320facf4dde5cfc57a16c97b889` and the real parser/API) | Passed. Actual repository produced 2442 nodes and 3484 relationships. At depth 3, seed `backend/app/graph/change_impact.py::potential_impact` returned six unique review candidates with `truncated=true`; every returned path edge occurred in the stored graph. |
+| `git diff --check` | Passed. |
+
+The configured hosted provider test used the real route with a synthetic
+`PROJECT`, `FUNCTION` seed, `FUNCTION` caller and `TEST_CASE`. The caller
+had a `CALLS` edge to the seed and the seed a `TESTED_BY` edge to the test.
+The request asked which tests and calling functions should be reviewed.
+The test used a temporary local graph and a 30-second test timeout.
+The larger repository acceptance used the checked-in commit, not the working
+tree, and verified static evidence rather than elapsed-time or scalability claims.
+
+### Remaining limitations and owner checks
+
+- Draft preview incrementally parses edited Python files; publication uses
+  a full static reparse to preserve cross-file dependency correctness.
+  Incremental parser optimization and in-place graph mutation remain future
+  engineering work. The supported revision workflow creates immutable
+  snapshots. Older imports without complete retained parser inputs require
+  reimport before publishing a draft revision.
+- JS/TS symbol-level backend fingerprints remain partial; edited moves and
+  renames without comparable evidence need manual review. Unsupported
+  artifacts and legacy graph-only nodes report unavailable/not evaluated.
+- Runtime execution, test coverage and actual probability of breakage are
+  outside static analysis. Private GitHub token verification, native desktop
+  dialog interaction and owner acceptance remain pending. Local model use remains the owner's
+  deferred exception. Hosted-provider verification passed with synthetic
+  graph evidence; repository-specific hosted impact answers were NOT_RUN.

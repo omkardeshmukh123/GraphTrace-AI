@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from hashlib import sha256
 from io import BytesIO
 import sqlite3
+import struct
 from threading import Lock
 from uuid import uuid4
 
@@ -12,6 +13,8 @@ from fastapi import UploadFile
 
 from backend.app.analysis import analyze
 from backend.app.errors import AppError
+from backend.app.git_repository import ensure_git_new, prepare_git_import, git_source_archive_path
+from backend.app.models import GitRevision
 
 
 class AnalysisJobs:
@@ -36,11 +39,12 @@ class AnalysisJobs:
               id TEXT PRIMARY KEY, request_key TEXT UNIQUE, fingerprint TEXT, project TEXT,
               state TEXT, stage TEXT, error TEXT, repository BLOB, requirements BLOB, mappings BLOB,
               requirements_name TEXT, mappings_name TEXT)""")
-            for row in db.execute("SELECT id, project FROM jobs WHERE stage='publishing' AND state='running'").fetchall():
+            for row in db.execute("SELECT id, project, fingerprint FROM jobs WHERE stage='publishing' AND state='running'").fetchall():
                 try:
                     self.store.get(row["project"])
                 except AppError as error:
                     if error.code == "project_not_found":
+                        git_source_archive_path(self.settings, row["project"]).unlink(missing_ok=True)
                         continue
                     raise
                 db.execute("UPDATE jobs SET state='completed', stage='completed' WHERE id=?", (row["id"],))
@@ -53,7 +57,14 @@ class AnalysisJobs:
     def __exit__(self, *_):
         self._workers.shutdown()
 
-    def start(self, key, repository, requirements, mappings):
+    def start_git(self, key, repo, commit, baseline, requirements, mappings):
+        repository, revision, project_id = prepare_git_import(repo, commit, baseline, requirements, mappings, self.settings)
+        try:
+            return self.start(key, repository, requirements, mappings, git_revision=revision, project_id=project_id)
+        finally:
+            repository.file.close()
+
+    def start(self, key, repository, requirements, mappings, *, git_revision=None, project_id=None):
         if not (repository.filename or "").lower().endswith(".zip"):
             raise AppError(422, "invalid_file_type", "Repository must be a .zip file.")
         names = [upload.filename if upload else None for upload in (requirements, mappings)]
@@ -70,6 +81,12 @@ class AnalysisJobs:
                                    config.max_files, config.max_extracted_bytes, names,
                                    [sha256(value).hexdigest() if value is not None else None
                                     for value in payloads])).encode()).hexdigest()
+        if git_revision is not None:
+            # Store immutable Git inputs in the existing job payload. The job
+            # type is explicit in its fingerprint, so ZIP jobs remain compatible.
+            metadata = git_revision.model_dump_json().encode("utf-8")
+            payloads[0] = struct.pack(">I", len(metadata)) + metadata + payloads[0]
+            fingerprint = "git:" + project_id
         with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute("SELECT * FROM jobs WHERE request_key=?", (key,)).fetchone()
@@ -82,14 +99,17 @@ class AnalysisJobs:
                 "ORDER BY (state='completed') DESC LIMIT 1", (fingerprint,),
             ).fetchone()
             if duplicate:
-                message = ("This ZIP and its sidecars have already been imported."
-                           if duplicate["state"] == "completed"
-                           else "Analysis of this ZIP and its sidecars is already in progress.")
+                if duplicate["state"] == "completed":
+                    message = "This Git snapshot has already been imported." if git_revision else "This ZIP and its sidecars have already been imported."
+                else:
+                    message = "Analysis of this Git snapshot is already in progress." if git_revision else "Analysis of this ZIP and its sidecars is already in progress."
                 raise AppError(409, "duplicate_repository", message)
+            if git_revision is not None:
+                ensure_git_new(self.store, project_id)
             active = db.execute("SELECT count(*) FROM jobs WHERE repository IS NOT NULL").fetchone()[0]
             if active >= config.analysis_workers + config.analysis_queue_size:
                 raise AppError(503, "analysis_queue_full", "The analysis queue is full. Retry shortly.")
-            job_id, project = uuid4().hex, uuid4().hex
+            job_id, project = uuid4().hex, project_id or uuid4().hex
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, 'queued', 'queued', NULL, ?, ?, ?, ?, ?)",
                        (job_id, key, fingerprint, project, *payloads, *names))
         self._workers.submit(self._run, job_id)
@@ -140,7 +160,6 @@ class AnalysisJobs:
                 db.execute("UPDATE jobs SET state='running', stage=? WHERE id=?", (value, job_id))
 
         def publish(graph):
-            stage("publishing")
             with self._lock:
                 self.store.save(graph)
                 with self._db() as db:
@@ -151,12 +170,18 @@ class AnalysisJobs:
             with self._db() as db:
                 row = self._get(db, job_id)
             check_cancel()
-            inputs = [UploadFile(BytesIO(row[key]), filename=name) if row[key] is not None else None
-                      for key, name in (("repository", "repository.zip"),
-                                        ("requirements", row["requirements_name"]),
-                                        ("mappings", row["mappings_name"]))]
+            git_revision = None
+            repository = row["repository"]
+            if row["fingerprint"].startswith("git:"):
+                length = struct.unpack(">I", repository[:4])[0]
+                git_revision = GitRevision.model_validate_json(repository[4:4 + length])
+                repository = repository[4 + length:]
+            inputs = [UploadFile(BytesIO(repository), filename="repository.zip"), *[
+                UploadFile(BytesIO(row[key]), filename=row[name]) if row[key] is not None else None
+                for key, name in (("requirements", "requirements_name"), ("mappings", "mappings_name"))
+            ]]
             analyze(*inputs, self.settings, self.store, project_id=row["project"], stage=stage,
-                    check_cancel=check_cancel, publish=publish)
+                    check_cancel=check_cancel, publish=publish, git_revision=git_revision)
             state, error = "completed", None
         except AppError as exc:
             state, error = "failed", exc.code

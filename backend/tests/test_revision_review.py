@@ -80,6 +80,20 @@ def test_revision_links_and_impact_from_parsed_snapshots(tmp_path, request, stor
         assert client.get(root + "/links", params={"baseline_id": new}).status_code == 422
         assert client.get(f"/projects/{old}/backup").json() == old_backup
         assert client.get(f"/projects/{new}/backup").json() == new_backup
+        stale = by_edge["login:TESTED_BY:test_lost"]
+        decision = {"baseline_id": old, "review_id": stale["review_id"], "decision": "acknowledge_removed",
+                    "note": "Reviewed the changed test reference.", "version": 0}
+        saved = client.post(root + "/links/review", json=decision)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["version"] == 1
+        assert client.post(root + "/links/review", json=decision).status_code == 409
+        reviewed = client.get(root + "/links", params={"baseline_id": old, "status": "stale_candidate"}).json()
+        matched = next(item for item in reviewed["items"] if item["review_id"] == stale["review_id"])
+        assert matched["decision"]["decision"] == "acknowledge_removed"
+        assert matched["status"] == "stale_candidate" and matched["after"] is None
+        assert client.post(root + "/links/review", json={**decision, "version": 1, "decision": "verify_current"}).status_code == 422
+        assert client.get(f"/projects/{old}/backup").json() == old_backup
+        assert client.get(f"/projects/{new}/backup").json() == new_backup
 
 
 def test_link_direction_ambiguity_and_legacy_evidence(tmp_path):

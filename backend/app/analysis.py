@@ -11,10 +11,12 @@ from backend.app.config import Settings
 from backend.app.errors import AppError
 from backend.app.graph.store import GraphStore, summarize
 from backend.app.graph.project_evidence import retain_excerpts
+from backend.app.graph.revisions import fingerprint, identity
 from backend.app.models import ArtifactGraph, CODE_TYPES, ManualMapping, Relationship, GitRevision
 from backend.app.parser_worker import run_parser
 from backend.app.plugins import load_plugin
 from backend.app.uploads import extract_repository, read_sidecar
+from backend.app.source_retention import publish_with_source
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +49,7 @@ def apply_mappings(graph: ArtifactGraph, mappings: list[ManualMapping]) -> Artif
 
 def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: UploadFile | None,
             settings: Settings, store: GraphStore, *, project_id=None, stage=None, check_cancel=None,
-            publish=None, git_revision: GitRevision | None = None):
+            publish=None, git_revision: GitRevision | None = None, revision_baseline: ArtifactGraph | None = None):
     def report(value):
         if stage:
             stage(value)
@@ -80,6 +82,8 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
             raise AppError(502, "parser_failed", "Parser failed or returned an invalid artifact graph. Check backend logs.") from exc
         report("mapping")
         graph = apply_mappings(graph, manual_mappings)
+        if revision_baseline:
+            graph = carry_unchanged_mappings(revision_baseline, graph)
         graph = retain_excerpts(graph, root)
         status_by_file = defaultdict(set)
         for node in graph.nodes:
@@ -107,11 +111,16 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
         if git_revision:
             diagnostics["exclusions"] = dict(Counter(diagnostics["exclusions"]) + Counter(git_revision.exclusions))
         metadata = {"source": "repository", "analysis": diagnostics}
+        baseline_root = None
+        if revision_baseline:
+            metadata.update(source="draft", revision_baseline_id=revision_baseline.project_id)
+            baseline_root = next(node for node in revision_baseline.nodes if node.id == revision_baseline.project_id)
         if git_revision:
             metadata.update(source="git", git_revision=git_revision.model_dump(mode="json"))
         updated_nodes = [
             node.model_copy(update={"properties": {**node.properties, **metadata},
-                                    **({"name": f"{git_revision.repository_name} · {git_revision.commit[:8]}"} if git_revision else {})})
+                                    **({"name": f"{git_revision.repository_name} · {git_revision.commit[:8]}"} if git_revision else
+                                       {"name": (baseline_root.name + " · Draft")[:500]} if baseline_root else {})})
             if node.id == project_id else node
             for node in graph.nodes
         ]
@@ -121,9 +130,31 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
             nodes=updated_nodes,
             relationships=graph.relationships,
         )
-        if publish:
-            publish(graph)
-        else:
-            report("publishing")
-            store.save(graph)
+        publish_with_source(settings, store, graph, root, requirements_text, publish, check_cancel, report)
     return summarize(graph)
+
+
+def carry_unchanged_mappings(baseline: ArtifactGraph, current: ArtifactGraph) -> ArtifactGraph:
+    previous = {node.id: node for node in baseline.nodes}
+    by_identity = defaultdict(list)
+    for node in current.nodes:
+        key = identity(node, {})
+        if key and fingerprint(node):
+            by_identity[key].append(node)
+    edges = list(current.relationships)
+    seen = {(edge.source, edge.type, edge.target) for edge in edges}
+    for edge in baseline.relationships:
+        if edge.type != "IMPLEMENTED_BY" or edge.properties.get("provenance") != "manual":
+            continue
+        matched = []
+        for old in (previous[edge.source], previous[edge.target]):
+            candidates = by_identity.get(identity(old, {}), [])
+            if len(candidates) == 1 and fingerprint(old) == fingerprint(candidates[0]):
+                matched.append(candidates[0])
+        if len(matched) == 2:
+            key = (matched[0].id, "IMPLEMENTED_BY", matched[1].id)
+            if key not in seen:
+                edges.append(Relationship(source=key[0], type=key[1], target=key[2],
+                                          properties={"provenance": "manual", "revision_baseline": baseline.project_id}))
+                seen.add(key)
+    return ArtifactGraph(project_id=current.project_id, nodes=current.nodes, relationships=edges)

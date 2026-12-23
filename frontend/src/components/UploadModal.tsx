@@ -185,13 +185,16 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
         if (gitBaseline) fd.append('baseline_commit', gitBaseline);
         if (reqFile) fd.append('requirements', reqFile);
         if (mappingsFile) fd.append('mappings', mappingsFile);
-        const project = await api.analyzeGit(fd, gitHubMode);
+        if (!uploadKey.current) uploadKey.current = crypto.randomUUID();
+        const job = await api.startAnalysis(fd, uploadKey.current, gitHubMode ? 'github' : 'git');
+        sessionStorage.setItem('graphtrace.analysisJob', job.id);
+        setJobId(job.id);
+        setJobStage(job.stage);
         setGitHistory(null);
         setGitCommit('');
         setGitBaseline('');
         setReqFile(null);
         setMappingsFile(null);
-        onSuccess(project);
       } else {
         if (!jsonText.trim()) {
           setError('Please paste a valid ArtifactGraph JSON.');
@@ -211,6 +214,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
   }
 
   async function inspectGit(ref = gitRef, path = gitPath, refresh = true) {
+    uploadKey.current = '';
     setError('');
     setGitHistory(null);
     setReqFile(null);
@@ -241,6 +245,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
   }
 
   function refreshGitRepositories() {
+    uploadKey.current = '';
     setGitHistory(null);
     setGitRefs([]);
     setGitCommit('');
@@ -278,6 +283,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
 
   function selectTab(next: Tab) {
     if (next !== tab) {
+      uploadKey.current = '';
       setReqFile(null);
       setMappingsFile(null);
       setError('');
@@ -505,6 +511,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
                 <label htmlFor="github-repository-url">GitHub repository URL</label>
                 <input id="github-repository-url" type="url" value={gitHubUrl} disabled={loading}
                   placeholder="https://github.com/owner/repository" onChange={event => {
+                    uploadKey.current = '';
                     setGitHubUrl(event.target.value);
                     setGitRef('HEAD');
                     setGitRefs([]);
@@ -534,6 +541,7 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               <select id="git-repository-picker" value={gitPath} disabled={loading || gitDiscoveryLoading || !repositoryOptions.length}
                 style={{ width: '100%', minWidth: 0 }}
                 onChange={event => {
+                  uploadKey.current = '';
                   setGitPath(event.target.value);
                   setGitRef('HEAD');
                   setGitRefs([]);
@@ -571,23 +579,24 @@ export default function UploadModal({ open, onClose, onSuccess }: Props) {
               {gitHistory && <>
                 <label htmlFor="git-commit">Commit to import</label>
                 <select id="git-commit" disabled={loading} value={gitCommit} onChange={event => {
+                  uploadKey.current = '';
                   setGitCommit(event.target.value);
                   if (event.target.value === gitBaseline) setGitBaseline('');
                 }}>
                   {gitHistory.commits.map(commit => <option key={commit.commit} value={commit.commit}>{commit.commit.slice(0, 8)} · {commit.subject}</option>)}
                 </select>
                 <label htmlFor="git-baseline">Baseline commit for Git change evidence (optional)</label>
-                <select id="git-baseline" disabled={loading} value={gitBaseline} onChange={event => setGitBaseline(event.target.value)}>
+                <select id="git-baseline" disabled={loading} value={gitBaseline} onChange={event => { uploadKey.current = ''; setGitBaseline(event.target.value); }}>
                   <option value="">No baseline</option>
                   {gitKnownBaselines.filter(commit => commit.commit !== gitCommit).map(commit =>
                     <option key={commit.commit} value={commit.commit}>{commit.commit.slice(0, 8)} · {commit.subject}</option>)}
                 </select>
                 <label htmlFor="git-requirements">Requirements (optional Markdown)</label>
                 <input id="git-requirements" type="file" accept=".md,.markdown" disabled={loading}
-                  onChange={event => setReqFile(event.target.files?.[0] ?? null)} />
+                  onChange={event => { uploadKey.current = ''; setReqFile(event.target.files?.[0] ?? null); }} />
                 <label htmlFor="git-mappings">Manual mappings (optional JSON)</label>
                 <input id="git-mappings" type="file" accept=".json" disabled={loading}
-                  onChange={event => setMappingsFile(event.target.files?.[0] ?? null)} />
+                  onChange={event => { uploadKey.current = ''; setMappingsFile(event.target.files?.[0] ?? null); }} />
               </>}
             </div>
           ) : (

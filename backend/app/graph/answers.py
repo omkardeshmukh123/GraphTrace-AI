@@ -119,6 +119,11 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
     instructions = INSTRUCTIONS
     context["entity"] = [{"id": entity.id, "name": entity.name, "type": entity.type,
                           "reference": entity.properties.get("reference")}]
+    if evidence.get("scope") == "impact":
+        context["entity"][0].update(assessment=evidence["assessment"], seeds=evidence["seeds"])
+        instructions += (" Explain only the supplied impact candidates and their directed evidence paths. "
+                         "The assessment is a deterministic static review priority, not a probability of runtime failure. "
+                         "When discussing tests, distinguish linked test candidates from execution or coverage.")
     if evidence.get("scope") == "project":
         instructions += OVERVIEW_INSTRUCTIONS
         context["entity"][0]["overview"] = evidence["overview"]

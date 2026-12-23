@@ -8,7 +8,7 @@ from backend.app.config import Settings
 from backend.app.errors import AppError
 from backend.app.main import create_app
 from backend.tests.test_api import phase4_neo4j_settings
-from backend.tests.test_git_integration import git
+from backend.tests.test_git_integration import git, completed_job
 from backend.tests.test_hardening import PARSER
 
 
@@ -44,6 +44,7 @@ def test_github_snapshot_import(tmp_path, monkeypatch, request, store):
             downloads.append(remote)
             subprocess.run(["git", "clone", "--no-checkout", "--no-local", str(repo), str(destination)],
                            check=True, capture_output=True)
+            git(destination, "remote", "set-url", "origin", remote + ".git")
 
         monkeypatch.setattr(github_repository, "clone_github", clone_fixture)
         assert client.post("/projects/git/github/analyze", data={"url": url, "commit": new}).status_code == 409
@@ -57,8 +58,8 @@ def test_github_snapshot_import(tmp_path, monkeypatch, request, store):
         first = client.post("/projects/git/github/analyze", data={"url": url, "commit": old})
         assert first.status_code == 201, first.text
         cleanup.callback(client.delete, f"/projects/{first.json()['id']}")
-        second = client.post("/projects/git/github/analyze", data={"url": url, "commit": new, "baseline_commit": old})
-        assert second.status_code == 201, second.text
+        second = completed_job(client, "/analysis-jobs/github", {"url": url, "commit": new, "baseline_commit": old}, "github-current")
+        assert second.status_code == 200, second.text
         cleanup.callback(client.delete, f"/projects/{second.json()['id']}")
         new_id, old_id = second.json()["id"], first.json()["id"]
         revision = second.json()["git_revision"]
@@ -81,3 +82,61 @@ def test_github_snapshot_import(tmp_path, monkeypatch, request, store):
         from backend.app.git_repository import git_source_archive_path
         git_source_archive_path(settings, new_id).unlink()
         assert client.get(f"/projects/{new_id}/git/file", params={"path": "app.py"}).json() == source
+
+        graph_urls = [f"/projects/{id}/graph" for id in (old_id, new_id)]
+        source_urls = [f"/projects/{id}/git/file" for id in (old_id, new_id)]
+        graphs = [client.get(path).json() for path in graph_urls]
+        sources = [client.get(path, params={"path": "app.py"}).json() for path in source_urls]
+        cache = client.get("/git/github/cache")
+        assert cache.status_code == 200, cache.text
+        usage = cache.json()
+        [entry] = usage["repositories"]
+        assert entry["repository_url"] == url and entry["id"] == revision["repository_key"]
+        assert entry["size_bytes"] > 0 and usage["total_bytes"] == entry["size_bytes"]
+        assert client.delete(f"/git/github/cache/{entry['id']}").status_code == 200
+        assert client.get("/git/github/cache").json()["total_bytes"] == 0
+        assert client.get("/git/github/cache").json()["repositories"] == []
+        assert client.post("/projects/git/github/analyze", data={"url": url, "commit": new}).status_code == 409
+        assert [client.get(path).json() for path in graph_urls] == graphs
+        assert [client.get(path, params={"path": "app.py"}).json() for path in source_urls] == sources
+        assert client.get(f"/projects/{new_id}/revisions/compare", params={"baseline_id": old_id}).json() == comparison
+        assert all(git_source_archive_path(settings, id).is_file() for id in (old_id, new_id))
+        assert downloads == [url]
+
+
+def test_github_cache_total_limit(tmp_path, monkeypatch):
+    from backend.app import github_repository
+
+    repo = tmp_path / "fixture"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "test@example.invalid")
+    git(repo, "config", "user.name", "GraphTrace test")
+    (repo / "app.py").write_text("def hello(): return 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "first")
+
+    def clone_fixture(remote, destination, settings):
+        subprocess.run(["git", "clone", "--no-checkout", "--no-local", str(repo), str(destination)],
+                       check=True, capture_output=True)
+        git(destination, "remote", "set-url", "origin", remote + ".git")
+
+    monkeypatch.setattr(github_repository, "clone_github", clone_fixture)
+    settings = Settings(_env_file=None, data_dir=tmp_path / "store", parser=PARSER)
+    first_url = "https://github.com/example/first"
+    second_url = "https://github.com/example/other"
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/git/github/cache").json()["repositories"] == []
+        assert client.post("/git/github/inspect", json={"url": first_url}).status_code == 200
+        usage = client.get("/git/github/cache").json()
+        settings.github_cache_max_bytes = usage["total_bytes"] * 3 // 2
+        # Replacing an existing repository accounts for its net retained size.
+        assert client.post("/git/github/inspect", json={"url": first_url}).status_code == 200
+        retained = client.get("/git/github/cache").json()
+        assert client.post("/git/github/inspect", json={"url": second_url}).status_code == 413
+        assert client.get("/git/github/cache").json() == retained
+        [entry] = retained["repositories"]
+        assert client.delete("/git/github/cache/not-a-cache-id").status_code == 422
+        assert client.delete(f"/git/github/cache/{entry['id']}").status_code == 200
+        assert client.post("/git/github/inspect", json={"url": second_url}).status_code == 200
+        assert client.get("/git/github/cache").json()["repositories"][0]["repository_url"] == second_url

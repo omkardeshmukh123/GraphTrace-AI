@@ -3,12 +3,11 @@
 import hashlib
 import os
 import re
-import shutil
 import subprocess
 from collections import Counter, deque
 from io import BytesIO
 from pathlib import Path
-from tempfile import TemporaryFile, NamedTemporaryFile
+from tempfile import TemporaryFile
 from threading import Lock
 from uuid import NAMESPACE_URL, uuid5
 from zipfile import ZIP_DEFLATED, ZipFile, BadZipFile
@@ -20,34 +19,12 @@ from backend.app.analysis import analyze
 from backend.app.config import Settings
 from backend.app.errors import AppError
 from backend.app.models import GitFileChange, GitRevision
+from backend.app.source_retention import GIT_SOURCE_LOCK, git_source_archive_path, retain_git_archive, ensure_new_snapshot
 from backend.app.uploads import exclusion_reason, read_sidecar
 
 
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 FOLDER_PICKER_LOCK = Lock()
-GIT_SOURCE_LOCK = Lock()
-
-
-def git_source_archive_path(settings: Settings, project_id: str) -> Path:
-    digest = hashlib.sha256(project_id.encode("utf-8")).hexdigest()
-    return settings.data_dir.resolve() / "git-sources" / (digest + ".zip")
-
-
-def retain_git_archive(settings, project_id, archive):
-    target = git_source_archive_path(settings, project_id)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as file:
-            temporary = Path(file.name)
-            archive.seek(0)
-            shutil.copyfileobj(archive, file)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def _expected_file_hash(graph, path):
@@ -80,7 +57,7 @@ def _read_snapshot_file(archive, path, expected, settings):
         return None
 
 
-def read_git_file(store, settings, project_id, path):
+def read_git_file(store, settings, project_id, path, *, require_git=True):
     def unavailable(reason):
         return {"status": "unavailable", "reason": reason}
 
@@ -94,12 +71,16 @@ def read_git_file(store, settings, project_id, path):
         try:
             revision = GitRevision.model_validate(root.properties.get("git_revision"))
         except ValidationError:
-            return unavailable("This project has no Git revision metadata.")
+            if require_git:
+                return unavailable("This project has no Git revision metadata.")
+            revision = None
         expected = _expected_file_hash(graph, path)
         if expected is None:
             return unavailable("The snapshot has no complete file fingerprint for this path.")
         target = git_source_archive_path(settings, project_id)
         text = _read_snapshot_file(target, path, expected, settings)
+        if text is None and revision is None:
+            return unavailable("This snapshot has no retained complete source for the file.")
         if text is None:
             # Recover pre-retention Git imports only from the same admitted
             # repository and immutable commit, never the current worktree.
@@ -132,7 +113,7 @@ def read_git_file(store, settings, project_id, path):
                 archive.file.close()
         if text is None:
             return unavailable("The committed file is binary, excluded, oversized or does not match the snapshot fingerprint.")
-        return {"status": "available", "path": path, "text": text, "commit": revision.commit,
+        return {"status": "available", "path": path, "text": text, "commit": revision.commit if revision else None,
                 "content_sha256": expected}
 
 
@@ -404,7 +385,7 @@ def analyze_git(path, commit, baseline_commit, requirements, mappings, settings,
     return analyze_git_repository(repo, commit, baseline_commit, requirements, mappings, settings, store)
 
 
-def analyze_git_repository(repo, commit, baseline_commit, requirements, mappings, settings, store):
+def prepare_git_import(repo, commit, baseline_commit, requirements, mappings, settings):
     if not OID.fullmatch(commit) or (baseline_commit and not OID.fullmatch(baseline_commit)):
         raise AppError(422, "git_commit_invalid", "Import requires the exact full commit hashes selected from Git.")
     repository, revision = repo.snapshot(commit, baseline_commit)
@@ -417,30 +398,21 @@ def analyze_git_repository(repo, commit, baseline_commit, requirements, mappings
         identity = repr((revision.repository_key, revision.commit, revision.baseline_commit, sidecars,
                          settings.parser, settings.archive_excludes, settings.max_parse_file_bytes))
         project_id = uuid5(NAMESPACE_URL, identity).hex
-        try:
-            store.get(project_id)
-        except AppError as error:
-            if error.code != "project_not_found":
-                raise
-        else:
-            raise AppError(409, "project_exists", "This Git snapshot and its inputs have already been imported.")
-        def publish(graph):
-            with GIT_SOURCE_LOCK:
-                try:
-                    store.get(project_id)
-                except AppError as error:
-                    if error.code != "project_not_found":
-                        raise
-                else:
-                    raise AppError(409, "project_exists", "This Git snapshot and its inputs have already been imported.")
-                retain_git_archive(settings, project_id, repository.file)
-                try:
-                    store.save(graph)
-                except Exception:
-                    git_source_archive_path(settings, project_id).unlink(missing_ok=True)
-                    raise
+        return repository, revision, project_id
+    except Exception:
+        repository.file.close()
+        raise
 
+
+def ensure_git_new(store, project_id):
+    ensure_new_snapshot(store, project_id)
+
+
+def analyze_git_repository(repo, commit, baseline_commit, requirements, mappings, settings, store):
+    repository, revision, project_id = prepare_git_import(repo, commit, baseline_commit, requirements, mappings, settings)
+    try:
+        ensure_git_new(store, project_id)
         return analyze(repository, requirements, mappings, settings, store,
-                       project_id=project_id, git_revision=revision, publish=publish)
+                       project_id=project_id, git_revision=revision)
     finally:
         repository.file.close()

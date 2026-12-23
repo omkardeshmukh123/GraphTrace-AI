@@ -19,9 +19,9 @@ def fingerprint(kind: str, value: bytes | str) -> dict[str, str]:
     return {"kind": kind, "digest": sha256(content).hexdigest()}
 
 
-def definition_fingerprints(content: bytes) -> dict[tuple[int, str], dict[str, str]]:
+def definition_fingerprints(content: bytes, tree=None) -> dict[tuple[int, str], dict[str, str]]:
     try:
-        tree = ast.parse(content, type_comments=True)
+        tree = tree if tree is not None else ast.parse(content, type_comments=True)
         records = {}
         for definition in ast.walk(tree):
             if not isinstance(definition, DEFINITIONS):
@@ -62,12 +62,21 @@ def retain_revision_fingerprints(nodes: list[Node], root: Path) -> None:
         except OSError:
             continue
         file_record = fingerprint("file_bytes_v1", content)
-        definitions = definition_fingerprints(content) if Path(path).suffix.lower() == ".py" and any(
-            node.type in SYMBOL_TYPES for node in entities) else {}
+        definitions = {}
+        extraction = "partial"
+        if Path(path).suffix.lower() == ".py":
+            try:
+                tree = ast.parse(content, type_comments=True)
+                definitions = definition_fingerprints(content, tree)
+                extraction = "parsed"
+            except (SyntaxError, ValueError, UnicodeError, RecursionError):
+                extraction = "parse_error"
         for node in entities:
             props = node.properties
             if node.type in FILE_TYPES:
                 props["revision_fingerprint"] = file_record
+                if node.type in {"FILE", "TEST_FILE"}:
+                    props["symbol_extraction"] = extraction
             elif isinstance(props.get("line_start"), int):
                 record = definitions.get((props["line_start"], node.name.rsplit(".", 1)[-1]))
                 if record:

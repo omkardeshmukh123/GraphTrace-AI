@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     git_repository_roots: list[Path] = Field(default_factory=list)
     git_timeout_seconds: float = Field(default=30, gt=0)
     github_token: SecretStr = SecretStr("")
+    github_cache_max_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
     max_parse_file_bytes: int = Field(default=4 * 1024 * 1024, gt=0)
     parser_timeout_seconds: float = Field(default=60, gt=0)
     analysis_workers: int = Field(default=1, ge=1)

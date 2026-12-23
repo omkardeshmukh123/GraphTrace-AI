@@ -51,6 +51,11 @@ def test_impact_reverse_dependency_paths_and_terminal_evidence(impact_client):
     }
     assert items["test"]["status"] == "candidate"
     assert not result["truncated"]
+    assessment = result["assessment"]
+    assert assessment["score"] == 11
+    assert assessment["level"] == "high"
+    assert assessment["counts"] == {"direct": 2, "indirect": 1, "tests": 1, "requirements": 1, "documentation": 1}
+    assert "runtime" in assessment["limitations"].lower()
 
 
 def test_requirement_scope_bounds_and_missing_node(impact_client):
@@ -61,6 +66,9 @@ def test_requirement_scope_bounds_and_missing_node(impact_client):
     assert items["changed"]["path"][0]["relationship"]["type"] == "IMPLEMENTED_BY"
     limited = impact_client.get("/projects/impact/impact/changed?max_depth=1&limit=2").json()
     assert len(limited["items"]) == 2 and limited["truncated"]
+    assert limited["assessment"]["level"] == "incomplete"
+    isolated = impact_client.get("/projects/impact/impact/dependency?max_depth=1&limit=200").json()
+    assert isolated["assessment"]["score"] == 3
     assert impact_client.get("/projects/impact/impact/missing").status_code == 404
     assert impact_client.get("/projects/missing/impact/changed").status_code == 404
     assert impact_client.get("/projects/impact/impact/changed?max_depth=0").status_code == 422
@@ -90,3 +98,24 @@ def test_owned_scope_still_expands_if_dependency_path_reaches_owner_first():
     method = next(item for item in result.items if item.node.id == "method")
     assert [step.relationship.type for step in method.path] == ["CONTAINS", "CONTAINS"]
     assert len(result.items) == 2
+
+
+def test_impact_ai_explanation_uses_only_report_paths(impact_client, monkeypatch):
+    import json
+
+    def generate(_settings, _runtime, evidence, _question, instructions):
+        context = json.loads(evidence)["evidence"]
+        assert context["entity"][0]["assessment"]["score"] >= 1
+        assert "runtime" in instructions
+        allowed = {row["id"] for group in context.values() for row in group}
+        assert "caller" in allowed and "unrelated" not in allowed and "other_test" not in allowed
+        return json.dumps({"claims": [{"text": "Caller requires review.", "citations": ["caller"]}]}), None
+
+    monkeypatch.setattr("backend.app.graph.answers._generate", generate)
+    result = impact_client.post("/projects/impact/impact/changed/explain?max_depth=3", json={"question": "What might be affected?"})
+    assert result.status_code == 200, result.text
+    assert result.json()["answer"]["status"] == "generated"
+    monkeypatch.setattr("backend.app.graph.answers._generate", lambda *args: (
+        json.dumps({"claims": [{"text": "Unrelated claim.", "citations": ["unrelated"]}]}), None))
+    rejected = impact_client.post("/projects/impact/impact/changed/explain?max_depth=3", json={"question": "What might be affected?"})
+    assert rejected.json()["answer"]["status"] == "invalid_citations"

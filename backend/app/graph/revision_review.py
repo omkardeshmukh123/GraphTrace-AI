@@ -1,11 +1,14 @@
 """Read-only relationship and impact review between two stored snapshots."""
 
 from collections import Counter
+from hashlib import sha256
+import json
 from typing import Literal
 
 from backend.app.errors import AppError
 from backend.app.graph.change_impact import ImpactView, potential_impact
 from backend.app.graph.revisions import RevisionEntity, RevisionItem, revision_items, summarize
+from backend.app.graph.review_decisions import ReviewRecord, ReviewRequest, write_decision
 from backend.app.models import DEPENDENCY_TYPES, ArtifactGraph, Contract, Relationship
 
 
@@ -23,10 +26,12 @@ class SnapshotRelationship(Contract):
 
 
 class LinkReviewItem(Contract):
+    review_id: str
     status: LinkStatus
     reason: str
     before: SnapshotRelationship | None = None
     after: SnapshotRelationship | None = None
+    decision: ReviewRecord | None = None
 
 
 class LinkReviewView(Contract):
@@ -84,8 +89,7 @@ def classify_link(endpoints: tuple[RevisionItem | None, RevisionItem | None],
     return "added", "The directed relationship is present only in the current extracted graph."
 
 
-def review_links(baseline: ArtifactGraph, current: ArtifactGraph, status: LinkStatus | None,
-                 offset: int, limit: int) -> LinkReviewView:
+def _link_items(baseline: ArtifactGraph, current: ArtifactGraph):
     revisions = revision_items(baseline, current)
     old_matches = {item.before.id: item for item in revisions if item.before}
     new_matches = {item.after.id: item for item in revisions if item.after}
@@ -103,7 +107,17 @@ def review_links(baseline: ArtifactGraph, current: ArtifactGraph, status: LinkSt
 
     def record(endpoints, before, after):
         state, reason = classify_link(endpoints, before, after)
-        items.append(LinkReviewItem(status=state, reason=reason,
+        evidence = []
+        for edge, nodes in ((before, old_nodes), (after, new_nodes)):
+            if edge:
+                evidence.append([edge.model_dump(mode="json"), *[
+                    nodes[id].model_dump(mode="json") for id in (edge.source, edge.target)
+                ]])
+            else:
+                evidence.append(None)
+        review_id = sha256(json.dumps([baseline.project_id, current.project_id, state, evidence], sort_keys=True,
+                                      ensure_ascii=False).encode("utf-8")).hexdigest()
+        items.append(LinkReviewItem(review_id=review_id, status=state, reason=reason,
                                     before=snapshot_edge(before, old_nodes), after=snapshot_edge(after, new_nodes)))
 
     for edge in baseline.relationships:
@@ -120,6 +134,25 @@ def review_links(baseline: ArtifactGraph, current: ArtifactGraph, status: LinkSt
     for key, edge in new_edges.items():
         if key not in matched_edges:
             record((new_matches.get(edge.source), new_matches.get(edge.target)), None, edge)
+    return items
+
+
+def resolve_link(baseline, current, settings, review: ReviewRequest):
+    item = next((item for item in _link_items(baseline, current) if item.review_id == review.review_id), None)
+    if item is None:
+        raise AppError(404, "revision_link_not_found", "The selected relationship evidence changed or is unavailable.")
+    if ((review.decision == "acknowledge_removed" and item.status != "stale_candidate") or
+            (review.decision == "verify_current" and (item.after is None or item.status in {"ambiguous", "not_evaluated"}))):
+        raise AppError(422, "revision_review_invalid", "This decision requires matching relationship evidence in the selected snapshot.")
+    return write_decision(settings, current.project_id, review)
+
+
+def review_links(baseline: ArtifactGraph, current: ArtifactGraph, status: LinkStatus | None,
+                 offset: int, limit: int, decisions=None) -> LinkReviewView:
+    items = _link_items(baseline, current)
+    if decisions:
+        for item in items:
+            item.decision = decisions.get(item.review_id)
 
     counts = Counter(item.status for item in items)
     selected = [item for item in items if item.status == status] if status else [

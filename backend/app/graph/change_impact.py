@@ -29,6 +29,14 @@ class ImpactItem(Contract):
     status: Status
 
 
+class ImpactAssessment(Contract):
+    score: int
+    level: Literal["low", "moderate", "high", "incomplete", "not_evaluated"]
+    counts: dict[str, int]
+    reasons: list[str]
+    limitations: str
+
+
 class ImpactView(Contract):
     project_id: str
     seed: Node
@@ -36,6 +44,30 @@ class ImpactView(Contract):
     limit: int
     truncated: bool
     items: list[ImpactItem]
+    assessment: ImpactAssessment
+
+
+def assess_impact(items: list[ImpactItem], truncated: bool) -> ImpactAssessment:
+    counts = {
+        "direct": sum(item.category == "dependent" and item.depth == 1 for item in items),
+        "indirect": sum(item.category == "dependent" and item.depth > 1 for item in items),
+        "tests": sum(item.category == "test" for item in items),
+        "requirements": sum(item.category == "requirement" for item in items),
+        "documentation": sum(item.category == "documentation" for item in items),
+    }
+    # Review priority rubric: direct dependencies and requirements warrant
+    # extra attention. The score is a weighted count, not a probability.
+    score = 3 * counts["direct"] + counts["indirect"] + counts["tests"] + 2 * counts["requirements"] + counts["documentation"]
+    level = ("incomplete" if truncated else "not_evaluated" if not items else
+             "high" if score >= 10 else "moderate" if score >= 4 else "low")
+    reasons = [f"{counts['direct']} direct and {counts['indirect']} indirect dependent candidates.",
+               f"{counts['requirements']} linked requirements, {counts['tests']} linked tests and {counts['documentation']} documentation candidates."]
+    if not counts["tests"]:
+        reasons.append("No linked tests were found within the selected bounds.")
+    if truncated:
+        reasons.append("The traversal was bounded; the score is a lower bound for the selected graph review.")
+    return ImpactAssessment(score=score, level=level, counts=counts, reasons=reasons,
+                            limitations="Static graph review priority only; runtime behavior, test coverage and probability of failure are not evaluated.")
 
 
 def edge_status(edge: Relationship) -> Status:
@@ -50,8 +82,8 @@ def edge_status(edge: Relationship) -> Status:
     return "candidate"
 
 
-def potential_impact(graph: ArtifactGraph, node_id: str, max_depth: int, limit: int) -> ImpactView:
-    seed = find_node(graph, node_id)
+def traverse_impact(graph: ArtifactGraph, seed_ids: list[str], max_depth: int, limit: int):
+    seeds = set(seed_ids)
     nodes = {node.id: node for node in graph.nodes}
     adjacent: dict[str, list[tuple[str, Relationship, Category]]] = {}
     owned: dict[str, list[tuple[str, Relationship, Category]]] = {}
@@ -68,7 +100,7 @@ def potential_impact(graph: ArtifactGraph, node_id: str, max_depth: int, limit: 
             add(owned, source.id, target.id, edge, "dependent")
         elif edge.type == "IMPLEMENTED_BY":
             add(adjacent, target.id, source.id, edge, "requirement")
-            if source.id == node_id:
+            if source.id in seeds:
                 add(owned, source.id, target.id, edge, "dependent")
         elif edge.type == "TESTED_BY" and target.type in TEST_TYPES:
             add(adjacent, source.id, target.id, edge, "test")
@@ -77,9 +109,9 @@ def potential_impact(graph: ArtifactGraph, node_id: str, max_depth: int, limit: 
 
     # Only explicitly selected ownership scopes expand downwards. A discovered
     # ancestor or dependent cannot fan out to its unrelated siblings.
-    pending = deque([(node_id, [], True)])
-    seen = {node_id}
-    owned_expanded = {node_id}
+    pending = deque((node_id, [], True) for node_id in seed_ids)
+    seen = set(seeds)
+    owned_expanded = set(seeds)
     items = []
     omitted = set()
     while pending:
@@ -108,5 +140,29 @@ def potential_impact(graph: ArtifactGraph, node_id: str, max_depth: int, limit: 
                 owned_expanded.add(target)
             if category == "dependent":
                 pending.append((target, steps, expand_target))
+    return items, bool(omitted - seen)
+
+
+def potential_impact(graph: ArtifactGraph, node_id: str, max_depth: int, limit: int) -> ImpactView:
+    seed = find_node(graph, node_id)
+    items, truncated = traverse_impact(graph, [node_id], max_depth, limit)
     return ImpactView(project_id=graph.project_id, seed=without_excerpt(seed), max_depth=max_depth,
-                      limit=limit, truncated=bool(omitted - seen), items=items)
+                      limit=limit, truncated=truncated, items=items, assessment=assess_impact(items, truncated))
+
+
+def impact_evidence(seeds, items, assessment):
+    """Only derived graph evidence is sent to the configured answer provider."""
+    if not seeds:
+        return {"status": "insufficient_evidence"}
+    evidence = {"status": "resolved", "scope": "impact", "entity": seeds[0],
+                "seeds": [{"id": seed.id, "name": seed.name} for seed in seeds],
+                "assessment": assessment.model_dump(mode="json"),
+                "implementations": [], "tests": [], "documents": []}
+    for item in items:
+        group = "tests" if item.category == "test" else "documents" if item.category == "documentation" else "implementations"
+        evidence[group].append({"id": item.node.id, "name": item.node.name, "type": item.node.type,
+                                "category": item.category, "depth": item.depth, "status": item.status,
+                                "path": [{"from": step.from_id, "to": step.to_id, "source": step.relationship.source,
+                                          "target": step.relationship.target, "type": step.relationship.type,
+                                          "status": step.status} for step in item.path]})
+    return evidence

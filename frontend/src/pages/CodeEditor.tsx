@@ -135,6 +135,7 @@ interface LoadedSource {
   excerptStart?: number;
   excerptNode?: string;
   gitCommit?: string;
+  retainedSnapshot?: boolean;
 }
 
 const LANGUAGES = [
@@ -332,11 +333,11 @@ export default function CodeEditor() {
         let loaded: LoadedSource | null = null;
         let gitReason = '';
 
-        if (gitSnapshot) {
+        if (!isDemoMode) {
           try {
-            const source = await api.gitFile(projectId, path);
+            const source = await (gitSnapshot ? api.gitFile(projectId, path) : api.retainedFile(projectId, path));
             if (source.status === 'available') {
-              loaded = { status: 'ready', text: source.text, isFixture: false, gitCommit: source.commit };
+              loaded = { status: 'ready', text: source.text, isFixture: false, gitCommit: source.commit ?? undefined, retainedSnapshot: true };
             } else {
               gitReason = source.reason;
             }
@@ -863,6 +864,8 @@ export default function CodeEditor() {
             <span className="ide-fixture-badge" title={currentSource.gitCommit}>
               Git commit {currentSource.gitCommit.slice(0, 8)}
             </span>
+          ) : currentSource?.retainedSnapshot ? (
+            <span className="ide-fixture-badge">Retained snapshot</span>
           ) : retainedSource && !currentSource?.isFixture ? (
             <span className="ide-fixture-badge" title={retainedSource.sourceLabel}>
               {retainedSource.sourceLabel}

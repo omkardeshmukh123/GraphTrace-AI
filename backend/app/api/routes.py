@@ -7,12 +7,14 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from backend.app.analysis import analyze
 from backend.app.graph import queries
-from backend.app.graph.change_impact import ImpactView, potential_impact
+from backend.app.graph.change_impact import ImpactView, potential_impact, impact_evidence
+from backend.app.graph.draft_impact import DraftImpactRequest, DraftExplainRequest, review_drafts, publish_draft_revision
 from backend.app.graph.revisions import RevisionStatus, RevisionView, compare_revisions
-from backend.app.graph.revision_review import LinkReviewView, LinkStatus, RevisionImpactView, review_links, revision_impact
+from backend.app.graph.revision_review import LinkReviewView, LinkStatus, RevisionImpactView, review_links, revision_impact, resolve_link
+from backend.app.graph.review_decisions import ReviewRequest, ReviewRecord, read_decisions, delete_project_decisions
 from backend.app.git_repository import (LocalGitRepository, analyze_git, discover_repositories, select_repository_folder,
                                         read_git_file, git_source_archive_path, GIT_SOURCE_LOCK)
-from backend.app.github_repository import analyze_github, inspect_github
+from backend.app.github_repository import analyze_github, inspect_github, list_github_cache, clear_github_cache, start_github_job
 from backend.app.errors import AppError
 from backend.app.graph.store import summarize
 from backend.app.models import (
@@ -178,6 +180,16 @@ def inspect_github_repository(body: GitHubInspection, request: Request):
     return inspect_github(body.url, body.ref, request.app.state.settings, body.refresh)
 
 
+@router.get("/git/github/cache", tags=["Projects"])
+def github_cache(request: Request):
+    return list_github_cache(request.app.state.settings)
+
+
+@router.delete("/git/github/cache/{cache_id}", tags=["Projects"])
+def delete_github_cache(cache_id: str, request: Request):
+    return clear_github_cache(cache_id, request.app.state.settings)
+
+
 @router.post("/projects/git/github/analyze", response_model=ProjectSummary, status_code=201, tags=["Projects"])
 def import_github_commit(request: Request, url: Annotated[str, Form(max_length=2048)],
                          commit: Annotated[str, Form(max_length=64)],
@@ -194,6 +206,28 @@ def start_analysis_job(request: Request, repository: Annotated[UploadFile, File(
                        requirements: Annotated[UploadFile | None, File()] = None,
                        mappings: Annotated[UploadFile | None, File()] = None):
     return request.app.state.analysis_jobs.start(idempotency_key, repository, requirements, mappings)
+
+
+@router.post("/analysis-jobs/git", status_code=202, tags=["Projects"])
+def start_git_analysis_job(request: Request, path: Annotated[str, Form(max_length=2048)],
+                           commit: Annotated[str, Form(max_length=64)],
+                           idempotency_key: Annotated[str, Header(min_length=1, max_length=160)],
+                           baseline_commit: Annotated[str | None, Form(max_length=64)] = None,
+                           requirements: Annotated[UploadFile | None, File()] = None,
+                           mappings: Annotated[UploadFile | None, File()] = None):
+    repo = LocalGitRepository(path, request.app.state.settings)
+    return request.app.state.analysis_jobs.start_git(idempotency_key, repo, commit, baseline_commit, requirements, mappings)
+
+
+@router.post("/analysis-jobs/github", status_code=202, tags=["Projects"])
+def start_github_analysis_job(request: Request, url: Annotated[str, Form(max_length=2048)],
+                              commit: Annotated[str, Form(max_length=64)],
+                              idempotency_key: Annotated[str, Header(min_length=1, max_length=160)],
+                              baseline_commit: Annotated[str | None, Form(max_length=64)] = None,
+                              requirements: Annotated[UploadFile | None, File()] = None,
+                              mappings: Annotated[UploadFile | None, File()] = None):
+    return start_github_job(url, commit, baseline_commit, requirements, mappings, request.app.state.settings,
+                            request.app.state.analysis_jobs, idempotency_key)
 
 
 @router.get("/analysis-jobs/{job_id}", tags=["Projects"])
@@ -242,6 +276,11 @@ def source_excerpt(project_id: Identifier, node_id: Identifier, request: Request
 @router.get("/projects/{project_id}/git/file", tags=["Graph"])
 def git_committed_file(project_id: Identifier, request: Request, path: Annotated[str, Query(min_length=1, max_length=2048)]):
     return read_git_file(request.app.state.store, request.app.state.settings, project_id, path)
+
+
+@router.get("/projects/{project_id}/file", tags=["Graph"])
+def retained_snapshot_file(project_id: Identifier, request: Request, path: Annotated[str, Query(min_length=1, max_length=2048)]):
+    return read_git_file(request.app.state.store, request.app.state.settings, project_id, path, require_git=False)
 
 
 @router.get("/projects/{project_id}/mapping-reviews", tags=["Requirements"])
@@ -298,6 +337,7 @@ def delete_project(project_id: Identifier, request: Request):
         with GIT_SOURCE_LOCK:
             request.app.state.analysis_jobs.delete_project(project_id)
             git_source_archive_path(request.app.state.settings, project_id).unlink(missing_ok=True)
+            delete_project_decisions(request.app.state.settings, project_id)
             index.discard(project_id)
     return {"status": "deleted", "id": project_id}
 
@@ -339,6 +379,34 @@ def impact(project_id: Identifier, node_id: Identifier, request: Request,
     return potential_impact(graph, node_id, max_depth, limit)
 
 
+@router.post("/projects/{project_id}/impact/{node_id}/explain", tags=["Change Impact"])
+def explain_impact(project_id: Identifier, node_id: Identifier, body: ProjectQuestion, request: Request,
+                   max_depth: Depth = 2, limit: Annotated[int, Query(ge=1, le=200)] = 200):
+    from backend.app.graph.answers import answer_question
+    report = potential_impact(request.app.state.store.get(project_id), node_id, max_depth, limit)
+    evidence = impact_evidence([report.seed], report.items, report.assessment)
+    return {"answer": answer_question(request.app.state.settings, request.app.state.provider, body.question, evidence)}
+
+
+@router.post("/projects/{project_id}/draft/impact", tags=["Change Impact"])
+def draft_impact(project_id: Identifier, body: DraftImpactRequest, request: Request):
+    return review_drafts(request.app.state.store.get(project_id), body, request.app.state.settings)
+
+
+@router.post("/projects/{project_id}/draft/explain", tags=["Change Impact"])
+def explain_draft_impact(project_id: Identifier, body: DraftExplainRequest, request: Request):
+    from backend.app.graph.answers import answer_question
+    report = review_drafts(request.app.state.store.get(project_id), body, request.app.state.settings)
+    evidence = impact_evidence(report["seeds"], report["items"], report["assessment"])
+    return {"answer": answer_question(request.app.state.settings, request.app.state.provider, body.question, evidence)}
+
+
+@router.post("/projects/{project_id}/draft/revision", response_model=ProjectSummary, status_code=201, tags=["Change Impact"])
+def create_draft_revision(project_id: Identifier, body: DraftImpactRequest, request: Request):
+    store = request.app.state.store
+    return publish_draft_revision(store.get(project_id), body, request.app.state.settings, store)
+
+
 @router.get("/projects/{project_id}/revisions/compare", response_model=RevisionView, tags=["Change Impact"])
 def revision_comparison(project_id: Identifier, baseline_id: Identifier, request: Request,
                         status: RevisionStatus | None = None,
@@ -359,7 +427,16 @@ def revision_links(project_id: Identifier, baseline_id: Identifier, request: Req
     if project_id == baseline_id:
         raise AppError(422, "same_snapshot", "Select a different baseline snapshot.")
     store = request.app.state.store
-    return review_links(store.get(baseline_id), store.get(project_id), status, offset, limit)
+    decisions = read_decisions(request.app.state.settings, project_id, baseline_id)
+    return review_links(store.get(baseline_id), store.get(project_id), status, offset, limit, decisions)
+
+
+@router.post("/projects/{project_id}/revisions/links/review", response_model=ReviewRecord, tags=["Change Impact"])
+def save_revision_link_review(project_id: Identifier, body: ReviewRequest, request: Request):
+    if project_id == body.baseline_id:
+        raise AppError(422, "same_snapshot", "Select a different baseline snapshot.")
+    store = request.app.state.store
+    return resolve_link(store.get(body.baseline_id), store.get(project_id), request.app.state.settings, body)
 
 
 @router.get("/projects/{project_id}/revisions/impact", response_model=RevisionImpactView, tags=["Change Impact"])

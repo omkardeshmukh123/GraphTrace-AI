@@ -1,5 +1,6 @@
 import subprocess
 from contextlib import ExitStack
+from time import monotonic, sleep
 import pytest
 
 from fastapi.testclient import TestClient
@@ -12,6 +13,57 @@ from backend.tests.test_api import phase4_neo4j_settings
 
 def git(repo, *args):
     return subprocess.check_output(["git", "-C", str(repo), *args], stderr=subprocess.PIPE).decode().strip()
+
+
+def completed_job(client, endpoint, data, key):
+    headers = {"Idempotency-Key": key}
+    result = client.post(endpoint, data=data, headers=headers)
+    assert result.status_code == 202, result.text
+    job_id = result.json()["id"]
+    assert client.post(endpoint, data=data, headers=headers).json()["id"] == job_id
+    deadline = monotonic() + 30
+    while monotonic() < deadline:
+        job = client.get(f"/analysis-jobs/{job_id}").json()
+        if job["state"] in {"completed", "failed", "cancelled"}:
+            break
+        sleep(0.05)
+    assert job["state"] == "completed", job
+    assert client.post(endpoint, data=data, headers={"Idempotency-Key": key + "-duplicate"}).status_code == 409
+    return client.get(f"/projects/{job['project_id']}")
+
+
+def test_git_job_can_cancel_before_publishing(tmp_path, monkeypatch):
+    from threading import Event
+
+    repo = tmp_path / "cancel-repo"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "test@example.invalid")
+    git(repo, "config", "user.name", "GraphTrace test")
+    (repo / "app.py").write_text("def login(): return 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "baseline")
+    commit = git(repo, "rev-parse", "HEAD")
+    parsing = Event()
+
+    def wait_for_cancel(_parser, _id, _root, _requirements, _workspace, _timeout, check_cancel):
+        parsing.set()
+        for _ in range(500):
+            sleep(0.01)
+            check_cancel()
+        pytest.fail("Git job did not observe cancellation")
+
+    monkeypatch.setattr("backend.app.analysis.run_parser", wait_for_cancel)
+    settings = Settings(_env_file=None, data_dir=tmp_path / "store", parser=PARSER, git_repository_roots=[repo])
+    with TestClient(create_app(settings)) as client:
+        response = client.post("/analysis-jobs/git", data={"path": str(repo), "commit": commit},
+                               headers={"Idempotency-Key": "cancel-git"})
+        assert response.status_code == 202, response.text
+        assert parsing.wait(5)
+        assert client.delete(f"/analysis-jobs/{response.json()['id']}").json()["state"] == "cancelled"
+        assert client.get("/projects").json() == []
+    assert git(repo, "rev-parse", "HEAD") == commit
+    assert not list((settings.data_dir / "git-sources").glob("*.zip"))
 
 
 def test_git_repository_picker_discovery(tmp_path):
@@ -97,8 +149,8 @@ def test_git_commit_import_and_file_evidence(tmp_path, request, store):
         assert inspect.status_code == 200, inspect.text
         assert inspect.json()["head"] == new
         assert [item["commit"] for item in inspect.json()["commits"][:2]] == [new, old]
-        baseline = client.post("/projects/git/analyze", data={"path": str(repo), "commit": old})
-        assert baseline.status_code == 201, baseline.text
+        baseline = completed_job(client, "/analysis-jobs/git", {"path": str(repo), "commit": old}, "git-baseline")
+        assert baseline.status_code == 200, baseline.text
         cleanup.callback(client.delete, f"/projects/{baseline.json()['id']}")
         current = client.post("/projects/git/analyze", data={"path": str(repo), "commit": new, "baseline_commit": old})
         assert current.status_code == 201, current.text

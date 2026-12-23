@@ -1063,3 +1063,58 @@ _Date_: 2026-12-22
   the next Phase 8 implementation work.
 - See [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md) for the verification
   commands, results and limitations.
+
+---
+
+## Session 19 — Repository cache manager
+
+_Date_: 2026-12-23
+
+- Added GitHub history storage management to the Projects page, including
+  per-repository file-byte usage, total usage, confirmation-based clearing
+  and a configurable 512 MiB retained history quota. Over-limit downloads
+  preserve previous caches; analyzed snapshot archives remain separate.
+- The disposable Neo4j regression passed 206 tests with zero skips. All
+  34 frontend unit tests, lint, build and diff checks passed. The corrected
+  connected Chrome run cleared 171853 bytes of `pypa/sampleproject` history
+  and verified both imported graphs, committed editor source and unchanged
+  revision comparison. Inventory failure/retry, cancellation and mobile
+  width were also checked.
+- Ready for owner review. Temporary download space is outside the retained
+  cache quota. See [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md).
+
+---
+
+## Session 20 — Phase 8 completion implementation
+
+_Date_: 2026-12-23
+
+- Added deterministic impact review-priority assessments and AI explanations
+  grounded in computed graph paths. The configured OpenAI provider returned
+  two validated claims in a small synthetic live check.
+- Added verified backend draft analysis, immutable revised-snapshot
+  publication, retained source for all new repository snapshots, and
+  conservative carry-forward of unchanged manual requirement mappings.
+  Edited Python files are parsed for preview; full publication refreshes
+  the complete graph. Added explicit partial-extraction handling.
+- Added persistent versioned relationship decisions keyed by snapshot
+  evidence and durable queued imports for local Git and GitHub. Preserved
+  the earlier repository cache manager and source isolation.
+- Final disposable Neo4j regression passed 210 backend tests with zero
+  skips. All 34 frontend unit tests, 23 demo browser tests, lint, build and
+  diff checks passed.
+  The final connected Chrome rerun passed draft publication, editor source,
+  risk, review decisions, queued Git imports, public GitHub comparison and
+  cache clearing. Actual static analysis of the checked-in GraphTrace
+  commit produced 2442 nodes and 3484 relationships; the bounded impact
+  report returned six evidence-backed candidates.
+- Core final-phase functionality is ready for owner review. Limitations on
+  incremental parser optimization, symbol-level support and pending owner
+  checks are recorded in [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md).
+
+### Session 20 closeout
+
+- Consolidated the Session 19 cache manager and Session 20 Phase 8 work
+  into the main-branch integration checkpoint. The acceptance record
+  includes the final regression commands, live browser and provider results,
+  and remaining owner-review checks.

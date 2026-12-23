@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
-import type { LinkReviewStatus, LinkReviewView, SnapshotRelationship } from '../api';
+import type { LinkDecision, LinkReviewStatus, LinkReviewView, SnapshotRelationship } from '../api';
 
 const statuses: [LinkReviewStatus, string][] = [
   ['stale_candidate', 'Stale candidate'], ['review_required', 'Review required'],
@@ -27,6 +27,46 @@ function RelationshipEvidence({ edge, projectId }: { edge: SnapshotRelationship 
       </details>}
     </div>
   );
+}
+
+const decisionLabels: Record<LinkDecision, string> = {
+  acknowledge_removed: 'Acknowledge removed link', verify_current: 'Verify current evidence', needs_followup: 'Needs follow-up',
+};
+
+function LinkDecisionForm({ item, projectId, baselineId, onSaved }: {item: LinkReviewView['items'][number]; projectId: string; baselineId: string; onSaved: () => void}) {
+  const options: LinkDecision[] = ['needs_followup'];
+  if (item.status === 'stale_candidate') options.unshift('acknowledge_removed');
+  if (item.after && !['ambiguous', 'not_evaluated'].includes(item.status)) options.unshift('verify_current');
+  const [decision, setDecision] = useState<LinkDecision>(item.decision?.decision ?? options[0]);
+  const [note, setNote] = useState(item.decision?.note ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  async function save() {
+    setSaving(true);
+    setError('');
+    try {
+      await api.saveRevisionLinkReview(projectId, {baseline_id: baselineId, review_id: item.review_id,
+        version: item.decision?.version ?? 0, decision, note: note.trim()});
+      onSaved();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save review');
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <div className="revision-location">
+    {item.decision && <><strong>{decisionLabels[item.decision.decision]}</strong><small>{item.decision.note}</small></>}
+    <details><summary>{item.decision ? 'Update review' : 'Review link'}</summary>
+      <div style={{display: 'grid', gap: 8, marginTop: 8}}>
+        <select aria-label="Review decision" value={decision} onChange={event => setDecision(event.target.value as LinkDecision)} disabled={saving}>
+          {options.map(option => <option key={option} value={option}>{decisionLabels[option]}</option>)}
+        </select>
+        <textarea aria-label="Review note" value={note} onChange={event => setNote(event.target.value)} maxLength={2000} rows={2} disabled={saving} placeholder="Record the evidence reviewed" />
+        <button type="button" className="btn btn-secondary btn-sm" disabled={saving || !note.trim()} onClick={() => void save()}>{saving ? 'Saving…' : 'Save review'}</button>
+        {error && <small role="alert">{error}</small>}
+      </div>
+    </details>
+  </div>;
 }
 
 export default function RevisionLinkReview({ projectId, baselineId }: { projectId: string; baselineId: string }) {
@@ -60,7 +100,7 @@ export default function RevisionLinkReview({ projectId, baselineId }: { projectI
   const result = active?.result;
   return (
     <section className="revision-comparison" aria-label="Revision relationship review">
-      <div className="ide-banner">Review historical dependency and traceability links. A stale candidate is a stored link missing from the current extraction. Each snapshot retains its own evidence.</div>
+      <div className="ide-banner">Review historical dependency and traceability links. A stale candidate is a stored link missing from the current extraction. Review decisions attach to the exact snapshot evidence.</div>
       <div className="revision-filter">
         <label htmlFor="revision-link-status">Relationship status</label>
         <select id="revision-link-status" value={status} onChange={event => updateSelection(event.target.value as LinkReviewStatus | '', 0)}>
@@ -83,7 +123,7 @@ export default function RevisionLinkReview({ projectId, baselineId }: { projectI
           <div className="revision-results-heading"><h2>Relationship review</h2><span role="status">{result.total} matching relationships</span></div>
           <div className="impact-table-wrap revision-link-table">
             <table className="impact-table">
-              <thead><tr><th>Status</th><th>Baseline relationship</th><th>Current relationship</th><th>Reason</th></tr></thead>
+              <thead><tr><th>Status</th><th>Baseline relationship</th><th>Current relationship</th><th>Reason</th><th>Review decision</th></tr></thead>
               <tbody>
                 {result.items.map(item => {
                   const before = item.before?.relationship;
@@ -93,9 +133,10 @@ export default function RevisionLinkReview({ projectId, baselineId }: { projectI
                     <td><RelationshipEvidence edge={item.before} projectId={result.baseline_id} /></td>
                     <td><RelationshipEvidence edge={item.after} projectId={result.project_id} /></td>
                     <td>{item.reason}</td>
+                    <td><LinkDecisionForm key={item.review_id + ':' + (item.decision?.version ?? 0)} item={item} projectId={projectId} baselineId={baselineId} onSaved={() => setAttempt(value => value + 1)} /></td>
                   </tr>;
                 })}
-                {!result.items.length && <tr><td colSpan={4}>No matching relationships.</td></tr>}
+                {!result.items.length && <tr><td colSpan={5}>No matching relationships.</td></tr>}
               </tbody>
             </table>
           </div>

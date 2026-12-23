@@ -9,7 +9,8 @@ import { computeGraphLayout, edgePairKey, formatTypeLabel } from '../graphLayout
 import type { PositionedNode } from '../graphLayout';
 import { discardAllDrafts, loadProjectDrafts, markDraftsAnalyzed } from '../draftStore';
 import { analyzeImpact, buildImpactReportJson, diffGraphs, fromStoredImpact } from '../impactEngine';
-import type { ImpactedEntity, ImpactStep, StoredImpact } from '../impactEngine';
+import ImpactAssessment from '../components/ImpactAssessment';
+import type { DraftImpactReport, ImpactedEntity, ImpactStep, StoredImpact } from '../impactEngine';
 import { analyzeSemanticFileDiff, buildDraftGraphOverlay } from '../semanticAnalyzer';
 import type { SemanticFileDiff } from '../semanticAnalyzer';
 import { nodeColor } from '../nodeColors';
@@ -65,13 +66,16 @@ export default function ChangeImpact() {
 
   const [selectedItem, setSelectedImpacted] = useState<ImpactedEntity | null>(null);
   const [storedImpact, setStoredImpact] = useState<{ key: string; result?: StoredImpact; error?: string } | null>(null);
+  const [draftImpact, setDraftImpact] = useState<{ key: string; result?: DraftImpactReport; error?: string } | null>(null);
+  const [publishingDraft, setPublishingDraft] = useState(false);
+  const [publicationError, setPublicationError] = useState('');
   const [retryImpact, setRetryImpact] = useState(0);
   const [bottomTab, setBottomTab] = useState<BottomTab>('impacted');
   const [impactLayoutKind, setImpactLayoutKind] = useState<ImpactLayoutKind>('radial');
   const [editorCompareMode, setGraphCompareMode] = useState<GraphCompareMode>('impact');
   const graphCompareMode = mode === 'editor' ? editorCompareMode : 'impact';
   const [semanticDiffs, setSemanticDiffs] = useState<Record<string, SemanticFileDiff>>({});
-  const [aiExplain, setAiExplain] = useState<{ label: string; text: string; source: 'ai' | 'deterministic'; scope: string } | null>(null);
+  const [aiExplain, setAiExplain] = useState<{ label: string; text: string; source: 'ai' | 'deterministic'; scope: string; citations?: string[] } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
   const flowRef = useRef<FlowGraphHandle>(null);
@@ -168,8 +172,22 @@ export default function ChangeImpact() {
     return () => controller.abort();
   }, [impactKey, projectId, storedSeed, maxDepth, retryImpact]);
   const currentStoredImpact = storedImpact?.key === impactKey ? storedImpact : null;
-  const impactPending = storedMode && Boolean(impactKey) && !currentStoredImpact;
-  const impactUnavailable = storedMode && !currentStoredImpact?.result;
+  const backendDraftMode = !isDemoMode && mode === 'editor' && modifiedFileList.length > 0;
+  const draftFiles = useMemo(() => modifiedFileList.map(({path, original, draft}) => ({path, original, draft})), [modifiedFileList]);
+  const draftKey = backendDraftMode ? JSON.stringify([projectId, maxDepth, draftFiles, retryImpact]) : '';
+  useEffect(() => {
+    if (!draftKey) return;
+    const controller = new AbortController();
+    api.getDraftImpact(projectId, draftFiles, maxDepth, controller.signal).then(result => {
+      if (!controller.signal.aborted) setDraftImpact({key: draftKey, result});
+    }).catch((err: unknown) => {
+      if (!controller.signal.aborted) setDraftImpact({key: draftKey, error: err instanceof Error ? err.message : 'Draft analysis failed'});
+    });
+    return () => controller.abort();
+  }, [draftKey, projectId, draftFiles, maxDepth]);
+  const currentDraftImpact = draftImpact?.key === draftKey ? draftImpact : null;
+  const impactPending = (storedMode && Boolean(impactKey) && !currentStoredImpact) || (backendDraftMode && !currentDraftImpact);
+  const impactUnavailable = (storedMode && !currentStoredImpact?.result) || (backendDraftMode && !currentDraftImpact?.result);
 
   const activeGraph = useMemo(() => {
     if (!graphData) return null;
@@ -183,6 +201,7 @@ export default function ChangeImpact() {
     if (!g) return [] as string[];
     if (mode === 'snapshot') return [];
     if (mode === 'editor') {
+      if (backendDraftMode) return currentDraftImpact?.result?.seeds.map(node => node.id) ?? [];
       const pathSet = new Set(modifiedFileList.map((d) => d.path));
       const matched = g.nodes.filter(
         (n) => typeof n.properties?.path === 'string' && pathSet.has(n.properties.path.replaceAll('\\', '/'))
@@ -193,17 +212,19 @@ export default function ChangeImpact() {
       return selectedReqId ? [selectedReqId] : [];
     }
     return selectedEntityId ? [selectedEntityId] : [];
-  }, [activeGraph, graphData, mode, modifiedFileList, selectedEntityId, selectedReqId]);
+  }, [activeGraph, graphData, mode, modifiedFileList, selectedEntityId, selectedReqId, backendDraftMode, currentDraftImpact]);
 
   const impactResult = useMemo(() => {
     if (storedMode) return currentStoredImpact?.result
       ? fromStoredImpact(currentStoredImpact.result) : analyzeImpact([], [], [], maxDepth);
+    if (backendDraftMode) return currentDraftImpact?.result
+      ? fromStoredImpact(currentDraftImpact.result) : analyzeImpact([], [], [], maxDepth);
     const g = activeGraph ?? graphData;
     if (!g) {
       return analyzeImpact([], [], [], maxDepth);
     }
     return analyzeImpact(seedIds, g.nodes, g.relationships, maxDepth, 200);
-  }, [activeGraph, graphData, seedIds, maxDepth, storedMode, currentStoredImpact]);
+  }, [activeGraph, graphData, seedIds, maxDepth, storedMode, currentStoredImpact, backendDraftMode, currentDraftImpact]);
   const selectedImpacted = selectedItem && [
     ...impactResult.directDependents, ...impactResult.transitiveDependents,
     ...impactResult.connectedRequirements, ...impactResult.relatedDocs,
@@ -332,11 +353,24 @@ export default function ChangeImpact() {
     const seedNames = seedIds
       .map((id) => graphData?.nodes.find((n) => n.id === id)?.name ?? id)
       .join(', ');
-    const deterministic = `${promptLabel}: Changing ${seedNames || 'the selected entity'} may affect ${impactResult.directDependents.length} direct dependent(s), ${impactResult.transitiveDependents.length} transitive dependent(s), ${impactResult.affectedTests.length} test(s), and ${impactResult.connectedRequirements.length} requirement(s) based on ${storedMode ? 'stored graph paths' : 'stored and draft graph links'}.`;
+    const deterministic = `${promptLabel}: Changing ${seedNames || 'the selected entity'} may affect ${impactResult.directDependents.length} direct dependent(s), ${impactResult.transitiveDependents.length} transitive dependent(s), ${impactResult.affectedTests.length} test(s), and ${impactResult.connectedRequirements.length} requirement(s) based on ${storedMode || backendDraftMode ? 'stored graph paths' : 'stored and draft graph links'}.`;
 
-    if (storedMode) {
-      setAiExplain({ label: promptLabel, text: deterministic, source: 'deterministic', scope });
-      setAiLoading(false);
+    if (storedMode || backendDraftMode) {
+      const selected = promptLabel.includes('tests') ? impactResult.affectedTests.map(item => `${item.testNode.name} (${item.reason})`) :
+        promptLabel.includes('requirements') ? impactResult.connectedRequirements.map(item => `${item.node.name} (${item.reason})`) :
+        [...impactResult.directDependents, ...impactResult.transitiveDependents].map(item => `${item.node.name} (${item.reason})`);
+      const details = selected.length ? ` Review ${selected.join('; ')}.` : ' No matching review candidates were found within the selected bounds.';
+      const fallback = {label: promptLabel, text: `${deterministic}${details}`, source: 'deterministic' as const, scope};
+      try {
+        const response = backendDraftMode
+          ? await api.explainDraftImpact(projectId, draftFiles, maxDepth, promptLabel)
+          : await api.explainImpact(projectId, storedSeed, maxDepth, promptLabel);
+        if (response.answer.status === 'generated' && response.answer.claims.length) {
+          setAiExplain({label: promptLabel, text: response.answer.claims.map(claim => claim.text).join(' '),
+            source: 'ai', scope, citations: [...new Set(response.answer.claims.flatMap(claim => claim.citations))]});
+        } else setAiExplain(fallback);
+      } catch { setAiExplain(fallback); }
+      finally { setAiLoading(false); }
       return;
     }
 
@@ -368,7 +402,7 @@ export default function ChangeImpact() {
       mode === 'editor' ? modifiedFileList.map((d) => d.path) : [],
       impactResult
     );
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(currentDraftImpact?.result ? {...report, draft_analysis: currentDraftImpact.result} : report, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${projectId}-impact-report.json`;
@@ -383,6 +417,19 @@ export default function ChangeImpact() {
     a.href = canvas.toDataURL('image/png');
     a.download = `${projectId}-impact-graph.png`;
     a.click();
+  };
+
+  const publishDraft = async () => {
+    setPublishingDraft(true);
+    setPublicationError('');
+    try {
+      const revision = await api.createDraftRevision(projectId, draftFiles);
+      navigate(`/projects/${encodeURIComponent(revision.id)}/change-impact?mode=snapshot&baseline=${encodeURIComponent(projectId)}`);
+    } catch (reason) {
+      setPublicationError(reason instanceof Error ? reason.message : 'Could not create draft revision');
+    } finally {
+      setPublishingDraft(false);
+    }
   };
 
   if (loading) {
@@ -414,7 +461,7 @@ export default function ChangeImpact() {
       <header className="impact-header">
         <div>
           <h1>Change Impact</h1>
-          <p>{liveComparison ? 'Compare two stored repository snapshots and inspect detected changes.' : storedMode ? 'Potential impact from stored graph evidence. Review candidates before changing code.' : 'Frontend impact preview. Local draft suggestions and demo results are review candidates.'}</p>
+          <p>{liveComparison ? 'Compare two stored repository snapshots and inspect detected changes.' : storedMode || backendDraftMode ? 'Potential impact from stored graph evidence. Review candidates before changing code.' : 'Frontend impact preview. Local draft suggestions and demo results are review candidates.'}</p>
         </div>
         <div className="impact-header-actions">
           <div className="ide-segmented" role="tablist" aria-label="Investigation mode">
@@ -467,7 +514,8 @@ export default function ChangeImpact() {
         <div className="ide-banner" role="status">
           <span>
             {modifiedFileList.length > 0
-              ? `Baseline impact analysis for ${modifiedFileList.length} local draft file(s) — graph is not regenerated on the backend.`
+              ? backendDraftMode ? `Backend static analysis of ${modifiedFileList.length} verified draft file(s). Impact paths use the original snapshot. The modified graph visualization is a local preview.`
+                : `Baseline impact preview for ${modifiedFileList.length} local draft file(s).`
               : 'No local drafts found. Modify a file in Code Editor or switch to Entity / Requirement Impact.'}
           </span>
           <button
@@ -488,6 +536,22 @@ export default function ChangeImpact() {
           setRetryImpact(attempt => attempt + 1);
         }}>Retry impact</button>
       </div>}
+      {currentDraftImpact?.error && <div className="ide-banner"><span role="alert">{currentDraftImpact.error}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRetryImpact(attempt => attempt + 1)}>Retry draft analysis</button>
+      </div>}
+      {currentDraftImpact?.result && <section className="impact-bottom" aria-label="Backend draft changes">
+        <div className="revision-results-heading"><h2>Backend draft changes</h2><span>{currentDraftImpact.result.changes.length} artifact changes</span>
+          <button type="button" className="btn btn-primary btn-sm" disabled={publishingDraft || currentDraftImpact.result.files.some(file => file.status === 'not_evaluated')}
+            onClick={() => void publishDraft()}>{publishingDraft ? 'Creating revision…' : 'Create revised snapshot'}</button>
+        </div>
+        {publicationError && <p role="alert" className="revision-empty">{publicationError}</p>}
+        {currentDraftImpact.result.files.map(file => <p className="revision-empty" key={file.path}>{file.path} · {file.status.replaceAll('_', ' ')} · {file.reason}</p>)}
+        <div className="impact-table-wrap"><table className="impact-table"><thead><tr><th>Change</th><th>Original</th><th>Draft</th><th>Evidence</th></tr></thead><tbody>
+          {currentDraftImpact.result.changes.map((change, index) => <tr key={index}><td>{change.status.replaceAll('_', ' ')}</td>
+            <td>{change.before?.reference ?? change.before?.name ?? '—'}</td><td>{change.after?.reference ?? change.after?.name ?? '—'}</td><td>{change.reason}</td></tr>)}
+          {!currentDraftImpact.result.changes.length && <tr><td colSpan={4}>No comparable symbol changes found.</td></tr>}
+        </tbody></table></div>
+      </section>}
       {storedMode && !impactKey && <p role="status">Select an available entity to review potential impact.</p>}
       {storedMode && currentStoredImpact?.result && (
         <p role="status">Stored graph analysis · {impactResult.allImpactedIds.size - 1} review candidates for {currentStoredImpact.result.seed.name}
@@ -850,6 +914,7 @@ export default function ChangeImpact() {
         {/* RIGHT PANEL: EXPLANATION & EVIDENCE */}
         <aside className="impact-right" aria-label="Impact explanation and evidence">
           <div className="inspector-box-title">Evidence &amp; Explanation</div>
+          {impactResult.assessment && <ImpactAssessment assessment={impactResult.assessment} />}
           {draftOverlay && draftOverlay.diff.brokenReferenceWarnings.length > 0 && (
             <div className="inspector-card-box" style={{ borderColor: 'rgba(239, 68, 68, 0.45)', background: 'rgba(239, 68, 68, 0.08)' }}>
               <div className="inspector-box-title" style={{ color: '#f87171' }}>
@@ -898,7 +963,7 @@ export default function ChangeImpact() {
           )}
 
           <div className="inspector-box-title" style={{ marginTop: 12 }}>
-            {storedMode ? 'Impact Explanations' : 'AI & Deterministic Explanations'}
+            AI &amp; Evidence Explanations
           </div>
           <div className="ask-quick-list">
             {[
@@ -921,6 +986,10 @@ export default function ChangeImpact() {
                 </span>
               </div>
               <p style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{aiExplain.text}</p>
+              {aiExplain.citations?.map(id => <button key={id} type="button" className="btn btn-secondary btn-sm"
+                onClick={() => navigate(`/projects/${projectId}/graph?nodeId=${encodeURIComponent(id)}`)}>
+                {graphData?.nodes.find(node => node.id === id)?.name ?? id}
+              </button>)}
             </div>
           )}
         </aside>

@@ -1,4 +1,4 @@
-import type { GraphEdge, GraphNode, GraphView } from './api';
+import type { GraphEdge, GraphNode, GraphView, RevisionComparisonView } from './api';
 
 function isInferred(edge: GraphEdge): boolean {
   const props = edge.properties ?? {};
@@ -46,6 +46,7 @@ export interface StoredImpact {
   max_depth: number;
   limit: number;
   truncated: boolean;
+  assessment?: ImpactAssessment;
   items: {
     node: GraphNode;
     depth: number;
@@ -55,13 +56,29 @@ export interface StoredImpact {
   }[];
 }
 
-export function fromStoredImpact(result: StoredImpact): ImpactAnalysisResult {
+export interface ImpactAssessment {
+  score: number;
+  level: 'low' | 'moderate' | 'high' | 'incomplete' | 'not_evaluated';
+  counts: Record<string, number>;
+  reasons: string[];
+  limitations: string;
+}
+
+export interface DraftImpactReport extends Omit<StoredImpact, 'seed'> {
+  seeds: GraphNode[];
+  files: { path: string; status: 'parsed' | 'file_only' | 'not_evaluated' | 'unchanged'; reason: string }[];
+  changes: RevisionComparisonView['items'];
+}
+
+export function fromStoredImpact(result: StoredImpact | DraftImpactReport): ImpactAnalysisResult {
+  const seeds = 'seeds' in result ? result.seeds : [result.seed];
+  const seedNames = new Map(seeds.map(seed => [seed.id, seed.name]));
   const entities = result.items.map(item => ({
     category: item.category,
     node: item.node,
     depth: item.depth,
-    seedId: result.seed.id,
-    seedName: result.seed.name,
+    seedId: item.path[0].from_id,
+    seedName: seedNames.get(item.path[0].from_id) ?? item.path[0].from_id,
     status: item.status,
     path: item.path.map(step => ({
       fromId: step.from_id, toId: step.to_id, edgeType: step.relationship.type,
@@ -71,8 +88,9 @@ export function fromStoredImpact(result: StoredImpact): ImpactAnalysisResult {
   }));
   const dependents = entities.filter(item => item.category === 'dependent');
   return {
-    seedIds: [result.seed.id], maxDepth: result.max_depth, limit: result.limit,
-    source: 'stored_graph',
+    seedIds: seeds.map(seed => seed.id), maxDepth: result.max_depth, limit: result.limit,
+    source: 'seeds' in result ? 'backend_draft' : 'stored_graph',
+    assessment: result.assessment,
     truncated: result.truncated,
     directDependents: dependents.filter(item => item.depth === 1),
     transitiveDependents: dependents.filter(item => item.depth > 1),
@@ -84,12 +102,13 @@ export function fromStoredImpact(result: StoredImpact): ImpactAnalysisResult {
       relationship: item.path.at(-1)!.edgeType, reason: item.reason, direct: item.depth === 1,
       path: item.path, status: item.status,
     })),
-    allImpactedIds: new Set([result.seed.id, ...entities.map(item => item.node.id)]),
+    allImpactedIds: new Set([...seeds.map(seed => seed.id), ...entities.map(item => item.node.id)]),
   };
 }
 
 export interface ImpactAnalysisResult {
-  source?: 'stored_graph';
+  source?: 'stored_graph' | 'backend_draft';
+  assessment?: ImpactAssessment;
   seedIds: string[];
   maxDepth: number;
   limit: number;
@@ -332,6 +351,7 @@ export function buildImpactReportJson(
     analysis_source: result.source ?? 'frontend_preview',
     depth_limit: result.maxDepth,
     truncated: result.truncated,
+    assessment: result.assessment,
     modified_files: modifiedFiles,
     seed_entities: result.seedIds,
     summary: {

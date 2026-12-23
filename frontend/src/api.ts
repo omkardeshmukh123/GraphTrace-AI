@@ -6,7 +6,7 @@
 import { isDemoMode } from './dataMode.ts';
 import { clearRetainedSource } from './sourceStore.ts';
 import { discardAllDrafts } from './draftStore.ts';
-import type { StoredImpact } from './impactEngine.ts';
+import type { StoredImpact, DraftImpactReport } from './impactEngine.ts';
 export { isDemoMode } from './dataMode.ts';
 
 const BASE = '/api';
@@ -128,6 +128,19 @@ export interface GitRepositoryList {
   truncated: boolean;
 }
 
+export interface GitHubCacheEntry {
+  id: string;
+  name: string;
+  repository_url: string | null;
+  size_bytes: number;
+}
+
+export interface GitHubCacheUsage {
+  repositories: GitHubCacheEntry[];
+  total_bytes: number;
+  limit_bytes: number;
+}
+
 export interface GitFileChange {
   status: 'A' | 'D' | 'M' | 'R' | 'C' | 'T';
   old_path: string | null;
@@ -148,7 +161,7 @@ export type SourceExcerpt =
   | { status: 'unavailable' };
 
 export type GitFileSource =
-  | { status: 'available'; path: string; text: string; commit: string; content_sha256: string }
+  | { status: 'available'; path: string; text: string; commit: string | null; content_sha256: string }
   | { status: 'unavailable'; reason: string };
 
 export interface GraphNode {
@@ -231,6 +244,15 @@ export interface RevisionComparisonView {
 }
 
 export type LinkReviewStatus = 'stale_candidate' | 'review_required' | 'added' | 'retained' | 'ambiguous' | 'not_evaluated';
+export type LinkDecision = 'acknowledge_removed' | 'verify_current' | 'needs_followup';
+
+export interface LinkReviewDecision {
+  review_id: string;
+  decision: LinkDecision;
+  note: string;
+  version: number;
+  reviewed_at: string;
+}
 
 export interface SnapshotRelationship {
   source: RevisionEntity;
@@ -247,10 +269,12 @@ export interface LinkReviewView {
   limit: number;
   has_more: boolean;
   items: {
+    review_id: string;
     status: LinkReviewStatus;
     reason: string;
     before: SnapshotRelationship | null;
     after: SnapshotRelationship | null;
+    decision: LinkReviewDecision | null;
   }[];
 }
 
@@ -369,6 +393,8 @@ export const api = {
 
   gitFile: (projectId: string, path: string, signal?: AbortSignal) =>
     fetchJson<GitFileSource>(`/projects/${encodeURIComponent(projectId)}/git/file?${new URLSearchParams({ path })}`, { signal }),
+  retainedFile: (projectId: string, path: string, signal?: AbortSignal) =>
+    fetchJson<GitFileSource>(`/projects/${encodeURIComponent(projectId)}/file?${new URLSearchParams({ path })}`, { signal }),
   searchEntities: (projectId: string, search: string, signal?: AbortSignal) =>
     req<{ entities: GraphNode[]; total: number; has_more: boolean }>(
       `/projects/${projectId}/entities?${new URLSearchParams({ search })}`, { signal }),
@@ -381,9 +407,9 @@ export const api = {
   saveMappingReview: (projectId: string, review: {
     version: number; requirement_id: string; implementation_id: string; decision: 'map' | 'remove'; note: string;
   }) => req(`/projects/${projectId}/mapping-reviews`, { method: 'POST', body: JSON.stringify(review) }),
-  startAnalysis: async (form: FormData, key: string) => {
+  startAnalysis: async (form: FormData, key: string, source: 'zip' | 'git' | 'github' = 'zip') => {
     if (isDemoMode) throw new ApiError(501, 'The demo cannot analyze uploads.');
-    const res = await fetch(`${BASE}/analysis-jobs`, {
+    const res = await fetch(`${BASE}/analysis-jobs${source === 'zip' ? '' : '/' + source}`, {
       method: 'POST', headers: { 'Idempotency-Key': key }, body: form,
     });
     const body = await res.json();
@@ -440,6 +466,12 @@ export const api = {
 
   inspectGitHub: (url: string, ref = 'HEAD', refresh = true) => req<GitInspection>('/git/github/inspect', {
     method: 'POST', body: JSON.stringify({ url, ref, refresh }),
+  }),
+
+  githubCache: (signal?: AbortSignal) => req<GitHubCacheUsage>('/git/github/cache', { signal }),
+
+  clearGitHubCache: (id: string) => req<GitHubCacheUsage>(`/git/github/cache/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   }),
 
   discoverGitRepositories: (signal?: AbortSignal) => req<GitRepositoryList>('/git/repositories', { signal }),
@@ -500,6 +532,29 @@ export const api = {
       { signal },
     ),
 
+  explainImpact: (projectId: string, nodeId: string, maxDepth: number, question: string) =>
+    req<{answer: ProjectAnswer}>(`/projects/${encodeURIComponent(projectId)}/impact/${encodeURIComponent(nodeId)}/explain?max_depth=${maxDepth}`, {
+      method: 'POST', body: JSON.stringify({question}),
+    }),
+
+  getDraftImpact: (projectId: string, files: { path: string; original: string; draft: string }[], maxDepth: number, signal?: AbortSignal) =>
+    req<DraftImpactReport>(`/projects/${encodeURIComponent(projectId)}/draft/impact`, {
+      method: 'POST', body: JSON.stringify({ files, max_depth: maxDepth }), signal,
+    }),
+
+  explainDraftImpact: (projectId: string, files: {path: string; original: string; draft: string}[], maxDepth: number, question: string) =>
+    req<{answer: ProjectAnswer}>(`/projects/${encodeURIComponent(projectId)}/draft/explain`, {
+      method: 'POST', body: JSON.stringify({files, max_depth: maxDepth, question}),
+    }),
+
+  createDraftRevision: async (projectId: string, files: { path: string; original: string; draft: string }[]) => {
+    const result = await req<ProjectSummary>(`/projects/${encodeURIComponent(projectId)}/draft/revision`, {
+      method: 'POST', body: JSON.stringify({files}),
+    });
+    reads.clear();
+    return result;
+  },
+
   compareRevisions: (projectId: string, baselineId: string, status: RevisionStatus | '', offset: number, signal?: AbortSignal) => {
     const params = new URLSearchParams({ baseline_id: baselineId, offset: String(offset), limit: '25' });
     if (status) params.set('status', status);
@@ -510,6 +565,14 @@ export const api = {
     const params = new URLSearchParams({ baseline_id: baselineId, offset: String(offset), limit: '25' });
     if (status) params.set('status', status);
     return req<LinkReviewView>(`/projects/${encodeURIComponent(projectId)}/revisions/links?${params}`, { signal });
+  },
+
+  saveRevisionLinkReview: async (projectId: string, review: {baseline_id: string; review_id: string; version: number; decision: LinkDecision; note: string}) => {
+    const result = await req<LinkReviewDecision>(`/projects/${encodeURIComponent(projectId)}/revisions/links/review`, {
+      method: 'POST', body: JSON.stringify(review),
+    });
+    reads.clear();
+    return result;
   },
 
   getRevisionImpact: (projectId: string, baselineId: string, side: 'baseline' | 'current', entityId: string, maxDepth: number, signal?: AbortSignal) => {

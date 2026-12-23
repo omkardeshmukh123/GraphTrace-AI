@@ -111,6 +111,19 @@ def test_static_fingerprints_include_decorators_and_ignore_shifted_locations():
     assert definition_fingerprints(b"def broken(") == {}
 
 
+def test_partial_extraction_never_claims_symbol_removal(tmp_path):
+    settings = Settings(_env_file=None, data_dir=tmp_path, parser=PARSER)
+    with TestClient(create_app(settings)) as client:
+        first = client.post("/projects/analyze", files=archive({"app.py": "def login():\n    return 1\n",
+                                                              "client.js": "function checkout() { return 1; }"})).json()["id"]
+        second = client.post("/projects/analyze", files=archive({"app.py": "def broken(",
+                                                               "client.js": "const value = 2;"})).json()["id"]
+        report = client.get(f"/projects/{second}/revisions/compare", params={"baseline_id": first, "limit": 200}).json()
+        for name in ("login", "checkout"):
+            row = next(item for item in report["items"] if item["before"] and item["before"]["name"] == name)
+            assert row["status"] == "not_evaluated", row
+
+
 def test_docstring_with_multiple_described_symbols_is_ambiguous():
     from backend.app.graph.revisions import compare_revisions
     from backend.app.models import ArtifactGraph

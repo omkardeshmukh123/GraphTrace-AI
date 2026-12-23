@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import type { RevisionImpactView } from '../api';
 import type { StoredImpact } from '../impactEngine';
+import ImpactAssessment from '../components/ImpactAssessment';
 
 const categories = ['dependent', 'test', 'documentation', 'requirement'] as const;
 
@@ -23,6 +24,7 @@ function SnapshotImpact({ title, result }: { title: string; result: StoredImpact
           </div>
         </div>
         {result.truncated && <p className="revision-empty" role="status">Results bounded by the selected depth or entity limit.</p>}
+        {result.assessment && <ImpactAssessment assessment={result.assessment} />}
         <div className="impact-table-wrap revision-link-table">
           <table className="impact-table">
             <thead><tr><th>Candidate</th><th>Evidence path</th></tr></thead>

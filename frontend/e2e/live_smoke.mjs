@@ -94,7 +94,7 @@ try {
     const source = await loadRetainedSource(id);
     for (const path of ['src/auth_service.py', 'src/order_service.py']) {
       const original = source.files[path];
-      saveFileDraft(id, {path, original, draft: original + '\n# review draft\n',
+      saveFileDraft(id, {path, original, draft: path === 'src/auth_service.py' ? original.replace('Invalid credentials', 'Editor credentials') : original + '\n# review draft\n',
         lastAnalyzed: null, snapshotVersion: 'test', updatedAt: 0, isFixture: false});
     }
   }, projectId);
@@ -119,6 +119,29 @@ try {
   }, projectId);
   assert.deepEqual(remaining, ['src/auth_service.py']);
   console.log('PASS draft reopen, cross-file diff navigation and targeted revert');
+
+  await go(projectPath + '/change-impact?mode=editor');
+  const draftChanges = page.getByRole('region', {name:'Backend draft changes'});
+  await draftChanges.getByRole('row').filter({hasText:'src/auth_service.py::AuthService.login'}).waitFor();
+  await page.getByText('Review priority', {exact:true}).waitFor();
+  await draftChanges.getByRole('button', {name:'Create revised snapshot'}).click();
+  await wait(() => location.pathname.endsWith('/change-impact') && new URLSearchParams(location.search).get('mode') === 'snapshot');
+  const draftRevisionId = new URL(page.url()).pathname.split('/')[2];
+  assert.notEqual(draftRevisionId, projectId);
+  try {
+    const revisedSource = await (await page.request.get(base + 'api/projects/' + draftRevisionId + '/file', {params:{path:'src/auth_service.py'}})).json();
+    assert.equal(revisedSource.status, 'available');
+    assert.match(revisedSource.text, /Editor credentials/);
+    const oldSource = await (await page.request.get(base + 'api/projects/' + projectId + '/file', {params:{path:'src/auth_service.py'}})).json();
+    assert.match(oldSource.text, /Invalid credentials/);
+    await page.getByRole('region', {name:'Stored snapshot comparison'}).getByRole('row').filter({hasText:'src/auth_service.py::AuthService.login'}).waitFor();
+    await go('/projects/' + draftRevisionId + '/editor?path=src%2Fauth_service.py&line=18');
+    await page.getByText('Retained snapshot', {exact:true}).waitFor();
+    await page.locator('.monaco-editor .view-lines').getByText('Editor credentials', {exact:false}).waitFor();
+    console.log('PASS backend draft analysis, risk assessment, source-preserving revised snapshot and editor');
+  } finally {
+    assert.ok((await page.request.delete(base + 'api/projects/' + draftRevisionId)).ok());
+  }
 
   await go(projectPath + '/change-impact?mode=requirement');
   const reqRows = page.locator('.spatial-feed-row');
@@ -281,6 +304,11 @@ try {
     assert.match(await staleLink.innerText(), /No matched relationship/);
     await staleLink.getByText('Stored evidence', {exact:true}).click();
     assert.match(await staleLink.locator('details[open]').innerText(), /static_reference/);
+    await staleLink.getByText('Review link', {exact:true}).click();
+    await staleLink.getByLabel('Review note').fill('Reviewed the missing direct test reference.');
+    await staleLink.getByRole('button', {name:'Save review'}).click();
+    await staleLink.getByText('Acknowledge removed link', {exact:true}).first().waitFor();
+    await staleLink.locator('small').filter({hasText:'Reviewed the missing direct test reference.'}).waitFor();
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.setViewportSize({width:1440,height:900});
@@ -290,6 +318,7 @@ try {
     await page.getByLabel('Relationship status').waitFor();
     assert.equal(await page.getByLabel('Relationship status').inputValue(), 'stale_candidate');
     await staleLink.waitFor();
+    await staleLink.locator('small').filter({hasText:'Reviewed the missing direct test reference.'}).waitFor();
     await page.getByRole('tab', {name:'Artifact changes',exact:true}).click();
     console.log('PASS live stale-link review, stored historical provenance, retry, back navigation and mobile layout');
     await page.getByLabel('Show', {exact:true}).selectOption('unchanged');
@@ -432,6 +461,50 @@ try {
       assert.equal(result.git_evidence.baseline_commit, older);
       assert.equal(result.git_evidence.current_commit, newest);
       console.log(`PASS live GitHub download, committed snapshots ${older} -> ${newest}, editor source ${path}, Git comparison and mobile width`);
+
+      const graphSnapshots = await Promise.all([oldId, newId].map(async id =>
+        (await page.request.get(base + 'api/projects/' + id + '/graph')).json()));
+      const sourceSnapshots = await Promise.all([oldId, newId].map(async id =>
+        (await page.request.get(base + 'api/projects/' + id + '/git/file', {params:{path}})).json()));
+      assert.ok(sourceSnapshots.every(item => item.status === 'available'));
+      const cacheBefore = await (await page.request.get(base + 'api/git/github/cache')).json();
+      assert.equal(cacheBefore.repositories.length, 1);
+      assert.ok(cacheBefore.total_bytes > 0 && cacheBefore.total_bytes <= cacheBefore.limit_bytes);
+      const cacheEntry = cacheBefore.repositories[0];
+      await go('projects');
+      await page.route('**/api/git/github/cache', route => route.fulfill({status:503,
+        contentType:'application/json', body:'{"error":{"message":"Temporary cache inventory failure"}}'}));
+      await page.getByRole('button', {name:'Repository cache',exact:true}).click();
+      const manager = page.getByRole('region', {name:'Repository cache'});
+      await manager.getByRole('alert').filter({hasText:'Temporary cache inventory failure'}).waitFor();
+      await page.unroute('**/api/git/github/cache');
+      await manager.getByRole('button', {name:'Refresh usage'}).click();
+      const clear = manager.getByRole('button', {name:'Clear history for ' + cacheEntry.name});
+      await clear.waitFor();
+      await page.setViewportSize({width:390,height:844});
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await page.setViewportSize({width:1440,height:900});
+      page.once('dialog', dialog => dialog.dismiss());
+      await clear.click();
+      assert.equal(await clear.count(), 1);
+      page.once('dialog', dialog => dialog.accept());
+      await clear.click();
+      await manager.getByText('No downloaded repository history.').waitFor();
+      const cacheAfter = await (await page.request.get(base + 'api/git/github/cache')).json();
+      assert.equal(cacheAfter.total_bytes, 0);
+      assert.deepEqual(cacheAfter.repositories, []);
+      for (const [index, id] of [oldId, newId].entries()) {
+        assert.deepEqual(await (await page.request.get(base + 'api/projects/' + id + '/graph')).json(), graphSnapshots[index]);
+        assert.deepEqual(await (await page.request.get(base + 'api/projects/' + id + '/git/file', {params:{path}})).json(), sourceSnapshots[index]);
+        await go('/projects/' + id + '/editor?path=' + encodeURIComponent(path));
+        await page.getByText('Git commit ' + sourceSnapshots[index].commit.slice(0, 8), {exact:true}).waitFor();
+        await page.locator('.monaco-editor .view-lines').waitFor();
+      }
+      await go('/projects/' + newId + '/change-impact?mode=snapshot');
+      await page.getByLabel('Baseline (older snapshot)').selectOption(oldId);
+      await page.getByRole('region', {name:'Git file changes'}).waitFor();
+      assert.deepEqual(await (await page.request.get(base + 'api/projects/' + newId + '/revisions/compare', {params:{baseline_id:oldId}})).json(), result);
+      console.log(`PASS cleared ${cacheBefore.total_bytes} bytes of repository history; both graphs, editor sources and comparison preserved`);
     } finally {
       for (const id of githubProjects) assert.ok((await page.request.delete(base + 'api/projects/' + id)).ok());
     }
