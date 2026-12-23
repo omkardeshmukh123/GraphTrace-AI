@@ -1118,3 +1118,59 @@ _Date_: 2026-12-23
   into the main-branch integration checkpoint. The acceptance record
   includes the final regression commands, live browser and provider results,
   and remaining owner-review checks.
+
+## Session 21 — Phase 8 JavaScript and TypeScript comparison
+
+_Date_: 2026-12-24
+
+- Added static JS, TS, JSX and TSX declaration extraction and versioned
+  revision fingerprints using the existing trusted TypeScript compiler.
+  Added source ranges and retained project-scoped references.
+- Enabled symbol-level editor draft review and immutable revision publication
+  for those formats. Malformed syntax and ambiguous declarations retain
+  explicit unavailable or partial evidence, and missing compiler support
+  falls back to basic structural extraction.
+- Nine focused backend tests passed. Disposable Neo4j regression passed all
+  214 backend tests with zero skips. All 34 frontend unit tests, lint and
+  production build passed. Connected Chrome verified actual TypeScript import,
+  editor source, draft analysis and revised-snapshot publication.
+- The implementation is ready for owner review. Full incremental parser
+  optimization and unsupported JS/TS declaration and dependency analysis
+  remain recorded limitations. See [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md).
+
+## Session 22 — Phase 8 dependency resolution and baseline evaluation
+
+_Date_: 2026-12-24
+
+- Added source-located relative ESM import and call edges using the trusted
+  TypeScript compiler's symbol binding, restricted to admitted repository
+  files. Named/default/namespace aliases, re-exports and uniquely resolved
+  methods can participate in backend change impact. Unsupported or ambiguous
+  dependencies remain partial or not evaluated.
+- Verified two real TypeScript revisions with gained and lost call edges,
+  original baseline evidence, and connected Chrome caller impact and revised
+  snapshot publication. The browser self-check analyzed the checked-in
+  GraphTrace repository and displayed its module inventory.
+- Disposable Neo4j regression passed 216 backend tests, zero skipped. All
+  34 frontend unit tests, lint and diff checks passed.
+- Implemented the documented P8.7 baseline evaluation on the pinned
+  CloudScale sample. The graph method found four of six labeled relevant
+  artifacts with zero false positives among eight labeled unrelated targets;
+  unresolved targets and the traversal bound are disclosed.
+- Edited-file preview and full revision import agreed on the modified login
+  function. Six historical login links required review, and the unrelated
+  order test retained its unchanged status. Measurements and remaining
+  limitations are in [Phase 8 acceptance](PHASE_8_ACCEPTANCE.md).
+
+### Session 22 closeout and remaining scope
+
+- Reconciled the original specification, module roadmap, hardening plan and
+  acceptance records with the current implementation. Created the consolidated
+  [project closeout plan](PROJECT_CLOSEOUT_PLAN.md) with five confirmed
+  remaining implementation items, their ownership, acceptance criteria and
+  execution order.
+- The checkpoint includes Sessions 21 and 22, the Phase 8 evaluation runner,
+  connected browser regression and closeout plan. The remaining implementation
+  and final owner acceptance are tracked in the plan. PDF ingestion, additional
+  languages, additional test frameworks, Ollama and multi-user operation remain
+  deferred extensions.

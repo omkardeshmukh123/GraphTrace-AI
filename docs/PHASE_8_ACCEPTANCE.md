@@ -528,17 +528,142 @@ tree, and verified static evidence rather than elapsed-time or scalability claim
 
 ### Remaining limitations and owner checks
 
-- Draft preview incrementally parses edited Python files; publication uses
+- Draft preview incrementally parses edited Python, JavaScript and TypeScript
+  files (including JSX and TSX); publication uses
   a full static reparse to preserve cross-file dependency correctness.
   Incremental parser optimization and in-place graph mutation remain future
   engineering work. The supported revision workflow creates immutable
   snapshots. Older imports without complete retained parser inputs require
   reimport before publishing a draft revision.
-- JS/TS symbol-level backend fingerprints remain partial; edited moves and
-  renames without comparable evidence need manual review. Unsupported
-  artifacts and legacy graph-only nodes report unavailable/not evaluated.
+- JS/TS static declaration comparison supports named top-level functions,
+  classes, direct named methods, constructors and named arrow/function
+  variables. Overloads, ambiguous declarations, unsupported declaration
+  forms and legacy graph-only nodes have limited or unavailable evidence.
+  Static relative ES module imports and supported symbol calls are now
+  resolved within admitted repository files. Runtime behavior and type
+  correctness remain unevaluated. Edited moves and renames without comparable evidence
+  need manual review. Reimport older JS/TS snapshots for AST fingerprints.
 - Runtime execution, test coverage and actual probability of breakage are
   outside static analysis. Private GitHub token verification, native desktop
   dialog interaction and owner acceptance remain pending. Local model use remains the owner's
   deferred exception. Hosted-provider verification passed with synthetic
   graph evidence; repository-specific hosted impact answers were NOT_RUN.
+
+## Session 21 — JavaScript and TypeScript revision evidence
+
+Status: READY_FOR_REVIEW (owner acceptance pending).
+
+The parser uses the existing application-owned TypeScript compiler, versioned
+fingerprints and exact source line ranges. It reads source text only. Missing
+Node.js/compiler dependencies retain the basic structural scan with partial
+extraction status. Syntax errors and ambiguous declarations cannot establish
+symbol removal. Existing class/function references and ownership edge direction
+are retained. The backend draft review uses the same parser, and publication
+rejects JS/TS syntax errors detected by the compiler. The current snapshot is
+never altered by publication.
+
+| Command | Observed result |
+| --- | --- |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_revision_comparison.py -k 'javascript_typescript_revision_symbols and local' -q -p no:cacheprovider` | Failed before implementation because comparable fingerprint evidence was missing. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_draft_impact.py -k typescript -q -p no:cacheprovider` | Failed before draft implementation; the report returned `file_only`. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_revision_comparison.py backend/tests/test_draft_impact.py -k 'not neo4j' -q -p no:cacheprovider` | 9 passed, 2 deselected. Covers JS/TS/JSX/TSX comparisons, source locations, ownership, malformed syntax, duplicate/overloaded declarations, unavailable compiler fallback and immutable TypeScript publication. |
+| `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome 'C:/Program Files/Google/Chrome/Application/chrome.exe'` | Connected Chrome test passed, including real TypeScript import, opening source, backend symbol comparison, revised snapshot creation and retained edited source, alongside the existing connected workflows. |
+| `npm.cmd --prefix frontend test` | 34 passed. |
+| `npm.cmd --prefix frontend run lint` | Passed. |
+| `npm.cmd --prefix frontend run build` | Passed with the existing large-chunk warning. |
+| `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/run_disposable_neo4j_tests.ps1 -Neo4jDirectory "$bundle/neo4j-community-5.26.0" -JavaDirectory $java` | Initial startup check failed before pytest. The temporary Neo4j instance started afterwards. Its executable, command line, configuration path and loopback-only Bolt settings were verified before testing. |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests -q -rs -p no:cacheprovider` | 214 passed, zero skipped, against the verified disposable Neo4j 5.26.0 instance on port 17687. The runner's existing `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`, `GRAPHTRACE_STORE` and `GRAPHTRACE_PHASE{4,5,6}_NEO4J_{URI,PASSWORD}` variables were set to the disposable test configuration. The test instance was stopped afterwards. |
+| `git diff --check` | Passed. |
+
+The runtime was Node.js 24.19.0 with TypeScript 6.0.3 from the existing
+frontend installation. Public GitHub and hosted AI checks were NOT_RUN in
+this slice. The earlier owner exceptions and review requirements remain.
+
+## Session 22 — JavaScript/TypeScript dependencies and Phase 8 evaluation
+
+Status: READY_FOR_REVIEW (owner acceptance pending).
+
+The existing compiler now binds source declarations in a closed virtual
+filesystem of admitted repository files. It records `IMPORTS` from the
+importing file to the uniquely resolved relative module or re-export and
+`CALLS` from a modeled caller to a uniquely bound modeled target. Source
+locations, original edge direction and `static_analysis` provenance are
+retained. Supported calls include named, default and namespace imports,
+local functions and resolvable class methods. Cross-file calls require a
+reachable static module path. Ambiguous modules, shadowed bindings, type-only
+value calls and missing or external modules do not create guessed edges.
+`dependency_extraction` reports parsed, partial or not evaluated on source
+files. Dynamic imports, CommonJS, indirect runtime dispatch, package aliases,
+unmodeled declarations and type correctness remain limited. A fresh import
+is needed to obtain evidence for previously analyzed snapshots.
+
+| Command | Observed result |
+| --- | --- |
+| `backend/venv/Scripts/python.exe -m pytest backend/tests/test_javascript_dependencies.py -k local -q -p no:cacheprovider` | Initially failed because no import or call edges existed. Additional tests exposed a call through an unsupported `require` and a malformed re-export. The corrected local run passed, including ambiguous explicit and extensionless imports, type-only and shadowed bindings, module index/default exports, reverse impact paths, changed call-target link review and baseline preservation. |
+| `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome 'C:/Program Files/Google/Chrome/Application/chrome.exe' --self-check` | Passed all connected browser checks, including TypeScript caller impact with original `CALLS` evidence, draft publication, and analysis of the checked-in GraphTrace repository with a natural-language module inventory. |
+| `backend/venv/Scripts/python.exe -m scripts.phase8_baseline --samples 10` | Passed the pinned two-revision evaluation below. An initial run incorrectly asserted traversal could not be depth-limited. The final command records the actual truncation status. |
+| `scripts/run_disposable_neo4j_tests.ps1 -Neo4jDirectory <temporary Neo4j 5.26.0 directory> -JavaDirectory <temporary JDK directory>` | 216 backend tests passed, zero skips, one existing Starlette deprecation warning. The runner stopped its verified disposable instance. |
+| `npm.cmd --prefix frontend test` and `npm.cmd --prefix frontend run lint` | 34 tests passed and lint passed. |
+| `npm.cmd --prefix frontend run build` | Passed with the existing large-chunk warning. |
+| `node --check backend/artifact_intelligence/javascript_ast.cjs` and `node --check backend/artifact_intelligence/javascript_dependencies.cjs` | Passed. |
+| `git diff --check` | Passed. |
+
+### P8.7 measured baseline evaluation
+
+`scripts/phase8_baseline.py` uses the local parser and API on a disposable
+JSON store. The dataset is the pinned
+`cfc2766a7ee6d8ba2a48984abdf6608ac9bef34f:sample_project`; the baseline graph
+contained 317 nodes and 614 relationships. The revision changes only the
+login error message in `src/auth_service.py`. The script labels six relevant
+and eight unrelated review targets from inspected source, tests, requirement
+mappings and documentation. The changed-file heuristic returns review
+artifacts in the edited file excluding the selected symbol. Graph impact
+uses depth 3 and a 200-candidate bound; the returned traversal was truncated.
+Results outside the explicitly labeled targets are reported separately.
+
+| Measure | Changed-file heuristic | Stored graph impact |
+| --- | ---: | ---: |
+| Labeled true positives | 0 | 4 |
+| Labeled false positives | 3 | 0 |
+| Labeled false negatives | 6 | 2 |
+| Precision on labeled targets | 0% | 100% |
+| Recall on labeled targets | 0% | 66.7% |
+| Median of 10 local API measurements | 26.036 ms | 17.702 ms |
+| Python request allocation peak | 3,317,659 bytes | 2,986,176 bytes |
+
+The missed targets were `src/controllers.py::AuthController.handle_login`
+(untyped injected receiver) and the `Traceability & Dependency Chains`
+section of `architecture.md` (no file-qualified login reference). This is a
+small source-reviewed fixture, with no runtime coverage or project-wide
+accuracy claim. Allocation measurements cover the Python request process,
+not compiler subprocesses. Neither provider calls nor repository code execution
+were needed. Six historical login links returned `review_required`, the
+unrelated order test remained unchanged, and all returned impact path edges
+existed in the baseline graph. No historical login link was silently retained.
+
+In the same run, the initial full import took 1,004.217 ms, edited-file
+preview took 595.990 ms, and independent full revised import took 1,080.446 ms.
+Both preview and full revised analysis reported exactly the modified function
+`src/auth_service.py::AuthService.login`. The preview and publication have
+different output scopes, so these measurements establish an observed
+edited-file preview advantage for this fixture only. Full graph publication
+still rebuilds cross-file evidence to preserve correctness.
+
+### Current Phase 8 disposition
+
+| Development guide item | Implementation evidence | Status |
+| --- | --- | --- |
+| P8.1 Baseline change review | Stored entity and requirement impact, original paths and evidence states | READY_FOR_REVIEW |
+| P8.2 Change detection | Immutable ZIP, Git and editor revisions, Python and JS/TS declaration fingerprints, conservative move/rename candidates | READY_FOR_REVIEW |
+| P8.3 Impact traversal | Bounded reverse dependency and ownership traversal, including new static TypeScript imports and calls | READY_FOR_REVIEW |
+| P8.4 Test and documentation impact | Stored linked artifacts, scoped exclusions and evidence paths | READY_FOR_REVIEW |
+| P8.5 Evidence and before/after | Separate graphs, gained/stale/retained/review-required links and persistent review decisions | READY_FOR_REVIEW |
+| P8.6 Review UI | Connected browser verified Change Impact, source navigation, draft publication and revision/link review | READY_FOR_REVIEW |
+| P8.7 Baseline evaluation | Reproducible pinned two-revision comparison and disclosed labeled metrics | READY_FOR_REVIEW |
+
+The supported workflow includes incremental edited-file preview and immutable
+full reconstruction on publication. Further cross-revision parser reuse and
+in-place graph mutation are optimization work. Private GitHub credentials and
+native desktop picker interaction remain owner checks. Local model verification
+remains the previously accepted exception. No owner acceptance is recorded for
+Session 21 or Session 22.

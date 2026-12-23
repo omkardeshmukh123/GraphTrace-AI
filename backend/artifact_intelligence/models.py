@@ -37,6 +37,7 @@ class RelationshipType:
     HAS_README   = "HAS_README"  # Repository→README
     DEFINES      = "DEFINES"     # File→Class, File→Function
     CALLS        = "CALLS"       # Calling function → referenced function
+    IMPORTS      = "IMPORTS"     # Importing file → imported file
 
 
 # ─── Core Data Models ─────────────────────────────────────────────────────────

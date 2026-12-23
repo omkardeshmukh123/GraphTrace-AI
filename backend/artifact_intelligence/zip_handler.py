@@ -23,7 +23,9 @@ from dataclasses import dataclass, field
 CODE_EXTENSIONS = {
     ".py",   # Python
     ".js",   # JavaScript
+    ".jsx",
     ".ts",   # TypeScript
+    ".tsx",
     ".java", # Java (detected, not deeply parsed in Phase 1)
     ".go",   # Go  (detected, not deeply parsed in Phase 1)
 }

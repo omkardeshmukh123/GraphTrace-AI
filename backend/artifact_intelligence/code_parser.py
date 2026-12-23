@@ -33,6 +33,7 @@ from .models import (
     EntityType, RelationshipType,
 )
 from .python_evidence import python_source_evidence
+from .javascript_evidence import JAVASCRIPT_EXTENSIONS, javascript_relationships, repository_javascript_evidence
 
 
 # ─── Per-language regex patterns ──────────────────────────────────────────────
@@ -65,7 +66,9 @@ JS_PATTERNS = LangPatterns(
 LANG_MAP: dict[str, tuple[str, LangPatterns]] = {
     ".py": ("Python", PYTHON_PATTERNS),
     ".js": ("JavaScript", JS_PATTERNS),
+    ".jsx": ("JavaScript", JS_PATTERNS),
     ".ts": ("TypeScript", JS_PATTERNS),   # TS uses same surface patterns
+    ".tsx": ("TypeScript", JS_PATTERNS),
 }
 
 
@@ -141,13 +144,30 @@ class CodeParser:
             ))
 
         # ── 3. Parse each file ─────────────────────────────────────────────
+        javascript_records = repository_javascript_evidence(code_files, root_path)
         for fp in code_files:
             ext = fp.suffix.lower()
             if ext not in LANG_MAP:
                 continue  # Not a Phase 1 language
 
             language, patterns = LANG_MAP[ext]
-            parsed = self._parse_file(fp, language, patterns)
+            record = javascript_records.get(fp.relative_to(root_path).as_posix())
+            evidence = {}
+            if record is None:
+                parsed = self._parse_file(fp, language, patterns)
+            else:
+                parsed = ParsedFile(path=fp, language=language)
+                for symbol in record["symbols"]:
+                    name, parent = symbol["name"], symbol["parent"]
+                    evidence[(symbol["type"], parent, name)] = {
+                        key: symbol[key] for key in ("line_start", "line_end", "revision_fingerprint")
+                    }
+                    if symbol["type"] == "class":
+                        parsed.classes.append(name)
+                    elif parent:
+                        parsed.methods_by_class.setdefault(parent, []).append(name)
+                    else:
+                        parsed.top_functions.append(name)
 
             # ── FILE entity ────────────────────────────────────────────────
             rel_path = fp.relative_to(root_path)
@@ -165,6 +185,10 @@ class CodeParser:
                     "project_id": project_id,
                     "class_count": len(parsed.classes),
                     "function_count": len(parsed.top_functions),
+                    **({"symbol_extraction": record["status"] if record else "partial"}
+                       if ext in JAVASCRIPT_EXTENSIONS else {}),
+                    **({"dependency_extraction": record.get("dependency_extraction", "not_evaluated") if record else "not_evaluated"}
+                       if ext in JAVASCRIPT_EXTENSIONS else {}),
                 },
             ))
 
@@ -187,6 +211,7 @@ class CodeParser:
                         "language": language,
                         "file_path": str(rel_path),
                         "project_id": project_id,
+                        **evidence.get(("class", None, class_name), {}),
                     },
                 ))
                 relationships.append(Relationship(
@@ -208,6 +233,7 @@ class CodeParser:
                             "parent_class": class_name,
                             "is_method": True,
                             "project_id": project_id,
+                            **evidence.get(("function", class_name, method_name), {}),
                         },
                     ))
                     relationships.append(Relationship(
@@ -228,6 +254,7 @@ class CodeParser:
                         "file_path": str(rel_path),
                         "is_method": False,
                         "project_id": project_id,
+                        **evidence.get(("function", None, func_name), {}),
                     },
                 ))
                 relationships.append(Relationship(
@@ -237,6 +264,7 @@ class CodeParser:
                 ))
 
         relationships.extend(python_source_evidence(code_files, root_path, entities))
+        relationships.extend(javascript_relationships(javascript_records, entities))
 
         # ── 4. Build summary metadata ──────────────────────────────────────
         metadata = {

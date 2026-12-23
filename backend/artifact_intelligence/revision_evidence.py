@@ -76,7 +76,7 @@ def retain_revision_fingerprints(nodes: list[Node], root: Path) -> None:
             if node.type in FILE_TYPES:
                 props["revision_fingerprint"] = file_record
                 if node.type in {"FILE", "TEST_FILE"}:
-                    props["symbol_extraction"] = extraction
+                    props.setdefault("symbol_extraction", extraction)
             elif isinstance(props.get("line_start"), int):
                 record = definitions.get((props["line_start"], node.name.rsplit(".", 1)[-1]))
                 if record:

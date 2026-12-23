@@ -117,11 +117,48 @@ def test_partial_extraction_never_claims_symbol_removal(tmp_path):
         first = client.post("/projects/analyze", files=archive({"app.py": "def login():\n    return 1\n",
                                                               "client.js": "function checkout() { return 1; }"})).json()["id"]
         second = client.post("/projects/analyze", files=archive({"app.py": "def broken(",
-                                                               "client.js": "const value = 2;"})).json()["id"]
+                                                               "client.js": "function broken("})).json()["id"]
         report = client.get(f"/projects/{second}/revisions/compare", params={"baseline_id": first, "limit": 200}).json()
         for name in ("login", "checkout"):
             row = next(item for item in report["items"] if item["before"] and item["before"]["name"] == name)
             assert row["status"] == "not_evaluated", row
+
+
+@pytest.mark.parametrize("store", ["local", "neo4j"])
+def test_javascript_typescript_revision_symbols(tmp_path, request, store):
+    settings = (Settings(_env_file=None, data_dir=tmp_path, store="local", parser=PARSER)
+                if store == "local" else request.getfixturevalue("phase4_neo4j_settings").model_copy(update={"parser": PARSER}))
+    before = {
+        "client.js": "export function checkout() { return 1; }\nfunction removed() { return 99; }\n",
+        "service.ts": "export class Service {\n  run(value: number) { return value + 1; }\n}\nconst oldName = () => 42;\n",
+        "view.tsx": "export const View = () => <div>hello</div>;\n",
+        "widget.jsx": "export function Widget() { return <span>ok</span>; }\n",
+    }
+    after = {
+        "client.js": "export function checkout() { return 2; }\n",
+        "service.ts": "// shifted\nexport class Service {\n  run(value: number) { return value + 2; }\n}\nconst newName = () => 42;\n",
+        "view.tsx": "// comment\nexport const View = () => <div>hello</div>;\n",
+        "widget.jsx": "export function Widget() { return <span>new</span>; }\n",
+    }
+    with TestClient(create_app(settings)) as client, ExitStack() as cleanup:
+        old = upload(client, before, "")
+        cleanup.callback(client.delete, f"/projects/{old}")
+        new = upload(client, after, "")
+        cleanup.callback(client.delete, f"/projects/{new}")
+        result = client.get(f"/projects/{new}/revisions/compare", params={"baseline_id": old, "limit": 200}).json()
+        rows = {(row["after"] or row["before"])["name"]: row for row in result["items"]}
+        for name, status in {"checkout": "modified", "removed": "removed", "run": "modified",
+                             "Service": "modified", "newName": "renamed", "Widget": "modified"}.items():
+            assert rows[name]["status"] == status, rows[name]
+        unchanged = client.get(f"/projects/{new}/revisions/compare", params={"baseline_id": old, "status": "unchanged"}).json()
+        assert any(row["after"]["name"] == "View" for row in unchanged["items"])
+        graph = client.get(f"/projects/{new}/backup").json()["graph"]
+        method = next(node for node in graph["nodes"] if node["name"] == "run")
+        assert method["properties"]["reference"] == "service.ts::Service.run"
+        assert method["properties"]["line_start"] == 3
+        owner = next(node for node in graph["nodes"] if node["name"] == "Service")
+        assert any(edge["source"] == owner["id"] and edge["target"] == method["id"] and edge["type"] == "CONTAINS"
+                   for edge in graph["relationships"])
 
 
 def test_docstring_with_multiple_described_symbols_is_ambiguous():
@@ -145,3 +182,22 @@ def test_docstring_with_multiple_described_symbols_is_ambiguous():
     section = next(item for item in result.items if item.before and item.before.id == "section")
     assert section.status == "ambiguous"
     assert section.after is None
+
+
+def test_javascript_fallback_and_ambiguous_declarations(tmp_path, monkeypatch):
+    from backend.artifact_intelligence import javascript_evidence as evidence
+    from backend.artifact_intelligence.pipeline import parse_project
+
+    (tmp_path / "service.ts").write_text("class Service {\n  run() { return 1; }\n  static run() { return 2; }\n}\n"
+                                        "function load(value: string): string;\nfunction load(value: string) { return value; }\n", encoding="utf-8")
+    graph = parse_project(project_id="ambiguity", repository_root=tmp_path, requirements_text=None)
+    file = next(node for node in graph.nodes if node.type == "FILE")
+    assert file.properties["symbol_extraction"] == "partial"
+    assert not any(node.name in {"run", "load"} for node in graph.nodes)
+    (tmp_path / "service.ts").write_text("function run() { return 1; }\n", encoding="utf-8")
+    monkeypatch.setattr(evidence.shutil, "which", lambda _: None)
+    fallback = parse_project(project_id="fallback", repository_root=tmp_path, requirements_text=None)
+    file = next(node for node in fallback.nodes if node.type == "FILE")
+    assert file.properties["symbol_extraction"] == "partial"
+    run = next(node for node in fallback.nodes if node.name == "run")
+    assert "revision_fingerprint" not in run.properties

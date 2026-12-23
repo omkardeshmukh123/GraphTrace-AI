@@ -23,6 +23,7 @@ from backend.app.parser_worker import run_parser
 from backend.app.plugins import load_plugin
 from backend.app.source_retention import GIT_SOURCE_LOCK, git_source_archive_path, ensure_new_snapshot
 from backend.app.uploads import exclusion_reason, extract_repository
+from backend.artifact_intelligence.javascript_evidence import JAVASCRIPT_EXTENSIONS, javascript_evidence
 
 
 class DraftFile(Contract):
@@ -93,7 +94,12 @@ def review_drafts(graph, request: DraftImpactRequest, settings):
         if not file_seeds:
             file_seeds = [node for node in graph.nodes if node.properties.get("path") == path and node.type in {"TEST_FILE", "DOCUMENT"}]
         seeds.extend(node.id for node in file_seeds if node.id not in seeds)
-        if Path(path).suffix.lower() != ".py":
+        suffix = Path(path).suffix.lower()
+        if suffix in JAVASCRIPT_EXTENSIONS:
+            editable[path] = draft
+            file_reports.append({"path": path, "status": "parsed", "reason": "The trusted static parser evaluates this edited file."})
+            continue
+        if suffix != ".py":
             file_reports.append({"path": path, "status": "file_only", "reason": "File content changed; comparable symbol fingerprints are unavailable for this format."})
             continue
         try:
@@ -121,6 +127,20 @@ def review_drafts(graph, request: DraftImpactRequest, settings):
             except Exception as exc:
                 raise AppError(502, "draft_parser_failed", "The configured parser could not analyze the draft.") from exc
         paths = set(editable)
+        baseline_extraction = {node.properties.get("path"): node.properties.get("symbol_extraction")
+                               for node in graph.nodes if node.type == "FILE"}
+        draft_extraction = {node.properties.get("path"): node.properties.get("symbol_extraction")
+                            for node in parsed.nodes if node.type == "FILE"}
+        for report in file_reports:
+            path = report["path"]
+            if path not in editable or Path(path).suffix.lower() not in JAVASCRIPT_EXTENSIONS:
+                continue
+            if draft_extraction.get(path) == "parse_error":
+                report.update(status="not_evaluated", reason="Draft JavaScript/TypeScript syntax is invalid. Symbol removal cannot be established.")
+            elif draft_extraction.get(path) != "parsed" or baseline_extraction.get(path) != "parsed":
+                report.update(status="file_only", reason="Complete comparable symbol extraction is unavailable for the draft or baseline.")
+                if path not in draft_extraction:
+                    paths.discard(path)
         changes = [item for item in revision_items(_path_graph(graph, paths), _path_graph(parsed, paths))
                    if item.status != "unchanged"]
     items, truncated = traverse_impact(graph, seeds, request.max_depth, request.limit)
@@ -138,6 +158,11 @@ def publish_draft_revision(graph, request: DraftImpactRequest, settings, store):
     edits = {file.path: draft for file, draft in verified_drafts(graph, request, settings) if file.original != file.draft}
     if not edits:
         raise AppError(422, "draft_empty", "Edit at least one source file before creating a revision.")
+    js_records = javascript_evidence({path: content for path, content in edits.items()
+                                      if Path(path).suffix.lower() in JAVASCRIPT_EXTENSIONS})
+    for path, record in js_records.items():
+        if record["status"] == "parse_error":
+            raise AppError(422, "draft_syntax_invalid", f"Fix the JavaScript/TypeScript syntax before creating a revision: {path}")
     for path, content in edits.items():
         if Path(path).suffix.lower() == ".py":
             try:

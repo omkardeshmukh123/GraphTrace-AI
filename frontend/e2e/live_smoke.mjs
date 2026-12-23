@@ -143,6 +143,54 @@ try {
     assert.ok((await page.request.delete(base + 'api/projects/' + draftRevisionId)).ok());
   }
 
+  const tsZip = new JSZip();
+  const tsOriginal = 'export const calculate = (value: number) => value + 1;\n';
+  tsZip.file('typescript-review/calculate.ts', tsOriginal);
+  tsZip.file('typescript-review/caller.ts', "import { calculate } from './calculate';\nexport function caller() { return calculate(2); }\n");
+  tsZip.file('typescript-review/unrelated.ts', 'export function unrelated() { return 42; }\n');
+  const tsImport = await page.request.post(base + 'api/projects/analyze', {multipart: {
+    repository: {name:'typescript-review.zip', mimeType:'application/zip', buffer:await tsZip.generateAsync({type:'nodebuffer'})},
+  }});
+  assert.equal(tsImport.status(), 201, await tsImport.text());
+  const tsId = (await tsImport.json()).id;
+  let tsRevisionId;
+  try {
+    const graph = await (await page.request.get(base + 'api/projects/' + tsId + '/graph')).json();
+    const calculate = graph.nodes.find(node => node.properties?.reference === 'calculate.ts::calculate');
+    const caller = graph.nodes.find(node => node.properties?.reference === 'caller.ts::caller');
+    assert.ok(calculate && caller);
+    assert.ok(graph.relationships.some(edge => edge.source === caller.id && edge.target === calculate.id && edge.type === 'CALLS'));
+    await go('/projects/' + tsId + '/change-impact?mode=entity&entityId=' + calculate.id);
+    const callerRow = page.locator('.impact-table').getByRole('row').filter({hasText:'caller'}).filter({hasText:'Evidence path'}).first();
+    await callerRow.waitFor();
+    await callerRow.getByText('Evidence path', {exact:true}).click();
+    assert.match(await callerRow.innerText(), /CALLS/);
+    assert.equal(await page.locator('.impact-table').getByText('unrelated', {exact:true}).count(), 0);
+    console.log('PASS live TypeScript caller impact and original CALLS evidence');
+    await go('/projects/' + tsId + '/editor?path=calculate.ts');
+    await page.locator('.monaco-editor .view-lines').getByText('calculate', {exact:false}).waitFor();
+    await page.evaluate(async ({id, original}) => {
+      const {saveFileDraft} = await import('/src/draftStore.ts');
+      saveFileDraft(id, {path:'calculate.ts', original, draft:original.replace('+ 1', '+ 2'),
+        lastAnalyzed:null, snapshotVersion:'test', updatedAt:0, isFixture:false});
+    }, {id:tsId, original:tsOriginal});
+    await go('/projects/' + tsId + '/change-impact?mode=editor');
+    const changes = page.getByRole('region', {name:'Backend draft changes'});
+    await changes.getByRole('row').filter({hasText:'calculate.ts::calculate'}).getByText('modified', {exact:false}).waitFor();
+    await changes.getByRole('button', {name:'Create revised snapshot'}).click();
+    await wait(() => new URLSearchParams(location.search).get('mode') === 'snapshot');
+    tsRevisionId = new URL(page.url()).pathname.split('/')[2];
+    assert.notEqual(tsRevisionId, tsId);
+    await page.getByRole('region', {name:'Stored snapshot comparison'}).getByRole('row')
+      .filter({hasText:'calculate.ts::calculate'}).waitFor();
+    const source = await (await page.request.get(base + 'api/projects/' + tsRevisionId + '/file', {params:{path:'calculate.ts'}})).json();
+    assert.equal(source.text, tsOriginal.replace('+ 1', '+ 2'));
+    console.log('PASS live TypeScript editor, backend symbol comparison and immutable revision publication');
+  } finally {
+    if (tsRevisionId) assert.ok((await page.request.delete(base + 'api/projects/' + tsRevisionId)).ok());
+    assert.ok((await page.request.delete(base + 'api/projects/' + tsId)).ok());
+  }
+
   await go(projectPath + '/change-impact?mode=requirement');
   const reqRows = page.locator('.spatial-feed-row');
   await reqRows.nth(1).click();

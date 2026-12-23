@@ -38,6 +38,7 @@ Local project data lives in `.data/`. Local configuration, uploaded archives, ex
 
 | Looking for | Start here |
 | --- | --- |
+| Confirmed remaining implementation and completion criteria | [Project closeout plan](docs/PROJECT_CLOSEOUT_PLAN.md) |
 | Current checkpoint, owner decisions and deferred checks | [Pre–Phase 8 readiness audit](docs/PRE_PHASE_8_READINESS_AUDIT.md) |
 | Change Impact implementation and revision comparison | [Phase 8 acceptance](docs/PHASE_8_ACCEPTANCE.md) |
 | Product scope and team ownership | [Master specification](docs/GraphTrace%20AI%20%E2%80%94%20Complete%20Project%20Master%20Specification.md) and [module breakdown](docs/GT_Modules.md) |
@@ -106,6 +107,17 @@ cd ../frontend
 npm install
 ```
 
+The backend also uses the installed frontend TypeScript compiler and Node.js
+for static JavaScript, TypeScript, JSX and TSX declaration fingerprints.
+If these are unavailable, imports retain the existing basic structural scan
+and mark symbol comparisons as partial. Earlier snapshots need a fresh import
+for comparable AST evidence. The parser reads source text without loading
+the imported project's configuration or executing its code.
+The same compiler resolves static relative ESM imports, re-exports and
+unambiguous symbol calls against admitted files only. Dynamic, CommonJS and
+external dependency resolution is limited. Reimport older JS/TS snapshots
+to obtain these dependency edges.
+
 ### 2. Configure Environment
 
 ```bash
@@ -142,10 +154,14 @@ cd frontend && npm run dev
 
 # Offline regression (live primary tests skip when no disposable database is configured)
 .\backend\venv\Scripts\python.exe -m pytest backend/tests --ignore=backend/tests/test_m2_graph.py -v -p no:cacheprovider
+
+# Phase 8 impact evaluation on the pinned CloudScale sample
+.\backend\venv\Scripts\python.exe -m scripts.phase8_baseline --samples 10
 ```
 
 See [Phase 4 acceptance and Phase 5 handoff](docs/PHASE_4_ACCEPTANCE.md) for the
-live Neo4j command, the browser workflow, and the current acceptance status.
+live Neo4j command and browser workflow. See [Phase 8 acceptance](docs/PHASE_8_ACCEPTANCE.md)
+for current revision and dependency checks and the labeled evaluation results.
 
 ---
 

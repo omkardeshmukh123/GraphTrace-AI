@@ -56,6 +56,7 @@ _REL_TYPE_MAP: dict[str, str] = {
     M1RelType.CONTAINS:   "CONTAINS",
     M1RelType.DEFINES:    "CONTAINS",    # FILE defines CLASS → CONTAINS in M3
     M1RelType.CALLS:      "CALLS",
+    M1RelType.IMPORTS:    "IMPORTS",
     M1RelType.HAS_README: "DOCUMENTED_BY",
     # Phase 4 — Architecture Intelligence
     ArchRelType.CONTAINS:          "CONTAINS",
@@ -150,7 +151,7 @@ def parse_project(
             props["is_method"] = entity.properties["is_method"]
         if entity.properties.get("parent_class"):
             props["parent_class"] = entity.properties["parent_class"]
-        for location in ("line_start", "line_end"):
+        for location in ("line_start", "line_end", "revision_fingerprint", "symbol_extraction", "dependency_extraction"):
             if entity.properties.get(location) is not None:
                 props[location] = entity.properties[location]
         # Phase 4 arch-specific properties

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from backend.app.config import Settings
 from backend.app.main import create_app
 from backend.tests.test_hardening import PARSER
+from backend.tests.test_hardening import archive
 
 
 def test_verified_editor_draft_uses_parser_and_preserves_snapshot(tmp_path):
@@ -62,3 +63,28 @@ def test_verified_editor_draft_uses_parser_and_preserves_snapshot(tmp_path):
         assert broken["files"][0]["status"] == "not_evaluated"
         assert not any(change["status"] == "removed" for change in broken["changes"])
         assert client.get(graph_url).json() == before
+
+
+def test_typescript_draft_review_and_publication(tmp_path):
+    original = "export const calculate = (value: number) => value + 1;\n"
+    draft = original.replace("+ 1", "+ 2")
+    settings = Settings(_env_file=None, data_dir=tmp_path, parser=PARSER)
+    with TestClient(create_app(settings)) as client:
+        imported = client.post("/projects/analyze", files=archive({"calculate.ts": original}))
+        assert imported.status_code == 201, imported.text
+        project = imported.json()["id"]
+        payload = {"files": [{"path": "calculate.ts", "original": original, "draft": draft}]}
+        url = f"/projects/{project}/draft/impact"
+        result = client.post(url, json=payload).json()
+        assert result["files"][0]["status"] == "parsed", result
+        assert any(row["status"] == "modified" and row["before"]["name"] == "calculate" for row in result["changes"])
+        revision = client.post(f"/projects/{project}/draft/revision", json=payload)
+        assert revision.status_code == 201, revision.text
+        current = revision.json()["id"]
+        assert client.get(f"/projects/{current}/file", params={"path": "calculate.ts"}).json()["text"] == draft
+        assert client.get(f"/projects/{project}/file", params={"path": "calculate.ts"}).json()["text"] == original
+        payload["files"][0]["draft"] = "export const calculate = ("
+        broken = client.post(url, json=payload).json()
+        assert broken["files"][0]["status"] == "not_evaluated"
+        assert not any(row["status"] == "removed" for row in broken["changes"])
+        assert client.post(f"/projects/{project}/draft/revision", json=payload).status_code == 422
