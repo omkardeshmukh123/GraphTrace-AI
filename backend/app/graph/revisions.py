@@ -14,7 +14,7 @@ RevisionStatus = Literal[
 STATUSES = ("added", "removed", "modified", "moved", "renamed", "moved_and_renamed",
             "unchanged", "ambiguous", "not_evaluated")
 SYMBOL_TYPES = {"CLASS", "FUNCTION", "METHOD", "INTERFACE"}
-TRACKED_TYPES = SYMBOL_TYPES | {"FILE", "TEST_FILE", "TEST_CLASS", "TEST_CASE",
+TRACKED_TYPES = SYMBOL_TYPES | {"API_ENDPOINT", "FILE", "TEST_FILE", "TEST_CLASS", "TEST_CASE",
                                 "DOCUMENT", "SECTION", "REQUIREMENT"}
 
 
@@ -87,7 +87,7 @@ def identity(node: Node, doc_targets: dict[str, str]):
     props = node.properties
     path = string(props.get("path"))
     reference = string(props.get("reference"))
-    if node.type in SYMBOL_TYPES | {"REQUIREMENT"}:
+    if node.type in SYMBOL_TYPES | {"REQUIREMENT", "API_ENDPOINT"}:
         key = reference
     elif node.type in {"FILE", "TEST_FILE"}:
         key = path or reference

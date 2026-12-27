@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from backend.app.models import Node
+from .extraction_cache import local_fact
 
 FILE_TYPES = {"FILE", "TEST_FILE", "DOCUMENT"}
 SYMBOL_TYPES = {"CLASS", "FUNCTION", "METHOD", "TEST_CLASS", "TEST_CASE"}
@@ -39,6 +40,15 @@ def definition_fingerprints(content: bytes, tree=None) -> dict[tuple[int, str], 
         return {}
 
 
+def _python_records(content):
+    try:
+        tree = ast.parse(content, type_comments=True)
+        records = definition_fingerprints(content, tree)
+        return "parsed", [[line, name, record] for (line, name), record in records.items()]
+    except (SyntaxError, ValueError, UnicodeError, RecursionError):
+        return "parse_error", []
+
+
 def retain_revision_fingerprints(nodes: list[Node], root: Path) -> None:
     root = root.resolve()
     by_path = defaultdict(list)
@@ -65,12 +75,8 @@ def retain_revision_fingerprints(nodes: list[Node], root: Path) -> None:
         definitions = {}
         extraction = "partial"
         if Path(path).suffix.lower() == ".py":
-            try:
-                tree = ast.parse(content, type_comments=True)
-                definitions = definition_fingerprints(content, tree)
-                extraction = "parsed"
-            except (SyntaxError, ValueError, UnicodeError, RecursionError):
-                extraction = "parse_error"
+            extraction, records = local_fact(path, content, "definitions", lambda: _python_records(content))
+            definitions = {(line, name): record for line, name, record in records}
         for node in entities:
             props = node.properties
             if node.type in FILE_TYPES:

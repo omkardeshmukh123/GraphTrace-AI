@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from hashlib import sha256
 from time import monotonic
 
 from backend.app.errors import AppError
@@ -43,12 +44,32 @@ def run_parser(parser_path, project_id, root, requirements, workspace, timeout, 
 
 
 def main(input_file, output_file):
+    from backend.artifact_intelligence.extraction_cache import ExtractionCache, OUTPUT, SEED, compatibility
+
     request = json.loads(Path(input_file).read_text(encoding="utf-8"))
     parser = load_plugin(request["parser"], "PARSER")
-    graph = ArtifactGraph.model_validate(parser(
-        project_id=request["project_id"], repository_root=Path(request["root"]),
-        requirements_text=request["requirements"],
-    ))
+    workspace = Path(input_file).parent
+    arguments = dict(project_id=request["project_id"], repository_root=Path(request["root"]),
+                     requirements_text=request["requirements"])
+    if request["parser"] in {"backend.artifact_intelligence.pipeline:parse_project",
+                             "backend.app.parsers.pipeline:parse_project"}:
+        seed = workspace / SEED
+        previous = seed.read_bytes() if seed.is_file() else None
+        cache = ExtractionCache.load(compatibility(request["parser"]), previous)
+        with cache.activate():
+            graph = ArtifactGraph.model_validate(parser(**arguments))
+        facts = cache.dump()
+        if facts and cache.entries:
+            (workspace / OUTPUT).write_bytes(facts)
+            project = next(node for node in graph.nodes if node.id == graph.project_id)
+            project.properties["extraction"] = {
+                "sha256": sha256(facts).hexdigest(),
+                "reused_files": len(cache.reused - cache.extracted),
+                "extracted_files": len(cache.extracted),
+                "reused": dict(cache.hits),
+            }
+    else:
+        graph = ArtifactGraph.model_validate(parser(**arguments))
     Path(output_file).write_text(graph.model_dump_json(), encoding="utf-8")
 
 

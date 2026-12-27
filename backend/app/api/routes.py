@@ -106,13 +106,35 @@ def project_evidence(project_id: Identifier, request: Request,
 
 @router.post("/projects/{project_id}/ask", tags=["GraphRAG"])
 def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request):
-    from backend.app.graph.answers import answer_question
-    from backend.app.graph.retrieval import bound_evidence, retrieve_evidence
+    from backend.app.graph.answers import answer_question, plan_search
+    from backend.app.graph.retrieval import REQUIREMENT_REFERENCE, bound_evidence, planned_evidence, retrieve_evidence
     settings = request.app.state.settings
-    evidence = bound_evidence(retrieve_evidence(request.app.state.store.get(project_id), body.question),
-                              settings.evidence_items_per_type, settings.evidence_excerpt_chars)
-    return {"evidence": evidence,
-            "answer": answer_question(settings, request.app.state.provider, body.question, evidence)}
+    index = request.app.state.semantic_documents
+
+    def rank(nodes, query):
+        # Short symbol titles have less shared context than Docs passages.
+        threshold = 0.32 if (settings.ai_provider == "openai" and
+                             settings.openai_embedding_model == "text-embedding-3-small") else 0.55
+        return index.rank(project_id, nodes, query, min_similarity=threshold, include_score=True)
+
+    runtime = request.app.state.provider
+    with index.project_lock(project_id):
+        graph = request.app.state.store.get(project_id)
+        evidence = retrieve_evidence(graph, body.question, rank=rank)
+    usage = {}
+    if evidence["status"] == "no_entity" and not REQUIREMENT_REFERENCE.search(body.question):
+        plan, usage = plan_search(settings, runtime, body.question)
+        if plan:
+            with index.project_lock(project_id):
+                graph = request.app.state.store.get(project_id)
+                evidence = planned_evidence(graph, plan, body.question, rank) or evidence
+    evidence = bound_evidence(evidence, settings.evidence_items_per_type, settings.evidence_excerpt_chars)
+    answer = answer_question(settings, runtime, body.question, evidence)
+    if usage:
+        totals = answer.setdefault("usage", {})
+        for key, count in usage.items():
+            totals[key] = totals.get(key, 0) + count
+    return {"evidence": evidence, "answer": answer}
 
 
 @router.get("/projects/{project_id}/tests", tags=["Tests"])
@@ -311,10 +333,10 @@ def evidence_report(project_id: Identifier, request: Request,
         overview = evidence["overview"]
         lines.extend(("", f"{overview['node_count']} graph entities and {overview['relationship_count']} relationships."))
     groups = ("highlights", "documents") if evidence.get("scope") == "project" else (
-        "implementations", "tests", "documents"
+        "highlights", "implementations", "tests", "documents"
     )
     for label in groups:
-        lines.extend(("", f"## {label.title()}"))
+        lines.extend(("", f"## {evidence.get('highlight_title', label.title()) if label == 'highlights' else label.title()}"))
         for item in evidence.get(label, []):
             path = " → ".join(step["name"] for step in item["graph_path"])
             lines.append(f"- {item['name']} ({item['path'] or 'source unavailable'}:{item['line_start'] or '?'}) · {path}")

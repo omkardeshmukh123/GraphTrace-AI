@@ -23,6 +23,7 @@ Called by M3's plugin system via backend/app/config.py:
 """
 
 import re
+from .api_endpoints import endpoint_artifacts
 from .documentation import document_artifacts
 from .test_intelligence import test_artifacts
 from .revision_evidence import fingerprint, retain_revision_fingerprints
@@ -233,6 +234,11 @@ def parse_project(
         if key not in seen_rels:
             seen_rels.add(key)
             m3_relationships.append(relationship)
+
+    endpoints, links = endpoint_artifacts(project_id, m1_data.metadata["code_stats"]["api_routes"],
+                                          m3_nodes, m3_relationships)
+    m3_nodes.extend(endpoints)
+    m3_relationships.extend(links)
 
     # ── Step 5: Parse requirements from Markdown SRS ──────────────────────────
     if requirements_text:

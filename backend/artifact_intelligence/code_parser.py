@@ -32,7 +32,9 @@ from .models import (
     Entity, Relationship, ArtifactData,
     EntityType, RelationshipType,
 )
-from .python_evidence import python_source_evidence, python_structure, read_python_modules
+from .api_endpoints import route_records
+from .extraction_cache import local_fact
+from .python_evidence import PythonResolver, python_structure, read_python_modules
 from .javascript_evidence import JAVASCRIPT_EXTENSIONS, javascript_relationships, repository_javascript_evidence
 
 
@@ -151,7 +153,12 @@ class CodeParser:
             language, patterns = LANG_MAP[ext]
             record = javascript_records.get(fp.relative_to(root_path).as_posix())
             if ext == ".py":
-                status, symbols = python_structure(python_modules[fp.relative_to(root_path).as_posix()])
+                path = fp.relative_to(root_path).as_posix()
+                module = python_modules[path]
+                if module is None:
+                    status, symbols = python_structure(module)
+                else:
+                    status, symbols = local_fact(path, fp.read_bytes(), "symbols", lambda: python_structure(module))
                 record = {"status": status, "symbols": symbols}
             evidence = {}
             if record is None:
@@ -264,11 +271,13 @@ class CodeParser:
                     target=func_id,
                 ))
 
-        relationships.extend(python_source_evidence(python_modules, entities))
+        resolver = PythonResolver(python_modules, entities)
+        relationships.extend(resolver.collect())
         relationships.extend(javascript_relationships(javascript_records, entities))
 
         # ── 4. Build summary metadata ──────────────────────────────────────
         metadata = {
+            "api_routes": route_records(resolver, javascript_records),
             "parser": "static-ast",
             "folder_count": len(all_folders),
             "file_count": len(code_files),

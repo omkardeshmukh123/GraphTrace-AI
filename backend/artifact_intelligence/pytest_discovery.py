@@ -6,6 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from .extraction_cache import local_fact
 from .zip_handler import ArtifactInventory
 
 
@@ -34,6 +35,10 @@ def _parse_file(file: Path, path: str) -> dict[str, Any]:
     except OSError:
         return {**result, "status": "unreadable"}
 
+    return local_fact(path, source, "pytest", lambda: _discover(source, path, result))
+
+
+def _discover(source, path, result):
     result["content_sha256"] = sha256(source).hexdigest()
     try:
         module = ast.parse(source, filename=path)

@@ -116,6 +116,11 @@ def traceability(graph: ArtifactGraph, requirement_id: str, max_depth: int) -> T
     # provide context and must never imply that other requirements are implemented.
     context = [edge for edge in graph.relationships if edge.type in DEPENDENCY_TYPES | {"CONTAINS"}]
     adjacent = adjacency(mappings + context, DEPENDENCY_TYPES | {"CONTAINS", "IMPLEMENTED_BY"})
+    # Walk from mapped code to its routes while retaining the original evidence direction.
+    endpoints = {node.id for node in graph.nodes if node.type == "API_ENDPOINT"}
+    for edge in context:
+        if edge.type == "DEPENDS_ON" and edge.source in endpoints:
+            adjacent.setdefault(edge.target, []).append((edge.source, edge))
     distances, parents, limited = traverse(requirement_id, adjacent, max_depth)
     paths = []
     for node_id in distances:

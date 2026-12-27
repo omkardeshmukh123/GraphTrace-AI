@@ -1220,3 +1220,85 @@ _Date_: 2026-12-24
   C1 is READY_FOR_REVIEW within the completed static-analysis scope.
 - C1 commands, measurements, acceptance and limitations are recorded in the
   [project closeout plan](PROJECT_CLOSEOUT_PLAN.md#c1-implementation-verification--session-24-2026-12-24).
+
+## Session 25 - C3 HTTP route evidence and change impact
+
+2026-12-24
+
+- Added static FastAPI and Express registration extraction using the Python and
+  TypeScript parsers. Imported application code stays inert. Separate method and
+  composed path identities retain handler and registration evidence.
+- Added API endpoint storage, requirement context, revision comparison and
+  historical link review. Change Impact filters affected APIs and links each
+  decorator to its source. Architecture links exposed routes to the editor.
+- Verified the shared-handler edit on local and disposable Neo4j storage.
+  GET and DELETE were affected, the health route was excluded and a changed
+  prefix produced added and removed registrations. The disposable regression
+  passed 225 backend tests. All 34 frontend tests, lint and build passed.
+- See the [C3 verification record](PROJECT_CLOSEOUT_PLAN.md#c3-implementation-and-verification)
+  for browser evidence and supported static patterns. C2 and C4 remain open.
+
+## Session 26 — C2 hybrid retrieval and OpenAI upgrade
+
+2026-12-24
+
+- Added source evidence for code, requirements, architecture, tests and
+  documentation questions. Caller and dependency explanations use actual
+  directed paths. The Ask AI source panel displays the stored edge names.
+- Preserved deterministic evidence and project-scoped caching. A live synthetic
+  paraphrase exposed an overly restrictive similarity cutoff. Retesting
+  recovered the expected payment routine and excluded satellite telemetry.
+- Switched OpenAI generation to GPT-6.1 Terra at low reasoning effort and
+  retained explicit prompt caching. Local secrets stay in the ignored environment.
+- Disposable backend regression passed 235 tests, zero skips. Frontend tests
+  passed 34 cases. Build, lint and Chrome checks passed. See the
+  [C2 record](PROJECT_CLOSEOUT_PLAN.md#c2-verification--session-26).
+  C4 and human review remain open.
+
+### Session 26 follow-up: project summaries and architecture questions
+
+Reproduced the module, technology, implementation and architecture follow-up
+questions. Ask AI now prioritizes root documentation, supplies retained symbol
+evidence and keeps the prior inventory topic for a scoped architecture recheck.
+The local snapshot check found the Neo4j store and writer. Synthetic live
+generation distinguished source use from a README-only label. The final
+disposable regression passed 237 backend tests. Frontend checks passed 34
+tests, lint, build and the connected Chrome workflow. See the C2 verification
+record for the temporary runner cleanup issue and evidence limits.
+
+### Session 26 follow-up: conversational questions
+
+Ask AI now interprets informal phrasing before matching entities. A single
+optional provider rewrite can suggest a retrieval action after a miss.
+Short follow-ups use the preceding project topic or qualified symbol. Tested
+direct call direction, unsupported questions, missing references, offline
+fallback and a live synthetic Hinglish request. The final regression passed
+255 backend tests, 34 frontend tests and connected Chrome. See the
+[conversational checks](PROJECT_CLOSEOUT_PLAN.md#conversational-ask-ai-verification)
+for provider limits and verification details.
+
+## Session 27 - C4.1 independent rebuild baseline
+
+Compared a published draft with a cold parse in a separate workspace. The
+oracle caught a root-name mismatch that affected architecture. Stale caller
+links, changed source ranges, missing edges, moved files, duplicate publication
+and prior snapshot contents are covered. Four local tests passed. After
+registering the disposable fixture, the combined local/Neo4j draft and revision
+suite passed 14 tests. C4 remains open. See the [closeout record](PROJECT_CLOSEOUT_PLAN.md#c41---cold-rebuild-comparison-baseline).
+
+## Session 28 - C4.2 verified reuse across published snapshots
+
+2026-12-27
+
+- Added per-snapshot symbols, definition fingerprints, pytest discovery and
+  docstring reuse for unchanged Python files in the approved built-in parser.
+  Retained source and facts publish together. Every revision recomputes
+  project-wide links and preserves historical identities and evidence.
+- The real draft and Git baselines matched independent cold builds in the
+  local and disposable Neo4j stores. The full backend run passed 264 cases
+  with no skips. Connected Chrome verified draft, Git and source workflows.
+- On the pinned sample, 13 of 14 Python files reused all eligible passes.
+  The three-pair median for the parser was 0.8284 seconds cold and 0.6058
+  seconds warm. These are parser measurements only. See the
+  [C4.2 record](PROJECT_CLOSEOUT_PLAN.md#c42---verified-local-extraction-reuse)
+  for commands, failed checks, resource data and scope. Owner review is open.

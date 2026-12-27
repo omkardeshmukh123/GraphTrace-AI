@@ -152,6 +152,70 @@ try {
     assert.ok((await page.request.delete(base + 'api/projects/' + draftRevisionId)).ok());
   }
 
+  await go(projectPath + '/ask');
+  await page.locator('#evidence-question').fill('Who calls verify_password?');
+  await page.getByRole('button', {name:'Send question'}).click();
+  const callers = page.locator('.ask-evidence-group').filter({hasText:'Direct callers'});
+  await callers.waitFor({state:'attached', timeout:30000});
+  if (!(await callers.isVisible())) await page.getByText('Sources and graph details').click();
+  await callers.waitFor();
+  assert.match(await callers.innerText(), /login.*CALLS.*verify_password/);
+  assert.match(await callers.innerText(), /auth_service.py:/);
+  console.log('PASS Ask AI exposes stored caller direction and source without generation');
+
+  await page.locator('#evidence-question').fill('and what does it call?');
+  await page.getByRole('button', {name:'Send question'}).click();
+  const followUp = page.locator('.ask-turn').last();
+  await followUp.locator('.ask-evidence-group').filter({hasText:'Direct callees'}).waitFor({state:'attached', timeout:15000});
+  assert.match(await followUp.innerText(), /verify_password/);
+  assert.equal(await followUp.getByText('Multiple matching entities').count(), 0);
+  console.log('PASS symbol follow-up preserves the selected method and reverses the question direction');
+
+  for (const prompt of ['list down all the modules in the project',
+                        'tell me about all the technologies used in this project',
+                        'go throught the architecture and find again']) {
+    await page.locator('#evidence-question').fill(prompt);
+    await page.getByRole('button', {name:'Send question'}).click();
+    const latest = page.locator('.ask-turn').last();
+    const title = prompt.startsWith('list') ? 'Project modules' : 'Project technologies';
+    await latest.locator('.ask-evidence-group').filter({hasText:title}).waitFor({state:'attached', timeout:15000});
+    if (prompt.startsWith('go ')) await latest.getByText(/Using context:/).waitFor();
+    assert.equal(await latest.getByText('Multiple matching entities').count(), 0);
+  }
+  console.log('PASS project modules, technologies and scoped architecture follow-up');
+
+  const routeZip = new JSZip();
+  routeZip.file('http/backend/main.py', 'from fastapi import FastAPI\nfrom .routes import users\napp = FastAPI()\napp.include_router(users, prefix="/api/v1")\n');
+  routeZip.file('http/backend/routes.py', 'from fastapi import APIRouter\nusers = APIRouter(prefix="/users")\n@users.get("/{id}")\n@users.delete("/{id}")\ndef shared(id): return 1\n@users.get("/health")\ndef health(): return True\n');
+  routeZip.file('http/README.md', '# Static HTTP fixture');
+  const routeUpload = await page.request.post(base + 'api/projects/analyze', {multipart: {
+    repository: {name:'http.zip', mimeType:'application/zip', buffer:await routeZip.generateAsync({type:'nodebuffer'})},
+  }});
+  assert.equal(routeUpload.status(), 201, await routeUpload.text());
+  const routeId = (await routeUpload.json()).id;
+  try {
+    const root = '/projects/' + routeId;
+    const imported = await (await page.request.get(base + 'api' + root + '/graph')).json();
+    const handler = imported.nodes.find(node => node.properties.reference === 'backend/routes.py::shared');
+    assert.ok(handler);
+    for (const verb of ['GET', 'DELETE']) {
+      await go(root + '/change-impact?mode=entity&entityId=' + handler.id);
+      await page.getByRole('tab', {name:'Affected APIs (2)'}).click();
+      const report = page.locator('.impact-table');
+      const row = report.getByRole('row').filter({hasText:verb + ' /api/v1/users/{id}'});
+      await row.getByText('Evidence path', {exact:true}).click();
+      assert.match(await row.innerText(), /DEPENDS_ON/);
+      assert.doesNotMatch(await report.innerText(), /health/);
+      await row.getByRole('button', {name:'Open in Editor'}).click();
+      await page.locator('.ide-tab.active').getByText('routes.py').waitFor();
+      const line = verb === 'GET' ? 3 : 4;
+      await page.locator('.ide-statusbar').getByText(new RegExp('Ln ' + line + ',')).waitFor();
+    }
+    console.log('PASS composed FastAPI impact excludes health and opens both registration lines');
+  } finally {
+    assert.ok((await page.request.delete(base + 'api/projects/' + routeId)).ok());
+  }
+
   const tsZip = new JSZip();
   const tsOriginal = 'export const calculate = (value: number) => value + 1;\n';
   tsZip.file('typescript-review/calculate.ts', tsOriginal);

@@ -9,7 +9,17 @@ import ast
 import re
 
 from backend.app.models import CODE_TYPES, Node, Relationship, make_node_id
+from .extraction_cache import local_fact
 from .zip_handler import ZipHandler
+
+
+def _docstrings(content):
+    tree = ast.parse(content)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            text = ast.get_docstring(node, clean=False)
+            if text:
+                yield node.lineno, node.body[0].lineno, node.body[0].end_lineno, text
 
 
 def document_artifacts(project_id: str, root: Path, existing: list[Node]):
@@ -122,31 +132,30 @@ def document_artifacts(project_id: str, root: Path, existing: list[Node]):
     for file in sorted(inventory.code_files):
         if file.suffix.lower() != ".py" or file.is_symlink():
             continue
+        path = file.relative_to(root).as_posix()
         try:
-            content = file.read_text(encoding="utf-8-sig")
-            tree = ast.parse(content)
+            raw = file.read_bytes()
+            content = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+            records = local_fact(path, raw, "docstrings", lambda: list(_docstrings(content)))
         except (OSError, UnicodeError, SyntaxError, ValueError, RecursionError):
             continue
-        path = file.relative_to(root).as_posix()
         by_line = {node.properties.get("line_start"): node for node in existing
                    if node.type in CODE_TYPES and node.properties.get("path") == path
                    and node.properties.get("line_start")}
-        definitions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
-        documented = [node for node in definitions if ast.get_docstring(node, clean=False) and node.lineno in by_line]
+        documented = [row for row in records if row[0] in by_line]
         if not documented:
             continue
         document_id = make_node_id(project_id, "DOCUMENT", path + "::docstrings")
         nodes.append(Node(id=document_id, type="DOCUMENT", name=file.name + " docstrings",
                           properties={"path": path, "format": "python_docstring", "status": "parsed"}))
         edges.append(Relationship(source=project_id, target=document_id, type="CONTAINS"))
-        for definition in documented:
-            target = by_line[definition.lineno]
-            literal = definition.body[0]
+        for line, start, end, text in documented:
+            target = by_line[line]
             section_id = make_node_id(project_id, "SECTION", target.id + "::docstring")
-            evidence = {"path": path, "line_start": literal.lineno, "line_end": literal.end_lineno,
+            evidence = {"path": path, "line_start": start, "line_end": end,
                         "provenance": "source_docstring", "content_sha256": sha256(content.encode("utf-8")).hexdigest()}
             nodes.append(Node(id=section_id, type="SECTION", name=target.name, properties={
-                **evidence, "text": ast.get_docstring(definition, clean=False), "format": "python_docstring",
+                **evidence, "text": text, "format": "python_docstring",
             }))
             edges.extend([
                 Relationship(source=document_id, target=section_id, type="CONTAINS"),

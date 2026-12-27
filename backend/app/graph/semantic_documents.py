@@ -107,7 +107,7 @@ class SemanticDocuments:
     def discard(self, project_id):
         self.cache.discard(project_id)
 
-    def rank(self, project_id: str, sections: list[Node], search: str) -> list[tuple[Node, dict]]:
+    def rank(self, project_id: str, sections: list[Node], search: str, *, min_similarity=0.2, include_score=False) -> list[tuple[Node, dict]]:
         if not sections:
             return []
         inputs = {}
@@ -149,7 +149,7 @@ class SemanticDocuments:
         similarity = {key: sum(left * right for left, right in zip(query, vectors[key], strict=True))
                       for key in passage_keys}
         best_similarity = max(similarity.values(), default=0)
-        cutoff = max(0.2, best_similarity - 0.25)
+        cutoff = max(min_similarity, best_similarity - 0.25)
         ranked = []
         for section in sections:
             text, passages = section_passages[section.id]
@@ -161,5 +161,8 @@ class SemanticDocuments:
                     candidates.append((score, cosine, start, end))
             if candidates:
                 score, _, start, end = max(candidates, key=lambda match: (match[0], match[1], -match[2]))
-                ranked.append((score, section, _source_excerpt(section, text, start, end)))
+                match = _source_excerpt(section, text, start, end)
+                if include_score:
+                    match["ranking_score"] = score
+                ranked.append((score, section, match))
         return [(section, match) for _, section, match in sorted(ranked, key=lambda row: -row[0])]

@@ -1631,7 +1631,13 @@ export default function Architecture() {
                               borderRadius: 6,
                             }}
                           >
-                            {ep.name}
+                            {ep.type === 'API_ENDPOINT' ? (
+                              <button type="button" className="btn btn-secondary btn-sm"
+                                style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                                onClick={() => navigate(`/projects/${projectId}/editor?nodeId=${encodeURIComponent(ep.id)}`)}>
+                                {ep.name}
+                              </button>
+                            ) : ep.name}
                           </div>
                         ))}
                       </div>

@@ -16,7 +16,8 @@ from backend.app.models import ArtifactGraph, CODE_TYPES, ManualMapping, Relatio
 from backend.app.parser_worker import run_parser
 from backend.app.plugins import load_plugin
 from backend.app.uploads import extract_repository, read_sidecar
-from backend.app.source_retention import publish_with_source
+from backend.app.source_retention import extraction_config, prepare_reuse, publish_with_source
+from backend.artifact_intelligence.extraction_cache import OUTPUT
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
         root = extract_repository(repository, Path(temporary), settings, inventory)
         try:
             report("parsing")
+            prepare_reuse(settings, store, Path(temporary), revision_baseline, git_revision)
             graph = run_parser(settings.parser, project_id, root, requirements_text,
                                Path(temporary), settings.parser_timeout_seconds, check_cancel)
             if graph.project_id != project_id:
@@ -111,6 +113,10 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
         if git_revision:
             diagnostics["exclusions"] = dict(Counter(diagnostics["exclusions"]) + Counter(git_revision.exclusions))
         metadata = {"source": "repository", "analysis": diagnostics}
+        cache_file = Path(temporary) / OUTPUT
+        if cache_file.is_file():
+            snapshot = next(node for node in graph.nodes if node.id == graph.project_id)
+            snapshot.properties["extraction"]["config"] = extraction_config(settings)
         baseline_root = None
         if revision_baseline:
             metadata.update(source="draft", revision_baseline_id=revision_baseline.project_id)
@@ -130,7 +136,8 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
             nodes=updated_nodes,
             relationships=graph.relationships,
         )
-        publish_with_source(settings, store, graph, root, requirements_text, publish, check_cancel, report)
+        publish_with_source(settings, store, graph, root, requirements_text, publish, check_cancel, report,
+                            facts=cache_file.read_bytes() if cache_file.is_file() else None)
     return summarize(graph)
 
 

@@ -45,6 +45,7 @@ _ALLOWED_REL_TYPES = {
 
 # Optional extra labels for richer Neo4j schema
 _EXTRA_LABELS: dict[str, str] = {
+    "API_ENDPOINT": "ApiEndpoint",
     "SECTION": "Section",
     "TEST_FILE": "TestFile",
     "TEST_CLASS": "TestClass",

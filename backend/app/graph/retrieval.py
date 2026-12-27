@@ -3,10 +3,15 @@
 from collections import Counter
 import re
 
+import httpx
+
+from backend.app.provider import ProviderBusy
+from backend.app.graph.semantic_documents import COMMON_QUESTION_WORDS
+
 from backend.app.graph.document_queries import documentation
 from backend.app.graph.queries import adjacency, traverse
 from backend.app.graph.test_queries import related_tests
-from backend.app.models import CODE_TYPES, ArtifactGraph
+from backend.app.models import CODE_TYPES, DEPENDENCY_TYPES, ArtifactGraph
 
 REQUIREMENT_REFERENCE = re.compile(r"(?<![\w-])req-[\w-]+", re.IGNORECASE)
 PROJECT_SUBJECT = r"(?:the |this |my )?(?:project|repository|repo|codebase|system)"
@@ -31,12 +36,13 @@ INVENTORY_TYPES = {
     "requirements": {"REQUIREMENT"},
 }
 INVENTORY_QUESTION = re.compile(
-    rf"(?:please )?(?:list|show(?: me)?|tell me|describe|explain|give me (?:a |the )?list of|"
-    rf"what(?: are)?|which|how many) (?:all (?:of )?)?(?:the )?"
+    rf"(?:please )?(?:list(?: down| out)?|show(?: me)?|tell me(?: about)?|describe|explain|give me (?:a |the )?list of|"
+    rf"what(?: are)?|which|how many) (?:all (?:of )?)?(?:the )?(?:main |core |major )?"
     rf"(?:(?:project|repository|repo|codebase|system)'s )?"
     rf"(?P<kind>{'|'.join(INVENTORY_TYPES)})"
     rf"(?: (?:are |have been )?(?:implemented|defined|used|present|there)| are| exist)?"
-    rf"(?: (?:in|of|for|by) {PROJECT_SUBJECT})?[.?!]*"
+    rf"(?: (?:in|of|for|by) {PROJECT_SUBJECT})?"
+    rf"(?: based on architecture and source code)?[.?!]*"
 )
 
 
@@ -68,17 +74,72 @@ def _search_terms(text: str) -> set[str]:
             if len(word) >= 5 and word not in QUESTION_WORDS}
 
 
-def _cite(nodes, node, path):
+def _source(node):
     properties = node.properties
+    retained = properties.get("source_excerpt")
+    if isinstance(retained, dict) and retained.get("status") == "available":
+        properties = {**properties, **retained}
     return {
         "id": node.id, "name": node.name, "path": properties.get("path"),
         "line_start": properties.get("line_start"), "line_end": properties.get("line_end"),
         "excerpt": str(properties.get("text") or ""),
+    }
+
+
+def _cite(nodes, node, path):
+    return {
+        **_source(node),
         "graph_path": [{"id": part, "name": nodes[part].name} for part in path],
     }
 
 
-def _project_overview(graph, inventory=None):
+ARCHITECTURE_REQUEST = re.compile(
+    r"(?:please )?(?:explain|describe|show|review|tell me about|what is|walk me through|go (?:through|throught|thru)) "
+    r"(?:(?:this|the|project) )?architecture(?: of (?:this|the) (?:project|system))?"
+    r"(?: and (?:find|check|try) again)?[.!?]*"
+)
+
+
+def _project_sources(graph, inventory, technology):
+    """Cite retained symbols independently. A textual mention never asserts a graph edge."""
+    if inventory and inventory not in {"technologies", "modules", "components", "services"}:
+        return []
+    terms = [technology] if technology else [
+        node.name.casefold() for node in graph.nodes if node.type == "TECHNOLOGY" and node.name
+    ]
+    # Match identifier boundaries including snake_case and CamelCase.
+    aliases = [re.escape(term) for term in terms if term]
+    expression = re.compile(r"(?<![^\W_])(?:" + "|".join(aliases) + r")(?![^\W_])", re.I) if aliases else None
+    candidates = []
+    for node in graph.nodes:
+        if node.type not in {"CLASS", "METHOD", "FUNCTION", "API_ENDPOINT", "INTERFACE"}:
+            continue
+        row = _cite({node.id: node}, node, [node.id])
+        path = str(row["path"] or "")
+        body = row["excerpt"].casefold()
+        if not body or re.search(r"(?:^|/)(?:tests?|fixtures?|examples?)/|(?:^|/)test_", path):
+            continue
+        identifier = re.sub(r"([a-z])([A-Z])", r"\1 \2", node.name)
+        mentions = expression and expression.search(body + " " + identifier)
+        if (technology or inventory == "technologies") and not mentions:
+            continue
+        priority = (
+            not bool(mentions),
+            not bool(re.search(r"driver\(|session\(|execute_query\(|create_app\(|include_router\(", body)),
+            node.type != "CLASS",
+            path, row["line_start"] or 0, node.id,
+        )
+        candidates.append((priority, row))
+    selected = []
+    seen = set()
+    for _, item in sorted(candidates, key=lambda pair: pair[0]):
+        if item["path"] not in seen:
+            selected.append(item)
+            seen.add(item["path"])
+    return selected
+
+
+def _project_overview(graph, inventory=None, *, technology=None):
     nodes = {node.id: node for node in graph.nodes}
     root = nodes[graph.project_id]
     _, parents, _ = traverse(root.id, adjacency(graph.relationships, {"CONTAINS"}), 6)
@@ -96,11 +157,18 @@ def _project_overview(graph, inventory=None):
         categories = {kind: index for index, kind in enumerate(sorted(INVENTORY_TYPES[inventory]))}
     highlights = sorted((node for node in graph.nodes if node.type in categories),
                         key=lambda node: (categories[node.type], node.name.casefold(), node.id))
+    if technology:
+        highlights = [node for node in highlights if node.name.casefold() == technology]
     inventory_terms = {inventory, inventory.rstrip("s")} if inventory else set()
     if inventory in {"modules", "packages", "components", "services"}:
         inventory_terms.update({"module", "modules", "member", "architecture", "component", "components", "service"})
+    if inventory == "technologies":
+        inventory_terms.update({"architecture", "stack", "dependencies", "technology"})
     documents = sorted((node for node in graph.nodes if node.type == "SECTION"),
                        key=lambda node: (
+                           bool(technology and technology not in (node.name + " " + str(node.properties.get("text", ""))).casefold()),
+                           str(node.properties.get("path", "")).casefold() != "architecture.md" if inventory_terms else False,
+                           "/" in str(node.properties.get("path", "")),
                            not bool(inventory_terms & set(re.findall(r"[a-z]+", node.name.casefold()))) if inventory else False,
                            not str(node.properties.get("path", "")).casefold().startswith("readme."),
                            str(node.properties.get("path", "")), node.properties.get("line_start") or 0, node.id,
@@ -111,7 +179,7 @@ def _project_overview(graph, inventory=None):
                      "counts": dict(Counter(node.type for node in graph.nodes))},
         "highlights": [cite(node) for node in highlights],
         "documents": [cite(node) for node in documents],
-        "implementations": [], "tests": [],
+        "implementations": _project_sources(graph, inventory, technology), "tests": [],
         "test_status": None, "documentation_status": None,
     }
     if inventory:
@@ -120,19 +188,178 @@ def _project_overview(graph, inventory=None):
     return evidence
 
 
-def retrieve_evidence(graph: ArtifactGraph, question: str):
-    question = " ".join(question.casefold().split())
+def _dependency_highlights(graph, nodes, entity, question):
+    """Walk from the focus, then present each path in stored edge order."""
+    subject = re.escape(entity.name.casefold().rsplit(".", 1)[-1])
+    routes = bool(re.search(r"\b(?:endpoints?|routes?|apis?)\b", question))
+    handler = entity.type == "API_ENDPOINT" and re.search(r"\b(?:handler|implements|handles)\b", question)
+    exposed = routes and entity.type in {"COMPONENT", "SERVICE"}
+    passive = bool(re.search(r"\b(?:called|invoked) (?:from|in)\b|\bgets? called\b", question))
+    uses = bool(re.search(rf"\b(?:where|who|what)\b.*(?<!\w){subject}\s+used\b", question))
+    impact = bool(re.search(r"\b(?:breaks?|affected|impacted|impact|affect)\b|"
+                            r"\bwhat (?:would |will )?happen[s]? if (?:i|we|you) "
+                            r"(?:change[ds]?|edit(?:ed)?|remove[ds]?|modify|modified)\b", question))
+    calls = passive or uses or bool(re.search(r"\b(?:callers?|calls?|calling|invokes?|invoking|called by)\b", question))
+    if handler or exposed:
+        upstream = False
+    elif passive or uses or impact:
+        upstream = True
+    elif re.search(rf"(?<!\w){subject}\s+(?:depends?|relies|rely|dependent)\s+on\b", question):
+        upstream = False
+    elif re.search(r"\b(?:depends?|relies) on\b|\bimpact of\b|\baffected by\b", question):
+        upstream = True
+    elif re.search(r"\bdependencies of\b", question):
+        upstream = False
+    elif re.search(rf"(?<!\w){subject}\s+(?:(?:is|be|actually|directly) )?(?:calls?|calling|invokes?|invoking)\b|\bcalled by\b", question):
+        upstream = False
+    elif calls:
+        upstream = True
+    else:
+        return None
+
+    direct = calls or bool(re.search(r"\b(?:direct|directly)\b", question))
+    types = {"CALLS"} if calls else DEPENDENCY_TYPES
+    title = ("Direct callers" if upstream else "Direct callees") if calls else (
+        "Dependents" if upstream else "Dependencies")
+    if exposed or handler:
+        direct = True
+        types = {"EXPOSES"} if exposed else {"DEPENDS_ON"}
+        title = "Exposed endpoints" if exposed else "Route handler"
+    elif routes and upstream:
+        title = "Affected endpoints"
+    edges = sorted(graph.relationships, key=lambda edge: (edge.source, edge.target, edge.type))
+    distances, parents, limited = traverse(entity.id, adjacency(edges, types, reverse=upstream), 1 if direct else 3)
+    rows = []
+    for target in sorted(parents, key=lambda key: (distances[key], key)):
+        if routes and (upstream or exposed) and nodes[target].type != "API_ENDPOINT":
+            continue
+        path = [target]
+        while path[-1] != entity.id:
+            path.append(parents[path[-1]][0])
+        if not upstream:
+            path.reverse()
+        edge_types = [parents[key][1].type for key in (path[:-1] if upstream else path[1:])]
+        rows.append({**_cite(nodes, nodes[target], path), "type": nodes[target].type, "edge_types": edge_types})
+    return {"highlight_title": title, "highlights": rows, "truncated": limited and not direct}
+
+
+SEARCH_TYPES = CODE_TYPES | {"REQUIREMENT", "COMPONENT", "SERVICE", "SYSTEM", "SECTION",
+                             "TEST_CASE", "TEST_CLASS", "API_ENDPOINT", "TECHNOLOGY"}
+INTENTS = (
+    (r"\b(?:class|classes)\b", {"CLASS"}),
+    (r"\b(?:methods?|functions?)\b", {"METHOD", "FUNCTION"}),
+    (r"\b(?:tests?|test cases?)\b", {"TEST_CASE", "TEST_CLASS"}),
+    (r"\b(?:docs?|documentation|documented|policy|guide)\b", {"SECTION"}),
+    (r"\b(?:services?|components?|architecture)\b", {"SERVICE", "COMPONENT", "SYSTEM"}),
+    (r"\b(?:endpoints?|routes?)\b", {"API_ENDPOINT"}),
+)
+FILLER = COMMON_QUESTION_WORDS | QUESTION_WORDS | set(
+    "check checks function code file service services component components manages handle handles "
+    "documented tell show list find does work works used use please explain tests test".split())
+
+
+def _preferred_types(question):
+    return {kind for pattern, kinds in INTENTS if re.search(pattern, question) for kind in kinds}
+
+
+def _tokens(value):
+    value = re.sub(r"([a-z])([A-Z])", r"\1 \2", value)
+    return {word.removesuffix("s") for word in re.findall(r"[^\W_]+", value.casefold())
+            if len(word) > 2 and word not in FILLER}
+
+
+def _rank_candidates(graph, question, rank, preferred):
+    """Search the current snapshot only. Ranking never adds a relationship."""
+    terms = _tokens(question)
+    if not terms:
+        return [], "keyword"
+    candidates = []
+    scores = {}
+    for node in graph.nodes:
+        if node.type not in SEARCH_TYPES:
+            continue
+        source = _source(node)
+        title = re.sub(r"([a-z])([A-Z])", r"\1 \2", node.name).replace("_", " ")
+        body = str(source["excerpt"] or node.properties.get("description") or "")[:700]
+        title_hits = terms & _tokens(title)
+        hits = title_hits | (terms & _tokens(body))
+        if hits:
+            scores[node.id] = len(hits) + len(title_hits) + int(node.type in preferred)
+        # Index compact descriptions. Raw code remains in the cited source panel.
+        description = body if node.type in {"SECTION", "REQUIREMENT", "COMPONENT", "SERVICE"} else ""
+        candidates.append(node.model_copy(update={"name": title, "properties": {
+            "path": node.properties.get("path", ""), "text": description}}))
+    mode = "keyword"
+    if rank and candidates:
+        try:
+            ranked = rank(candidates, question)
+        except (ProviderBusy, httpx.HTTPError, ValueError, TypeError, KeyError):
+            mode = "keyword_fallback"
+        else:
+            mode = "hybrid"
+            for node, passage in ranked:
+                # Equal scores must stay tied regardless of insertion order.
+                scores.setdefault(node.id, int(node.type in preferred))
+                scores[node.id] += 2 * passage["ranking_score"]
+    return [(scores[node.id], node) for node in graph.nodes if node.id in scores], mode
+
+
+def _conversation_text(text):
+    """Normalize conversational framing without autocorrecting code symbols."""
+    text = " ".join(text.casefold().replace("\u2019", "'").split())
+    text = re.sub(r"^(?:hey|hello|hi|ok|okay)[,! ]+", "", text)
+    text = re.sub(r"^(?:(?:can|could|would|will) (?:you|u)(?: guys)? |please |i just joined the team[, ]+)+", "", text)
+    text = re.sub(r"^(tell me|explain|show me) (?:in plain english|in simple terms) ", r"\1 ", text)
+    return re.sub(r"(?: for me| please| btw| in simple terms| in plain english| in detail| real quick)*[.?!]*$", "", text)
+
+
+def _project_intent(text):
+    """Recognize project-level questions without swallowing a named feature."""
+    if re.fullmatch(r"(?:give me |what's )?(?:the )?(?:big picture|high level overview)", text):
+        return "overview"
+    if re.fullmatch(r"(?:what(?:'s| is)|which|tell me|show me|list) (?:the |our |this project's )?"
+                    r"(?:tech stack|technology stack|stack)(?: here| (?:of|for|in) (?:this|the) project)?", text):
+        return "technologies"
+    if re.fullmatch(r"(?:what|which)(?: all| tools| technologies| languages| frameworks)? "
+                    r"(?:have|did|do|are) (?:we|you|you guys|u|they) (?:use|used|using)"
+                    r"(?: to (?:build|make))?(?: here| (?:in |for )?(?:this|the|our) (?:project|app|repo|system))?", text):
+        return "technologies"
+    if re.fullmatch(r"(?:walk me through |explain |tell me |break down |show me )?"
+                    r"(?:what (?:this|the|our) (?:app|project|system|repo|thing) (?:actually )?does|"
+                    r"what's (?:this|the project) (?:all )?about|how (?:this|the) (?:project|app|system) works)", text):
+        return "overview"
+    if re.fullmatch(r"(?:break down |explain |show me |walk me through )?how (?:is )?"
+                    r"(?:this|the|our) (?:app|project|system|repo) (?:is )?"
+                    r"(?:put together|structured|organized|organised|designed)", text):
+        return "components"
+    return None
+
+
+def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
+    question = _conversation_text(question)
     references = set(REQUIREMENT_REFERENCE.findall(question))
+    project_kind = _project_intent(question) if not references else None
+    if project_kind:
+        return _project_overview(graph, None if project_kind == "overview" else project_kind)
     inventory = INVENTORY_QUESTION.fullmatch(question)
+    if not references and ARCHITECTURE_REQUEST.fullmatch(question):
+        return _project_overview(graph, "components")
     if not references and inventory:
         return _project_overview(graph, inventory.group("kind"))
     if not references and OVERVIEW_QUESTION.fullmatch(question):
         return _project_overview(graph)
+    if not references and re.search(r"\b(?:implemented|implementation|integrated|configured|wired|using|uses|used|use|set up)\b", question):
+        technologies = {node.name.casefold() for node in graph.nodes if node.type == "TECHNOLOGY"
+                        and re.search(rf"(?<!\w){re.escape(node.name.casefold())}(?!\w)", question)}
+        if len(technologies) == 1:
+            return _project_overview(graph, "technologies", technology=technologies.pop())
     matches = []
+    mode = "exact"
     requirement_matches = []
+    preferred = _preferred_types(question)
     terms = _search_terms(question)
     for node in graph.nodes:
-        if node.type not in CODE_TYPES | {"REQUIREMENT"}:
+        if node.type not in SEARCH_TYPES:
             continue
         reference = str(node.properties.get("reference") or "").casefold()
         if references:
@@ -140,25 +367,45 @@ def retrieve_evidence(graph: ArtifactGraph, question: str):
                 matches.append((0, node))
             continue
         names = {reference, node.name.casefold()}
+        if node.type in {"METHOD", "FUNCTION"} and "::" in reference:
+            names.add(reference.rsplit("::", 1)[-1])
         for name in names - {""}:
+            if name in FILLER or name == "project":
+                continue
             if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", question):
-                matches.append((len(name), node))
+                matches.append((2 * len(name) + int(node.type in preferred), node))
         if node.type == "REQUIREMENT":
             overlap = terms & _search_terms(node.name)
             if overlap:
                 requirement_matches.append((len(overlap), node))
     if not matches and not references:
-        matches = requirement_matches
-    strongest = max((rank for rank, _ in matches), default=0)
-    candidates = {node.id: node for rank, node in matches if rank == strongest}
+        if requirement_matches and (not preferred or "requirement" in question):
+            matches = requirement_matches
+            mode = "keyword"
+        else:
+            matches, mode = _rank_candidates(graph, question, rank, preferred)
+    return _resolve_candidates(graph, matches, question, mode)
+
+
+def _resolve_candidates(graph, matches, question, mode):
+    strongest = max((score for score, _ in matches), default=0)
+    candidates = {node.id: node for score, node in matches if score == strongest}
     if len(candidates) != 1:
         return {
-            "status": "ambiguous" if candidates else "no_entity",
+            "status": "ambiguous" if candidates else "no_entity", "retrieval_mode": mode,
             "candidates": sorted(candidates.values(), key=lambda node: node.id),
         }
 
-    entity = next(iter(candidates.values()))
+    return _entity_evidence(graph, next(iter(candidates.values())), question, mode)
+
+
+def _entity_evidence(graph, entity, question, mode):
     nodes = {node.id: node for node in graph.nodes}
+    paths = None
+    if entity.type in CODE_TYPES | {"API_ENDPOINT", "SERVICE", "COMPONENT"}:
+        paths = _dependency_highlights(graph, nodes, entity, question)
+    if paths is None:
+        paths = {"highlights": [{**_cite(nodes, entity, [entity.id]), "type": entity.type}]}
     test_report = related_tests(graph, entity.id)
     docs_report = documentation(graph, entity.id, limit=None)
     implementation_ids = sorted({edge.target for edge in graph.relationships
@@ -173,9 +420,26 @@ def retrieve_evidence(graph: ArtifactGraph, question: str):
         return [_cite(nodes, node, paths[node.id]) for node in items]
 
     return {
-        "status": "resolved", "entity": entity,
+        "status": "resolved", "entity": entity, **paths, "retrieval_mode": mode,
         "implementations": [_cite(nodes, nodes[target], [entity.id, target]) for target in implementation_ids],
         "tests": related(test_report["tests"], test_report),
         "documents": related(docs_report["sections"], docs_report),
         "test_status": test_report["status"], "documentation_status": docs_report["status"],
     }
+
+
+def planned_evidence(graph, plan, question, rank=None):
+    """Allow a fixed inventory or a fresh search. Never accept model-provided node IDs or paths."""
+    if plan.intent == "overview":
+        return _project_overview(graph)
+    if plan.intent == "architecture":
+        return _project_overview(graph, "components")
+    terms = " ".join(plan.terms.casefold().split())
+    if plan.intent == "inventory" and terms in INVENTORY_TYPES:
+        return _project_overview(graph, terms)
+    if plan.intent != "search" or not re.fullmatch(r"[a-z][a-z0-9 ]{2,100}", terms):
+        return None
+    matches, mode = _rank_candidates(graph, terms, rank, _preferred_types(terms))
+    if not matches:
+        return None
+    return _resolve_candidates(graph, matches, question, mode)

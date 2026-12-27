@@ -112,7 +112,16 @@ function dependenciesFor(name, record) {
   }
   return { dependencies: [], dependency_extraction: 'not_evaluated' };
 }
+const expressRoutes = require('./express_routes.cjs');
+function routesFor(name, record) {
+  if (binding && record.status !== 'parse_error') {
+    try { return expressRoutes(ts, sources.get(name), binding.checker, declarations); }
+    catch { return { routes_partial:true }; }
+  }
+  return { routes_partial:true };
+}
 process.stdout.write(JSON.stringify([...records].map(([name, record]) => ({
   status: record.status, symbols: record.symbols,
+  ...routesFor(name, record),
   ...dependenciesFor(name, record),
 }))));

@@ -179,6 +179,7 @@ export interface EvidenceCitation {
   line_start: number | null;
   line_end: number | null;
   excerpt: string;
+  edge_types?: string[];
   graph_path: { id: string; name: string }[];
 }
 
@@ -188,6 +189,8 @@ export type ProjectEvidence =
       tests: EvidenceCitation[]; documents: EvidenceCitation[]; test_status: string | null;
       documentation_status: string | null; truncated?: boolean; scope?: 'project';
       overview?: { node_count: number; relationship_count: number; counts: Record<string, number> };
+      retrieval_mode?: 'exact' | 'keyword' | 'hybrid' | 'keyword_fallback';
+      highlight_title?: string;
       highlights?: EvidenceCitation[]; inventory?: string; inventory_total?: number };
 
 export type ProjectAnswer = (

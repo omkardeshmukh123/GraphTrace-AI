@@ -27,8 +27,8 @@ class Settings(BaseSettings):
     graph_writer: str = ""
     ai_provider: Literal["ollama", "openai"] = "ollama"
     openai_api_key: SecretStr = SecretStr("")
-    openai_model: str = "gpt-6-luna"
-    openai_reasoning_effort: str = "none"
+    openai_model: str = "gpt-6.1-terra"
+    openai_reasoning_effort: str = "low"
     ollama_model: str = "qwen2.5:3b"
     ollama_embedding_model: str = "nomic-embed-text"
     openai_embedding_model: str = "text-embedding-3-small"

@@ -7,7 +7,10 @@ from pathlib import Path
 import shutil
 from tempfile import NamedTemporaryFile, TemporaryFile
 from threading import Lock
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zlib import error as CompressionError
+
+from backend.artifact_intelligence.extraction_cache import MAX_BYTES, MEMBER, SEED
 
 from backend.app.errors import AppError
 
@@ -47,7 +50,43 @@ def ensure_new_snapshot(store, project_id):
         raise AppError(409, "project_exists", "This snapshot and its inputs have already been imported.")
 
 
-def publish_with_source(settings, store, graph, root, requirements, publish, check_cancel, report):
+def extraction_config(settings):
+    scope = [settings.parser, sorted(settings.archive_excludes), settings.max_parse_file_bytes]
+    return sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
+
+
+def prepare_reuse(settings, store, workspace, draft, revision):
+    """Copy one verified seed outside the admitted source tree. A miss is safe."""
+    try:
+        if draft is None and revision and revision.baseline_commit:
+            ids = sorted(item.id for item in store.list_projects() if item.git_revision
+                         and item.git_revision.repository_key == revision.repository_key
+                         and item.git_revision.commit == revision.baseline_commit)
+            if ids:
+                draft = store.get(ids[0])
+        if draft is None:
+            return
+        project = next(item for item in draft.nodes if item.id == draft.project_id)
+        info = project.properties.get("extraction")
+        if (not isinstance(info, dict) or not info.get("sha256")
+                or info.get("config") != extraction_config(settings)):
+            return
+        with GIT_SOURCE_LOCK, ZipFile(git_source_archive_path(settings, draft.project_id)) as archive:
+            entry = archive.getinfo(MEMBER)
+            if entry.file_size > MAX_BYTES:
+                return
+            with archive.open(entry) as stream:
+                data = stream.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                return
+        if sha256(data).hexdigest() == info["sha256"]:
+            (workspace / SEED).write_bytes(data)
+    except (OSError, BadZipFile, KeyError, CompressionError, ValueError, AppError, StopIteration):
+        # Legacy snapshots, interrupted retention, and concurrently removed baselines.
+        return
+
+
+def publish_with_source(settings, store, graph, root, requirements, publish, check_cancel, report, *, facts=None):
     with TemporaryFile() as archive:
         with ZipFile(archive, "w", ZIP_DEFLATED) as zipped:
             for path in sorted(root.rglob("*")):
@@ -59,6 +98,8 @@ def publish_with_source(settings, store, graph, root, requirements, publish, che
                                                                "root_name": root.name}))
             if requirements is not None:
                 zipped.writestr("inputs/requirements.md", requirements)
+            if facts:
+                zipped.writestr(MEMBER, facts)
         with GIT_SOURCE_LOCK:
             ensure_new_snapshot(store, graph.project_id)
             report("publishing")

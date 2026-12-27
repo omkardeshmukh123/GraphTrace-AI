@@ -5,7 +5,7 @@ import type { EvidenceCitation, ProjectAnswer, ProjectEvidence } from '../api';
 import './AskAI.css';
 
 type Reply = { evidence: ProjectEvidence; answer: ProjectAnswer };
-type Turn = { id: number; question: string; reply?: Reply; error?: string; stopped?: boolean };
+type Turn = { id: number; question: string; resolvedQuestion?: string; reply?: Reply; error?: string; stopped?: boolean };
 
 function readTranscript(key: string): Turn[] {
   try {
@@ -21,6 +21,37 @@ const STARTERS = [
   { label: 'Project overview', question: 'Summarize this project.' },
   { label: 'Trace a requirement', question: 'Which tests and docs support REQ-001?' },
 ];
+
+function contextualQuestion(question: string, prior?: ProjectEvidence) {
+  if (prior?.status !== 'resolved') return question;
+  const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
+  if (prior.scope === 'project') {
+    const revisit = /^(?:please )?(?:go (?:through|throught|thru)|review|check|inspect|look at) (?:the )?architecture(?: and (?:find|check|try) again)?[.!?]*$/i;
+    if (prior.inventory && revisit.test(follow)) {
+      return 'List all the ' + prior.inventory + ' in the project based on architecture and source code';
+    }
+    if (/^(?:what about|how about|and)?\s*(?:the )?(?:stack|tech stack|technologies|modules|components|services|architecture)[.!?]*$/i.test(follow)) {
+      if (/architecture/i.test(follow)) return 'Explain the architecture of this project';
+      if (/stack/i.test(follow)) return 'List the technologies in this project';
+      return 'List the ' + follow.split(/[.!?]/)[0].split(' ').at(-1) + ' in this project';
+    }
+  }
+  // Keep only the last resolved subject. Never include model output or code excerpts.
+  const focus = prior.scope === 'project'
+    ? (prior.inventory === 'technologies' && prior.inventory_total === 1 ? prior.highlights?.[0]?.name : undefined)
+    : prior.entity.properties.reference || prior.entity.name;
+  if (typeof focus !== 'string' || !focus.trim() || /[\r\n]/.test(focus)) return question;
+  const pronoun = /\b(it|this (?:method|function|class|service|file|route)|that (?:method|function|class|service|file|route))\b/i;
+  if (/^(?:tell me more|explain (?:that|more)|go deeper|more details|why does that matter)[.!?]*$/i.test(follow)) {
+    return 'Explain ' + focus + ' in more detail with an example';
+  }
+  const expanded = follow.replace(pronoun, () => focus);
+  if (expanded !== follow && expanded.length <= 2000) return expanded;
+  if (/^(?:explain|describe|tell me|show me)(?: it| that| more)? (?:in (?:detail|simple terms|plain english)|about it|like i.m five)[.!?]*$/i.test(follow)) {
+    return 'Explain ' + focus + ' in plain language with an example';
+  }
+  return question;
+}
 
 export default function AskAI() {
   const { projectId } = useParams();
@@ -53,13 +84,16 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     activeRequest.current = controller;
     followLatest.current = true;
     const id = retryId ?? ++sequence.current;
+    const resolvedQuestion = retryId === undefined
+      ? contextualQuestion(question, turns.at(-1)?.reply?.evidence)
+      : turns.find(turn => turn.id === retryId)?.resolvedQuestion ?? question;
     if (retryId !== undefined) updateTurn(id, { error: undefined, stopped: false });
     else {
       setInput('');
-      setTurns(previous => [...previous, { id, question }]);
+      setTurns(previous => [...previous, { id, question, resolvedQuestion }]);
     }
     try {
-      const reply = await api.askProject(projectId, question, controller.signal);
+      const reply = await api.askProject(projectId, resolvedQuestion, controller.signal);
       if (!controller.signal.aborted) updateTurn(id, { reply });
     } catch (reason) {
       if (!controller.signal.aborted) {
@@ -122,7 +156,9 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
             <span className="ask-mark ask-mark-small" aria-hidden="true"><SparkIcon /></span>
             <div className="ask-reply-body">
               <div className="ask-reply-label">GraphTrace Studio</div>
-              {turn.reply ? <EvidenceReply projectId={projectId} submitted={turn.question} {...turn.reply} />
+              {turn.resolvedQuestion && turn.resolvedQuestion !== turn.question &&
+                <p role="status">Using context: {turn.resolvedQuestion}</p>}
+              {turn.reply ? <EvidenceReply projectId={projectId} submitted={turn.resolvedQuestion ?? turn.question} {...turn.reply} />
                 : turn.error ? <p role="alert" className="ask-status">{turn.error}</p>
                   : turn.stopped ? <p className="ask-status">Stopped waiting for this answer.</p>
                     : <p role="status" className="ask-status">Looking for project evidence…</p>}
@@ -178,6 +214,14 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
     [...new Set(answer?.status === 'generated' ? answer.claims.flatMap(claim => claim.citations) : [])]
       .map((id, index) => [id, index + 1]),
   );
+  const download = (content: string, name: string, type: string) => {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const saveResponse = () => {
     const lines = ['# GraphTrace Studio response', '', '## Question', '', submitted, '', '## Answer', ''];
     if (answer.status === 'generated') {
@@ -206,17 +250,12 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
             const range = [item.line_start, item.line_end].filter(line => line != null).join('–');
             lines.push(`Source: ${item.path}${range ? `:${range}` : ''}`);
           }
-          if (item.graph_path.length > 1) lines.push(item.graph_path.map(step => step.name).join(' → '));
+          if (item.graph_path.length > 1) lines.push(pathLabel(item));
           if (item.excerpt) lines.push('', ...item.excerpt.split('\n').map(line => `> ${line}`));
         }
       }
     }
-    const url = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/markdown;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'graphtrace-response.md';
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    download(lines.join('\n') + '\n', 'graphtrace-response.md', 'text/markdown;charset=utf-8');
   };
   const overviewStats = overview ? [
     ['Components', overview.counts.COMPONENT ?? 0],
@@ -224,6 +263,11 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
     ['Static test definitions', overview.counts.TEST_CASE ?? 0],
     ['Documents', overview.counts.DOCUMENT ?? 0],
   ].filter(([, count]) => Number(count) > 0) : [];
+  const pathLabel = (item: EvidenceCitation) => item.graph_path.map((step, index) => {
+    if (!index) return step.name;
+    const edge = item.edge_types?.[index - 1];
+    return (edge ? ' -[' + edge + ']\u2192 ' : ' \u2192 ') + step.name;
+  }).join('');
   const evidenceGroup = (title: string, evidence: EvidenceCitation[], empty: string) =>
     <section className="ask-evidence-group">
       <h3>{title}</h3>
@@ -232,16 +276,16 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
         <Link to={graphLink(item.id)}>{item.name}</Link>
         {item.path && <p><code>{item.path}{item.line_start ? `:${item.line_start}` : ''}
           {item.line_end && item.line_end !== item.line_start ? `–${item.line_end}` : ''}</code></p>}
-        {item.graph_path.length > 1 && <p>{item.graph_path.map(step => step.name).join(' → ')}</p>}
+        {item.graph_path.length > 1 && <p>{pathLabel(item)}</p>}
         {item.excerpt && <pre style={{ whiteSpace: 'pre-wrap' }}>{item.excerpt}</pre>}
       </article>)}
     </section>;
 
   return <>
-    {result?.status === 'no_entity' && <p role="status">No matching entity. Try a requirement ID or a code symbol.</p>}
+    {result?.status === 'no_entity' && <p role="status">I could not find evidence for that in this snapshot. Which feature or part of the project should I check?</p>}
     {result?.status === 'ambiguous' && <section className="ask-evidence-group">
-      <h2>Multiple matching entities</h2>
-      <p>Try a requirement ID or the full code reference.</p>
+      <h2>Which one do you mean?</h2>
+      <p>I found several matches. Use a name and its file path to narrow the question.</p>
       <ul>{result.candidates.map(node => <li key={node.id}><Link to={graphLink(node.id)}>
         {String(node.properties.reference ?? node.name)}
       </Link></li>)}</ul>
@@ -273,7 +317,12 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
         {citationNumbers.size > 0 && <ol>{[...citationNumbers.keys()].map(id => <li key={id}>
           <Link to={graphLink(id)}>{sources.find(item => item.id === id)?.name ?? 'Evidence'}</Link>
         </li>)}</ol>}
-        {submitted.length <= 500 && <div className="ask-exports">
+        {result.status === 'resolved' && result.retrieval_mode === 'hybrid' ? (
+          <div className="ask-exports">
+            <button type="button" onClick={() => download(JSON.stringify(result, null, 2),
+              'graphtrace-evidence.json', 'application/json')}>Download JSON</button>
+          </div>
+        ) : submitted.length <= 500 && <div className="ask-exports">
           {(['markdown', 'json'] as const).map(format => <a key={format}
             href={`/api/projects/${projectId}/evidence-report?${new URLSearchParams({ question: submitted, format })}`}
             download={`graphtrace-evidence.${format === 'markdown' ? 'md' : 'json'}`}>
@@ -300,8 +349,12 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
         {evidenceGroup(result.inventory
           ? `Project ${result.inventory} (${result.highlights?.length ?? 0} of ${result.inventory_total ?? 0})`
           : 'Project entities', result.highlights ?? [], 'No matching project entities in this snapshot.')}
+        {result.implementations.length > 0 && evidenceGroup('Source code evidence', result.implementations, '')}
         {evidenceGroup('Project documentation', result.documents, 'No document sections in this snapshot.')}
       </> : <>
+        {result.retrieval_mode === 'keyword_fallback' && <p role="status">Embedding search unavailable. Showing keyword matches.</p>}
+        {result.highlights && evidenceGroup(result.highlight_title ?? 'Matched source', result.highlights,
+          'No stored paths found within the search depth.')}
         {result.entity.type === 'REQUIREMENT' && evidenceGroup('Implementations', result.implementations, 'No implementation mapping found.')}
         {evidenceGroup('Mapped tests', result.tests, result.test_status === 'not_evaluated'
           ? 'Test mapping has not been evaluated for this snapshot.' : 'No mapped tests found.')}

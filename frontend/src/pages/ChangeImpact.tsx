@@ -20,7 +20,7 @@ import './ChangeImpact.css';
 type ImpactMode = 'editor' | 'entity' | 'snapshot' | 'requirement';
 type ImpactLayoutKind = 'wave' | 'radial' | 'flow';
 type GraphCompareMode = 'impact' | 'original' | 'modified' | 'diff' | 'split';
-type BottomTab = 'impacted' | 'tests' | 'requirements' | 'docs' | 'files' | 'diff' | 'diagnostics';
+type BottomTab = 'apis' | 'impacted' | 'tests' | 'requirements' | 'docs' | 'files' | 'diff' | 'diagnostics';
 
 function EvidencePath({ path, graph }: { path: ImpactStep[]; graph: GraphView | null }) {
   const name = (id: string) => graph?.nodes.find(node => node.id === id)?.name ?? id;
@@ -225,6 +225,9 @@ export default function ChangeImpact() {
     }
     return analyzeImpact(seedIds, g.nodes, g.relationships, maxDepth, 200);
   }, [activeGraph, graphData, seedIds, maxDepth, storedMode, currentStoredImpact, backendDraftMode, currentDraftImpact]);
+  const dependents = [...impactResult.directDependents, ...impactResult.transitiveDependents];
+  const affectedApis = dependents.filter(item => item.node.type === 'API_ENDPOINT');
+  const displayedDependents = bottomTab === 'apis' ? affectedApis : dependents;
   const selectedImpacted = selectedItem && [
     ...impactResult.directDependents, ...impactResult.transitiveDependents,
     ...impactResult.connectedRequirements, ...impactResult.relatedDocs,
@@ -1001,6 +1004,7 @@ export default function ChangeImpact() {
           {(
             [
               ['impacted', `Impacted Entities (${impactResult.directDependents.length + impactResult.transitiveDependents.length})`],
+              ['apis', `Affected APIs (${affectedApis.length})`],
               ['tests', `Recommended Tests to Review (${impactResult.affectedTests.length})`],
               ['requirements', `Requirements (${impactResult.connectedRequirements.length})`],
               ['docs', `Documentation (${impactResult.relatedDocs.length})`],
@@ -1023,7 +1027,7 @@ export default function ChangeImpact() {
         </div>
 
         <div className="impact-table-wrap">
-          {bottomTab === 'impacted' && (
+          {(bottomTab === 'impacted' || bottomTab === 'apis') && (
             <table className="impact-table">
               <thead>
                 <tr>
@@ -1036,11 +1040,15 @@ export default function ChangeImpact() {
                 </tr>
               </thead>
               <tbody>
-                {impactResult.directDependents.length + impactResult.transitiveDependents.length === 0 &&
+                {displayedDependents.length === 0 &&
                   <tr><td colSpan={6}>{impactUnavailable ? 'Analysis unavailable' : 'No dependents found at the selected depth.'}</td></tr>}
-                {[...impactResult.directDependents, ...impactResult.transitiveDependents].map((item) => (
+                {displayedDependents.map((item) => (
                   <tr key={item.node.id} onClick={() => setSelectedImpacted(item)} style={{ cursor: 'pointer' }}>
-                    <td><b>{item.node.name}</b></td>
+                    <td><b>{item.node.name}</b>
+                      {item.node.type === 'API_ENDPOINT' && <div>
+                        {String(item.node.properties.handler_reference)} at {String(item.node.properties.path)}:{String(item.node.properties.line_start)}
+                      </div>}
+                    </td>
                     <td>{formatTypeLabel(item.node.type)}</td>
                     <td>{item.depth} hop{item.depth > 1 ? 's' : ''}</td>
                     <td><span className={`evidence-pill ${item.status}`}>{item.status}</span></td>

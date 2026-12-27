@@ -28,7 +28,8 @@
             "TEST_FILE",
             "TEST_CLASS",
             "TEST_CASE",
-            "SECTION"
+            "SECTION",
+            "API_ENDPOINT"
           ],
           "title": "Type",
           "type": "string"

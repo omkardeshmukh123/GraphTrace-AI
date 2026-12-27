@@ -169,6 +169,52 @@ for current revision and dependency checks and the labeled evaluation results.
 
 ---
 
+## Reusing analysis across revisions
+
+Publish an editor draft or select a previously imported baseline commit from
+the same Git repository. The built-in parser verifies file paths, content
+hashes, parser version and import settings before reusing unchanged Python
+symbols, docstrings, pytest discovery results and definition fingerprints.
+Old snapshots without retained facts and incompatible inputs rebuild safely.
+
+Each revision keeps its own source and graph. GraphTrace recomputes dependencies,
+routes and traceability links across the current tree, including unchanged callers
+of edited functions. JavaScript and TypeScript analysis still runs in full.
+See the [verification and benchmark](docs/PROJECT_CLOSEOUT_PLAN.md#c42---verified-local-extraction-reuse).
+
+## Ask AI and model settings
+
+Ask **Who calls verify_password?** on the sample snapshot. Expand the source
+panel to check the stored call direction, original file and line. Qualify
+ambiguous symbols, for example **Which functions does AuthService.login call?**
+
+You can follow **Who calls verify_password?** with **And what does it call?**
+The conversation shows the resolved question and uses the last resolved
+subject in this project's tab. Start a new conversation to reset it.
+
+Ask AI first tries the stored graph and search index. When no match is found,
+the configured model can make one extra generation request to interpret an
+informal question. It sees only the question during that step. The backend
+validates the proposed category or keywords, searches the selected snapshot
+and sends the original question with evidence for a cited answer. Missing
+requirement IDs and ambiguous matches bypass the rewrite. A successful retry
+can therefore cost two generation calls plus uncached embeddings. The usage
+panel combines reported generation tokens. It excludes embedding usage.
+
+When OpenAI is selected, the generation defaults are `GRAPHTRACE_OPENAI_MODEL=gpt-6.1-terra`
+and `GRAPHTRACE_OPENAI_REASONING_EFFORT=low`. Restart the backend after changing
+the local environment. The embedding model remains `text-embedding-3-small`.
+The first semantic question can embed many symbol titles, paths and descriptions.
+The configured provider receives the query and retrieved evidence for generation.
+Use the local provider for private inputs. Keyword evidence and stored paths
+remain available during provider outages. See [retrieval checks](docs/PROJECT_CLOSEOUT_PLAN.md#c2-verification--session-26).
+
+## Reviewing HTTP routes in imported projects
+
+Select a handler in **Change Impact** and open **Affected APIs** to see the methods
+and full paths that depend on it. Expand an evidence path or open the registration
+in the editor. New snapshots support [static FastAPI and Express registrations](docs/PROJECT_CLOSEOUT_PLAN.md#c3-implementation-and-verification).
+
 ## API Endpoints (M3)
 
 | Method | Endpoint | Description |
