@@ -1302,3 +1302,13 @@ suite passed 14 tests. C4 remains open. See the [closeout record](PROJECT_CLOSEO
   seconds warm. These are parser measurements only. See the
   [C4.2 record](PROJECT_CLOSEOUT_PLAN.md#c42---verified-local-extraction-reuse)
   for commands, failed checks, resource data and scope. Owner review is open.
+
+## Session 29 - Connected acceptance, 2026-12-27
+
+Local regression passed. The guarded disposable Neo4j workflow described in
+C4.2 ran 264 backend tests with zero skips in 121.21 seconds, one Starlette
+deprecation warning. Frontend npm test passed 34 cases. Lint and build passed
+with the existing chunk-size warning. The C4.2 Chrome command with --self-check
+passed ten routes, caller follow-ups, route impact, immutable revisions and
+the pinned sample. Native desktop folder selection was simulated. Clean CI,
+private GitHub access and owner review remain unverified.
