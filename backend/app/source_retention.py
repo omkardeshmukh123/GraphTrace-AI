@@ -28,7 +28,7 @@ def retain_git_archive(settings, project_id, archive):
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as file:
+        with NamedTemporaryFile(dir=target.parent, prefix=target.name + ".part-", suffix=".tmp", delete=False) as file:
             temporary = Path(file.name)
             archive.seek(0)
             shutil.copyfileobj(archive, file)

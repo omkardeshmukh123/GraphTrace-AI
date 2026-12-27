@@ -121,7 +121,8 @@ def review_drafts(graph, request: DraftImpactRequest, settings):
             workspace = Path(temporary)
             root = extract_repository(UploadFile(buffer, filename="draft.zip"), workspace, settings)
             try:
-                parsed = run_parser(settings.parser, uuid4().hex, root, None, workspace, settings.parser_timeout_seconds)
+                parsed = run_parser(settings.parser, uuid4().hex, root, None, workspace, settings.parser_timeout_seconds,
+                                    memory_mb=settings.parser_memory_mb)
             except AppError:
                 raise
             except Exception as exc:

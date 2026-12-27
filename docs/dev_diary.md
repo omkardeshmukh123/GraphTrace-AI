@@ -1312,3 +1312,15 @@ with the existing chunk-size warning. The C4.2 Chrome command with --self-check
 passed ten routes, caller follow-ups, route impact, immutable revisions and
 the pinned sample. Native desktop folder selection was simulated. Clean CI,
 private GitHub access and owner review remain unverified.
+
+## Session 30 - Parser budget and interrupted publication
+
+Windows worker probe: 160 MiB allocation refused under a 128 MiB Job Object.
+The normal default is 1024 MiB. Linux RLIMIT_AS and session cleanup NOT_RUN.
+An unfinished publishing job now reclaims only its own named temporary files.
+Startup tests preserve completed graphs, retained source and unrelated files.
+Both new initial probes failed before implementation.
+`backend/venv/Scripts/python.exe -m pytest backend/tests/test_worker_limits.py backend/tests/test_hardening.py backend/tests/test_draft_impact.py backend/tests/test_git_integration.py backend/tests/test_api.py -q --tb=short`
+passed 59 cases, four skipped, one dependency warning. Full regression and
+physical host interruption NOT_RUN for this batch. Legacy anonymous temporary
+files cannot be safely assigned to a job. Owner review pending.

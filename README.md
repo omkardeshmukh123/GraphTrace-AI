@@ -182,6 +182,15 @@ routes and traceability links across the current tree, including unchanged calle
 of edited functions. JavaScript and TypeScript analysis still runs in full.
 See the [verification and benchmark](docs/PROJECT_CLOSEOUT_PLAN.md#c42---verified-local-extraction-reuse).
 
+## Parser resource limits
+
+Set `GRAPHTRACE_PARSER_MEMORY_MB` in the backend environment and restart
+the server. The default is 1024 MiB. Windows limits committed memory across
+the worker job and its children. Linux limits virtual address space per
+process, including inherited limits for the Node compiler. Other platforms
+retain the worker timeout only. A caught allocation failure returns HTTP 413.
+An abrupt OS termination can still surface as a generic parser failure.
+
 ## Ask AI and model settings
 
 Ask **Who calls verify_password?** on the sample snapshot. Expand the source

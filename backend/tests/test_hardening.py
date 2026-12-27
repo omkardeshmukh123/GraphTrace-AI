@@ -58,10 +58,10 @@ def test_upload_scratch_stays_outside_the_checkout(tmp_path, monkeypatch):
     workspaces = []
     run_parser = analysis.run_parser
 
-    def observe(parser_path, project_id, root, requirements, workspace, timeout, check_cancel):
+    def observe(parser_path, project_id, root, requirements, workspace, timeout, check_cancel, **limits):
         workspaces.append(workspace)
         assert (root / "app.py").is_file()
-        return run_parser(parser_path, project_id, root, requirements, workspace, timeout, check_cancel)
+        return run_parser(parser_path, project_id, root, requirements, workspace, timeout, check_cancel, **limits)
 
     monkeypatch.setattr(analysis, "run_parser", observe)
     with TestClient(create_app(settings)) as client:
@@ -242,7 +242,7 @@ def test_running_analysis_can_cancel_before_publication(tmp_path, monkeypatch, a
 
     parsing = Event()
 
-    def wait_for_cancel(_parser, _id, _root, _requirements, _workspace, _timeout, check_cancel):
+    def wait_for_cancel(_parser, _id, _root, _requirements, _workspace, _timeout, check_cancel, **limits):
         parsing.set()
         for _ in range(500):
             sleep(0.01)

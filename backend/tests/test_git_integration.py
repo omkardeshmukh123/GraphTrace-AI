@@ -46,7 +46,7 @@ def test_git_job_can_cancel_before_publishing(tmp_path, monkeypatch):
     commit = git(repo, "rev-parse", "HEAD")
     parsing = Event()
 
-    def wait_for_cancel(_parser, _id, _root, _requirements, _workspace, _timeout, check_cancel):
+    def wait_for_cancel(_parser, _id, _root, _requirements, _workspace, _timeout, check_cancel, **limits):
         parsing.set()
         for _ in range(500):
             sleep(0.01)

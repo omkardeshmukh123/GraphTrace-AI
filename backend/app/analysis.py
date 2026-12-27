@@ -74,7 +74,8 @@ def analyze(repository: UploadFile, requirements: UploadFile | None, mappings: U
             report("parsing")
             prepare_reuse(settings, store, Path(temporary), revision_baseline, git_revision)
             graph = run_parser(settings.parser, project_id, root, requirements_text,
-                               Path(temporary), settings.parser_timeout_seconds, check_cancel)
+                               Path(temporary), settings.parser_timeout_seconds, check_cancel,
+                               memory_mb=settings.parser_memory_mb)
             if graph.project_id != project_id:
                 raise ValueError("Parser returned another project ID")
         except AppError:

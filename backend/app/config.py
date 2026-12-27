@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     github_cache_max_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
     max_parse_file_bytes: int = Field(default=4 * 1024 * 1024, gt=0)
     parser_timeout_seconds: float = Field(default=60, gt=0)
+    parser_memory_mb: int = Field(default=1024, ge=128, le=32768)
     analysis_workers: int = Field(default=1, ge=1)
     analysis_queue_size: int = Field(default=3, ge=0)
     parser: str = ""

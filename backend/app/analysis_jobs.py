@@ -40,11 +40,14 @@ class AnalysisJobs:
               state TEXT, stage TEXT, error TEXT, repository BLOB, requirements BLOB, mappings BLOB,
               requirements_name TEXT, mappings_name TEXT)""")
             for row in db.execute("SELECT id, project, fingerprint FROM jobs WHERE stage='publishing' AND state='running'").fetchall():
+                archive = git_source_archive_path(self.settings, row["project"])
+                for partial in archive.parent.glob(archive.name + ".part-*.tmp"):
+                    partial.unlink(missing_ok=True)
                 try:
                     self.store.get(row["project"])
                 except AppError as error:
                     if error.code == "project_not_found":
-                        git_source_archive_path(self.settings, row["project"]).unlink(missing_ok=True)
+                        archive.unlink(missing_ok=True)
                         continue
                     raise
                 db.execute("UPDATE jobs SET state='completed', stage='completed' WHERE id=?", (row["id"],))

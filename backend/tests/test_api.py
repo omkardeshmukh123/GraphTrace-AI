@@ -76,7 +76,7 @@ def integrated(settings, monkeypatch):
             Node(id="req", type="REQUIREMENT", name="Login", properties={"reference": "REQ-001", "description": requirements_text}),
         ])
     monkeypatch.setattr("backend.app.analysis.load_plugin", lambda *args: parse)
-    def run_fixture(_parser, project_id, root, requirements, _workspace, _timeout, _check_cancel):
+    def run_fixture(_parser, project_id, root, requirements, _workspace, _timeout, _check_cancel, **limits):
         return ArtifactGraph.model_validate(
             parse(project_id=project_id, repository_root=root, requirements_text=requirements)
         )
