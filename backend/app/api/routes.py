@@ -99,10 +99,12 @@ def semantic_documentation(project_id: Identifier, body: SemanticDocSearch, requ
 @router.get("/projects/{project_id}/evidence", tags=["GraphRAG"])
 def project_evidence(project_id: Identifier, request: Request,
                      question: Annotated[str, Query(min_length=1, max_length=500)]):
-    from backend.app.graph.retrieval import bound_evidence, retrieve_evidence
+    from backend.app.graph.retrieval import bound_evidence, enrich_workflow, retrieve_evidence
     settings = request.app.state.settings
-    return bound_evidence(retrieve_evidence(request.app.state.store.get(project_id), question),
-                          settings.evidence_items_per_type, settings.evidence_excerpt_chars)
+    graph = request.app.state.store.get(project_id)
+    evidence = retrieve_evidence(graph, question)
+    enrich_workflow(graph, evidence, settings)
+    return bound_evidence(evidence, settings.evidence_items_per_type, settings.evidence_excerpt_chars)
 
 
 @router.post("/projects/{project_id}/ask", tags=["GraphRAG"])
@@ -130,6 +132,8 @@ def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request)
             with index.project_lock(project_id):
                 graph = request.app.state.store.get(project_id)
                 evidence = planned_evidence(graph, plan, body.question, rank) or evidence
+    from backend.app.graph.retrieval import enrich_workflow
+    enrich_workflow(graph, evidence, settings)
     evidence = bound_evidence(evidence, settings.evidence_items_per_type, settings.evidence_excerpt_chars)
     answer = answer_question(settings, runtime, body.question, evidence)
     if usage:

@@ -3,7 +3,6 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   height: calc(100dvh - var(--topbar-h));
-  min-height: 28rem;
   background: var(--bg-base);
 }
 
@@ -41,6 +40,8 @@
 }
 
 .ask-transcript {
+  /* Keep absolutely positioned screen-reader labels inside the chat scroll area. */
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
@@ -163,8 +164,45 @@
 }
 
 .ask-citation:hover { background: var(--button-blue); color: var(--on-blue); }
+
+.ask-excerpt {
+  margin-top: .35rem;
+  color: var(--text-secondary);
+}
+
+.ask-excerpt pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: .75rem;
+  border-radius: .5rem;
+  background: var(--bg-base);
+}
 .ask-evidence { display: grid; gap: .65rem; min-width: 0; }
 .ask-evidence h2 { font-size: 1rem; }
+
+.ask-workflow {
+  border: 1px solid var(--border-card);
+  border-radius: .9rem;
+  padding: .9rem 1rem;
+}
+
+.ask-workflow h3, .ask-workflow small, .ask-workflow .ask-location {
+  color: var(--text-secondary);
+  font-size: .85rem;
+  font-weight: 400;
+}
+
+.ask-workflow ol { margin: 1rem 0; list-style: none; text-align: center; }
+.ask-workflow li { display: grid; justify-items: center; gap: .25rem; }
+.ask-workflow small { margin: .35rem 0; }
+.ask-workflow .ask-location { font-family: monospace; overflow-wrap: anywhere; }
+.ask-workflow a:hover { text-decoration: underline; }
+.ask-path-link {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--border-card);
+  padding-top: .75rem;
+}
 
 .ask-source-panel {
   border: 1px solid var(--border-card);

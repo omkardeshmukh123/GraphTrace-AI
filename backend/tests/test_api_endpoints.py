@@ -100,6 +100,67 @@ def test_express_static_routes_only(tmp_path, suffix):
     assert next(node for node in graph.nodes if node.type == "FILE").properties["endpoint_extraction"] == "partial"
 
 
+def test_factory_mounts_only_unambiguous_imported_routers(tmp_path):
+    from backend.artifact_intelligence.pipeline import parse_project
+
+    (tmp_path / "routes.py").write_text(
+        "from fastapi import APIRouter\nrouter = APIRouter(prefix='/files')\n"
+        "@router.post('/zip')\ndef upload(): pass\n"
+    )
+    (tmp_path / "main.py").write_text(
+        "from fastapi import FastAPI as App\nfrom routes import router\n"
+        "def create_app():\n    api = App()\n    api.state.limit = 1\n"
+        "    api.include_router(router, prefix='/v1')\n"
+        "    for code in [400, 404]: api.add_exception_handler(code, None)\n    return api\n"
+        "def unused():\n    api = App()\n    api.include_router(router, prefix='/unused')\n    return api\n"
+        "def shadow(router):\n    api = App()\n    api.include_router(router, prefix='/wrong')\n    return api\n"
+        "app = create_app()\nother = shadow(None)\nraise AssertionError('static only')\n"
+    )
+    graph = parse_project(project_id="factory", repository_root=tmp_path, requirements_text=None)
+    endpoints = [node for node in graph.nodes if node.type == "API_ENDPOINT"]
+    assert [node.name for node in endpoints] == ["POST /v1/files/zip"]
+    assert endpoints[0].properties["mount_lines"] == ["main.py:6"]
+    nodes = {node.id: node for node in graph.nodes}
+    assert [nodes[edge.target].name for edge in graph.relationships
+            if edge.source == endpoints[0].id and edge.type == "DEPENDS_ON"] == ["upload"]
+
+
+@pytest.mark.parametrize("extra, returned, expected", [
+    ("", "self", ["Jobs.start"]),
+    ("            app.state.jobs = Other()\n", "self", []),
+    ("", "Other()", []),
+    ("", "self = Other(); return self", []),
+])
+def test_factory_request_state_requires_one_proven_receiver(tmp_path, extra, returned, expected):
+    from backend.artifact_intelligence.pipeline import parse_project
+
+    (tmp_path / "handlers.py").write_text(
+        "from fastapi import APIRouter, Request\nrouter = APIRouter()\n"
+        "@router.post('/queue')\ndef submit(request: Request):\n    return request.app.state.jobs.start()\n"
+        "def unrelated(request: Request): return request.app.state.jobs.start()\n"
+    )
+    (tmp_path / "main.py").write_text(
+        "from contextlib import asynccontextmanager\nfrom fastapi import FastAPI\n"
+        "from handlers import router\nclass Other:\n    def start(self): pass\n"
+        f"class Jobs:\n    def __enter__(self): {'return ' if not returned.startswith('self =') else ''}{returned}\n"
+        "    def __exit__(self, *args): pass\n"
+        "    def start(self): pass\n"
+        "def make_app():\n    @asynccontextmanager\n    async def lifespan(app):\n"
+        "        with Jobs() as service:\n            app.state.jobs = service\n"
+        + extra + "            yield\n    api = FastAPI(lifespan=lifespan)\n"
+        "    api.include_router(router)\n    return api\napp = make_app()\n"
+    )
+    graph = parse_project(project_id="state", repository_root=tmp_path, requirements_text=None)
+    nodes = {node.id: node for node in graph.nodes}
+    calls = [edge for edge in graph.relationships if edge.type == "CALLS"
+             and nodes[edge.source].name in {"submit", "unrelated"}]
+    assert [nodes[edge.target].properties["reference"].split("::")[-1] for edge in calls] == expected
+    for edge in calls:
+        assert nodes[edge.source].name == "submit"
+        assert edge.properties["line_start"] == 5
+        assert edge.properties["resolution"] == "fastapi_lifespan_state"
+
+
 def test_fastapi_registration_order_and_limits(tmp_path):
     from backend.artifact_intelligence.pipeline import parse_project
     (tmp_path / "main.py").write_text(

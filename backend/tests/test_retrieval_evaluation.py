@@ -120,6 +120,133 @@ def test_sample_graph_paths(project, question, expected):
     assert sorted(item["name"].split(".")[-1] for item in evidence["highlights"]) == sorted(expected)
 
 
+def test_upload_workflow_and_impact_ignore_incidental_symbols(tmp_path):
+    from backend.app.graph.project_evidence import retain_excerpts
+    from backend.app.graph.retrieval import retrieve_evidence
+    from backend.artifact_intelligence.pipeline import parse_project
+
+    (tmp_path / "api.py").write_text(
+        "from fastapi import FastAPI, UploadFile\napp = FastAPI()\n"
+        "def graph(): pass\ndef run(): pass\ndef save(data): pass\n"
+        "def parse(data): save(data)\n"
+        "@app.post('/import')\ndef ingest(archive: UploadFile): parse(archive)\n"
+        "@app.post('/avatar')\ndef avatar(photo: UploadFile): pass\n"
+    )
+    (tmp_path / "test_api.py").write_text(
+        "def test_import(client): client.post('/import')\n"
+        "def test_read(client): client.get('/import')\n"
+        "def test_other(client): client.post('/import/extra')\n"
+    )
+    graph = retain_excerpts(parse_project(project_id="trace", repository_root=tmp_path,
+                                          requirements_text=None), tmp_path)
+    trace = retrieve_evidence(graph, "4. Trace a ZIP upload from the API route to graph storage. Show me the code.")
+    assert trace["entity"].name == "ingest"
+    assert [row["name"] for row in trace["highlights"]] == ["POST /import", "ingest", "parse", "save"]
+    assert trace["highlights"][-1]["edge_types"] == ["DEPENDS_ON", "CALLS", "CALLS"]
+    assert trace["highlights"][-1]["excerpt"] == "def save(data): pass"
+    impact = retrieve_evidence(graph, "If I change the upload handler, what could break and which tests should I run?")
+    assert impact["entity"].id == trace["entity"].id
+    assert [row["name"] for row in impact["highlights"]] == ["POST /import", "test_import"]
+    assert len(impact["highlights"][-1]["graph_path"]) == 1
+    assert not impact["tests"]
+    from backend.app.graph.answers import answer_question
+    review = answer_question(None, None, "Which tests should I run?", impact)
+    assert "test_import" in str(review["claims"])
+    assert "candidate" in str(review["claims"]).lower()
+    assert retrieve_evidence(graph, "Who calls run?")["entity"].name == "run"
+    missing = graph.model_copy(update={
+        "relationships": [edge for edge in graph.relationships if edge.type != "DEPENDS_ON"]
+    })
+    assert retrieve_evidence(missing, "Trace a ZIP upload to the graph.")["status"] == "no_entity"
+    assert retrieve_evidence(graph, "What could break if I change api.py::ingest?")["entity"].name == "ingest"
+
+
+def test_trace_distinguishes_submission_from_direct_storage(tmp_path):
+    from backend.app.graph.project_evidence import retain_excerpts
+    from backend.app.graph.retrieval import retrieve_evidence
+    from backend.artifact_intelligence.pipeline import parse_project
+
+    (tmp_path / "server.py").write_text(
+        "from fastapi import FastAPI, UploadFile\napp = FastAPI()\n"
+        "def persist(data): store.save(data)\n"
+        "def enqueue(data):\n    executor.submit(worker, data)\n"
+        "def worker(data): persist(data)\n"
+        "@app.post('/batch')\ndef queue(archive: UploadFile): enqueue(archive)\n"
+        "@app.post('/now')\ndef direct(archive: UploadFile): persist(archive)\n"
+    )
+    graph = retain_excerpts(parse_project(project_id="trace", repository_root=tmp_path,
+                                          requirements_text=None), tmp_path)
+    result = retrieve_evidence(graph, "Trace a ZIP upload from the API route to graph storage.")
+    assert result["entity"].name == "direct"
+    assert any(row["name"] == "persist" for row in result["highlights"])
+    assert any(row["name"] == "POST /batch" for row in result["highlights"])
+    queued = retrieve_evidence(graph, "Trace a queued ZIP upload from the API route to storage.")
+    assert queued["entity"].name == "queue"
+    assert all(row["name"] != "worker" for row in queued["highlights"])
+    from backend.app.graph.retrieval import enrich_workflow
+    from backend.app.config import Settings
+    from backend.app.source_retention import git_source_archive_path
+    from zipfile import ZipFile
+
+    settings = Settings(_env_file=None, data_dir=tmp_path)
+    archive = git_source_archive_path(settings, graph.project_id)
+    archive.parent.mkdir(exist_ok=True, parents=True)
+    with ZipFile(archive, "w") as bundle:
+        bundle.write(tmp_path / "server.py", "repository/server.py")
+    enrich_workflow(graph, queued, settings)
+    callback = next(row for row in queued["highlights"] if row["name"] == "worker")
+    assert callback["edge_types"] == []
+    assert [item["name"] for item in callback["graph_path"]] == ["worker"]
+    assert "executor.submit" in next(row["excerpt"] for row in queued["highlights"] if row["name"] == "enqueue")
+    assert "store.save(data)" in next(row["excerpt"] for row in queued["highlights"] if row["name"] == "persist")
+    from backend.app.graph.answers import answer_question
+
+    answer = answer_question(settings, None, "Trace a queued ZIP upload.", queued)
+    assert answer["status"] == "generated"
+    assert all(set(claim["citations"]) <= {item["id"] for item in queued["highlights"]}
+               for claim in answer["claims"])
+    assert "callback" in str(answer["claims"]).casefold()
+    assert "store.save" in str(answer["claims"])
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("repository/server.py", "def worker(data): pass")
+    stale = retrieve_evidence(graph, "Trace a queued ZIP upload from the API route to storage.")
+    enrich_workflow(graph, stale, settings)
+    assert all(row["name"] != "worker" for row in stale["highlights"])
+    assert retrieve_evidence(graph, "What could break if I change the upload handler?")["status"] == "ambiguous"
+    result = retrieve_evidence(graph, "What could break if I change server.py::direct? Which tests should I run?")
+    assert result["entity"].name == "direct"
+    assert result["highlights"][0]["name"] == "POST /now"
+
+
+def test_framework_explanation_uses_registered_handler_and_scoped_docs(tmp_path):
+    from backend.app.graph.project_evidence import retain_excerpts
+    from backend.app.graph.retrieval import retrieve_evidence
+    from backend.artifact_intelligence.pipeline import parse_project
+
+    (tmp_path / "README.md").write_text("# Stack\nFastAPI powers the backend.\n## Storage\nRedis only.\n")
+    (tmp_path / "main.py").write_text(
+        "from fastapi import FastAPI\napp = FastAPI()\n"
+        "@app.get('/users')\ndef users():\n    return ['Ada']\n"
+        "@app.delete('/users')\ndef remove_users(): pass\n"
+    )
+    (tmp_path / "other.py").write_text("def unrelated(): return 0\n")
+    graph = retain_excerpts(parse_project(project_id="demo", repository_root=tmp_path,
+                                          requirements_text=None), tmp_path)
+    for question in ("how does the fast api backend works ? why fastapi ?",
+                     "how does the Fastapi backend works ?", "how does the Fastapi  works ?",
+                     "How does the FastAPI backend work, and why did we choose FastAPI?"):
+        result = retrieve_evidence(graph, question)
+        assert result.get("inventory") == "technologies"
+        assert [item["name"].lower() for item in result["highlights"]] == ["fastapi"]
+        assert [item["name"] for item in result["documents"]] == ["Stack"]
+        route, handler = result["implementations"][:2]
+        assert route["name"] == "GET /users"
+        assert "return ['Ada']" in handler["excerpt"]
+        assert [step["id"] for step in handler["graph_path"]] == [route["id"], handler["id"]]
+        assert all(item["path"] == "main.py" for item in result["implementations"])
+    assert retrieve_evidence(graph, "who calls users in FastAPI?").get("inventory") is None
+
+
 def test_project_architecture_uses_source_over_labels(tmp_path):
     from backend.app.graph.retrieval import retrieve_evidence
     from backend.artifact_intelligence.pipeline import parse_project

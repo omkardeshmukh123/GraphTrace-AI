@@ -184,6 +184,28 @@ try {
   }
   console.log('PASS project modules, technologies and scoped architecture follow-up');
 
+  const firstPanel = page.locator('.ask-source-panel').first();
+  if (!(await firstPanel.evaluate(panel => panel.open))) await firstPanel.locator('summary').click();
+  await firstPanel.getByText('View excerpt').first().click();
+  for (const [width, height] of [[1917, 962], [1440, 900], [390, 844], [844, 390]]) {
+    await page.setViewportSize({width, height});
+    const layout = await page.locator('.ask-transcript').evaluate(pane => {
+      pane.scrollTop = 0;
+      return {
+        outer: document.documentElement.scrollHeight - window.innerHeight,
+        shell: document.querySelector('.app-shell').scrollHeight - window.innerHeight,
+        transcript: pane.scrollHeight - pane.clientHeight,
+        composer: document.querySelector('.ask-footer').getBoundingClientRect().bottom,
+      };
+    });
+    assert.equal(layout.outer, 0, JSON.stringify(layout));
+    assert.equal(layout.shell, 0, JSON.stringify(layout));
+    assert.ok(layout.composer <= height + 0.5);
+    assert.ok(layout.transcript > 0);
+  }
+  await page.setViewportSize({width:1440,height:900});
+  console.log('PASS Ask AI keeps scrolling inside the transcript on desktop and mobile');
+
   const routeZip = new JSZip();
   routeZip.file('http/backend/main.py', 'from fastapi import FastAPI\nfrom .routes import users\napp = FastAPI()\napp.include_router(users, prefix="/api/v1")\n');
   routeZip.file('http/backend/routes.py', 'from fastapi import APIRouter\nusers = APIRouter(prefix="/users")\n@users.get("/{id}")\n@users.delete("/{id}")\ndef shared(id): return 1\n@users.get("/health")\ndef health(): return True\n');
@@ -653,6 +675,75 @@ try {
       await inventoryTitle.waitFor();
       assert.equal(await page.getByText('Multiple matching entities', {exact:true}).count(), 0);
       console.log('PASS GraphTrace itself: AI Assistant shows the natural-language module inventory from actual graph evidence');
+      await page.locator('#evidence-question').fill('How does the FastAPI backend work, and why did we choose FastAPI ?');
+      await page.getByRole('button', {name:'Send question'}).click();
+      const reply = page.locator('.ask-turn').last();
+      const sources = reply.locator('.ask-evidence-group').filter({hasText:'Source code evidence'});
+      await sources.waitFor({state:'attached', timeout:30000});
+      if (!(await sources.isVisible())) await reply.getByText('Sources and graph details').click();
+      assert.match(await sources.innerText(), /GET |POST /);
+      const excerpt = sources.locator('pre').first();
+      assert.equal(await excerpt.isVisible(), false);
+      await sources.getByText('View excerpt').first().click();
+      await excerpt.waitFor();
+      console.log('PASS FastAPI explanation retrieves a real route and expandable source');
+      await page.locator('#evidence-question').fill('tell same about neo4j');
+      await page.getByRole('button', {name:'Send question'}).click();
+      const neo = page.locator('.ask-turn').last();
+      await neo.getByText('tell same about neo4j', {exact:false}).waitFor();
+      assert.match(await neo.innerText(), /Using context: How does neo4j work.*why did we choose neo4j/i);
+      const storage = neo.locator('.ask-evidence-group').filter({hasText:'Source code evidence'});
+      await storage.waitFor({state:'attached', timeout:30000});
+      if (!(await storage.isVisible())) await neo.getByText('Sources and graph details').click();
+      assert.match(await storage.innerText(), /Neo4jGraphStore|GraphDatabase\.driver|neo4j\.py/i);
+      console.log('PASS FastAPI to Neo4j preserves the question and retrieves storage evidence');
+      await page.locator('#evidence-question').fill('4. Trace a ZIP upload from the API route to graph storage. Show me the code.');
+      await page.getByRole('button', {name:'Send question'}).click();
+      const trace = page.locator('.ask-turn').filter({hasText:'4. Trace a ZIP upload'});
+      const preview = trace.getByRole('region', {name:'Implementation path'});
+      await preview.waitFor({timeout:30000});
+      assert.match(await preview.innerText(), /POST \/projects\/analyze[\s\S]*analyze_project[\s\S]*publish_with_source/);
+      assert.doesNotMatch(await preview.innerText(), /POST \/analysis-jobs/);
+      const sourceLink = preview.getByRole('link', {name:/routes\.py:170/});
+      assert.match(await sourceLink.getAttribute('href'), /\/editor\?nodeId=.*&line=170/);
+      assert.equal(await preview.getByRole('link', {name:'Explore graph path'}).count(), 1);
+      const workflow = trace.getByRole('heading', {name:'Upload route and static calls', includeHidden:true});
+      await workflow.waitFor({state:'attached', timeout:30000});
+      if (!(await workflow.isVisible())) await trace.getByText('Sources and graph details').click();
+      const paths = await workflow.locator('..').innerText();
+      assert.match(paths, /POST \/projects\/analyze.*DEPENDS_ON.*analyze_project.*CALLS.*analyze.*CALLS.*publish_with_source/);
+      assert.match(paths, /POST \/analysis-jobs/);
+      await page.locator('#evidence-question').fill('If I change the upload handler, what could break and which tests should I run?');
+      await page.getByRole('button', {name:'Send question'}).click();
+      const review = page.locator('.ask-turn').last();
+      await review.getByText(/Using context: .*routes\.py::analyze_project/).waitFor({timeout:5000});
+      const impact = review.getByRole('heading', {name:'Dependents', exact:true, includeHidden:true}).locator('..');
+      await impact.waitFor({state:'attached', timeout:30000});
+      if (!(await impact.isVisible())) await review.getByText('Sources and graph details').click();
+      assert.match(await impact.innerText(), /POST \/projects\/analyze/);
+      assert.doesNotMatch(await impact.innerText(), /POST \/analysis-jobs/);
+      assert.match(await review.innerText(), /Review candidate: test_/);
+      assert.match(await review.innerText(), /Coverage and execution are unverified/);
+      await page.locator('#evidence-question').fill('Trace a queued ZIP upload from the API route to storage.');
+      await page.getByRole('button', {name:'Send question'}).click();
+      const queued = page.locator('.ask-turn').last();
+      const jobTitle = queued.getByRole('heading', {name:'Upload route and static calls', includeHidden:true});
+      await jobTitle.waitFor({state:'attached', timeout:30000});
+      if (!(await jobTitle.isVisible())) await queued.getByText('Sources and graph details').click();
+      const jobEvidence = jobTitle.locator('..');
+      assert.match(await jobEvidence.innerText(), /POST \/analysis-jobs.*DEPENDS_ON.*start_analysis_job.*CALLS.*start/);
+      assert.match(await jobEvidence.innerText(), /_run.*CALLS.*analyze/);
+      assert.match(await jobEvidence.textContent(), /\.submit\(self\._run/);
+      assert.match(await jobEvidence.textContent(), /self\.store\.save\(graph\)/);
+      assert.doesNotMatch(await jobEvidence.innerText(), /start -\[CALLS\].* _run/);
+      await queued.getByText(/Callback submission appears in the source/).waitFor();
+      const savedTurns = await page.locator('.ask-turn').count();
+      await sourceLink.click();
+      await page.locator('.ide-tab.active').getByText('routes.py').waitFor({timeout:30000});
+      await page.goBack();
+      await preview.waitFor({timeout:30000});
+      assert.equal(await page.locator('.ask-turn').count(), savedTurns);
+      console.log('PASS ZIP workflow and scoped upload impact with real directed paths');
     } finally {
       assert.ok((await page.request.delete(base + 'api/projects/' + self.id)).ok());
     }

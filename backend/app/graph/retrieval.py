@@ -139,6 +139,28 @@ def _project_sources(graph, inventory, technology):
     return selected
 
 
+def _framework_example(graph, nodes, technology):
+    """Use one statically resolved route and its actual handler, even across files."""
+    candidates = []
+    for edge in graph.relationships:
+        if edge.type != "DEPENDS_ON":
+            continue
+        route, handler = nodes[edge.source], nodes[edge.target]
+        if (route.type != "API_ENDPOINT" or route.properties.get("resolution") != "static"
+                or str(route.properties.get("framework")).casefold() != technology):
+            continue
+        source = _cite(nodes, handler, [route.id, handler.id])
+        if not source["excerpt"] or re.search(r"(?:^|/)(?:tests?|fixtures?|examples?)/|(?:^|/)test_", source["path"] or ""):
+            continue
+        priority = (bool(re.search(r"/(?:health|ping|ready|metrics)\b", route.name)),
+                    not route.name.startswith("GET "), route.name, route.id)
+        candidates.append((priority, route, source))
+    if not candidates:
+        return []
+    _, route, source = min(candidates, key=lambda item: item[0])
+    return [_cite(nodes, route, [route.id]), source]
+
+
 def _project_overview(graph, inventory=None, *, technology=None):
     nodes = {node.id: node for node in graph.nodes}
     root = nodes[graph.project_id]
@@ -173,13 +195,20 @@ def _project_overview(graph, inventory=None, *, technology=None):
                            not str(node.properties.get("path", "")).casefold().startswith("readme."),
                            str(node.properties.get("path", "")), node.properties.get("line_start") or 0, node.id,
                        ))
+    implementations = _project_sources(graph, inventory, technology)
+    if technology:
+        example = _framework_example(graph, nodes, technology)
+        selected = {item["id"] for item in example}
+        implementations = example + [item for item in implementations if item["id"] not in selected]
+        documents = [node for node in documents if re.search(
+            rf"(?<!\w){re.escape(technology)}(?!\w)", node.name + " " + str(node.properties.get("text", "")), re.I)]
     evidence = {
         "status": "resolved", "scope": "project", "entity": root,
         "overview": {"node_count": len(nodes), "relationship_count": len(graph.relationships),
                      "counts": dict(Counter(node.type for node in graph.nodes))},
         "highlights": [cite(node) for node in highlights],
         "documents": [cite(node) for node in documents],
-        "implementations": _project_sources(graph, inventory, technology), "tests": [],
+        "implementations": implementations, "tests": [],
         "test_status": None, "documentation_status": None,
     }
     if inventory:
@@ -191,7 +220,9 @@ def _project_overview(graph, inventory=None, *, technology=None):
 def _dependency_highlights(graph, nodes, entity, question):
     """Walk from the focus, then present each path in stored edge order."""
     subject = re.escape(entity.name.casefold().rsplit(".", 1)[-1])
-    routes = bool(re.search(r"\b(?:endpoints?|routes?|apis?)\b", question))
+    reference = str(entity.properties.get("reference") or "").casefold()
+    intent = question.replace(reference, "") if reference else question
+    routes = bool(re.search(r"\b(?:endpoints?|routes?|apis?)\b", intent))
     handler = entity.type == "API_ENDPOINT" and re.search(r"\b(?:handler|implements|handles)\b", question)
     exposed = routes and entity.type in {"COMPONENT", "SERVICE"}
     passive = bool(re.search(r"\b(?:called|invoked) (?:from|in)\b|\bgets? called\b", question))
@@ -307,6 +338,7 @@ def _rank_candidates(graph, question, rank, preferred):
 def _conversation_text(text):
     """Normalize conversational framing without autocorrecting code symbols."""
     text = " ".join(text.casefold().replace("\u2019", "'").split())
+    text = re.sub(r"^(?:\d{1,3}[.)]|[-*•])\s+", "", text)
     text = re.sub(r"^(?:hey|hello|hi|ok|okay)[,! ]+", "", text)
     text = re.sub(r"^(?:(?:can|could|would|will) (?:you|u)(?: guys)? |please |i just joined the team[, ]+)+", "", text)
     text = re.sub(r"^(tell me|explain|show me) (?:in plain english|in simple terms) ", r"\1 ", text)
@@ -335,9 +367,175 @@ def _project_intent(text):
     return None
 
 
+UPLOAD_TITLE = "Upload route and static calls"
+HANDOFF = re.compile(r"\b(?:submit|enqueue|delay)\(\s*(?:self\.)?([A-Za-z_]\w*)\s*[,)]")
+BOUNDARY = re.compile(r"\b(?:submit|enqueue|delay|save|persist|commit|publish|write)\s*\(")
+
+
+def enrich_workflow(graph, evidence, settings):
+    """Show bounded snapshot lines for indirect transfers without fabricating CALLS."""
+    if evidence.get("highlight_title") != UPLOAD_TITLE:
+        return
+    from backend.app.git_repository import _expected_file_hash, _read_snapshot_file
+    from backend.app.source_retention import git_source_archive_path
+
+    nodes = {node.id: node for node in graph.nodes}
+    archive = git_source_archive_path(settings, graph.project_id)
+    files = {}
+    rows = evidence["highlights"]
+    seen = {row["id"] for row in rows}
+    calls = adjacency(graph.relationships, {"CALLS"})
+    limit = min(120, settings.evidence_items_per_type)
+    if len(rows) > limit:
+        del rows[limit:]
+        evidence["truncated"] = True
+    for row in rows:
+        node = nodes[row["id"]]
+        path = row["path"]
+        first = node.properties.get("line_start")
+        last = node.properties.get("line_end")
+        if (not isinstance(path, str) or not path.endswith(".py") or not isinstance(first, int)
+                or not isinstance(last, int) or not 0 < first <= last):
+            continue
+        if path not in files:
+            if len(files) >= 8:
+                continue
+            digest = _expected_file_hash(graph, path)
+            text = _read_snapshot_file(archive, path, digest, settings) if digest else None
+            files[path] = text.splitlines() if text else []
+        lines = files[path]
+        if last > len(lines):
+            continue
+        matches = [i for i in range(first - 1, last) if BOUNDARY.search(lines[i])
+                   and not lines[i].lstrip().startswith(("#", "def ", "async def "))]
+        # Prefer the final store operation over incidental writes to a temporary archive.
+        for index in reversed(matches):
+            line = lines[index]
+            # Keep the excerpt contiguous and the displayed line numbers accurate.
+            start = max(first - 1, index - 5)
+            row.update(line_start=start + 1, line_end=index + 1, excerpt="\n".join(lines[start:index + 1]))
+            match = HANDOFF.search(line)
+            if not match or not re.match(r"^\s*[\w.]+\.(?:submit|enqueue|delay)\(", line):
+                break
+            reference = node.properties.get("reference", "").rsplit(".", 1)[0]
+            expected = reference + "." + match[1] if "self." + match[1] in line else path + "::" + match[1]
+            workers = [part for part in graph.nodes if part.type in {"METHOD", "FUNCTION"}
+                       and part.properties.get("reference") == expected and part.properties.get("path") == path]
+            if len(workers) != 1 or workers[0].id in seen:
+                break
+            worker = workers[0]
+            # A callback reference is source evidence only. Restart traversal at the worker.
+            for target in [worker.id, *(key for key, _ in calls.get(worker.id, []))]:
+                if target in seen or len(rows) >= limit + 8:
+                    continue
+                seen.add(target)
+                chain = [worker.id] if target == worker.id else [worker.id, target]
+                rows.append({**_cite(nodes, nodes[target], chain), "type": nodes[target].type,
+                             "edge_types": ["CALLS"] * (len(chain) - 1)})
+            break
+    # Preserve the worker and its independently rooted callees under the answer cap.
+    rows.sort(key=lambda row: len(row["graph_path"]) > 3)
+
+
+def _route_test_suggestions(graph, nodes, evidence):
+    """A literal request is a review hint, never a new TESTED_BY mapping."""
+    linked = {item["id"] for item in evidence["tests"]}
+    routes = [item["name"].partition(" ") for item in evidence["highlights"]
+              if item.get("type") == "API_ENDPOINT" and item.get("edge_types") == ["DEPENDS_ON"]]
+    patterns = [re.compile(rf"""\.{verb.lower()}\(\s*(['"]){re.escape(path)}\1\s*[,)]""")
+                for verb, _, path in routes[:8] if verb in {"POST", "PUT"} and path]
+    if not patterns:
+        return
+    candidates = []
+    for item in graph.nodes:
+        if item.type != "TEST_CASE" or item.id in linked:
+            continue
+        snippet = _source(item)
+        if any(pattern.search(snippet["excerpt"]) for pattern in patterns):
+            candidates.append(item)
+    for item in sorted(candidates, key=lambda n: (n.name, n.id))[:5]:
+        evidence["highlights"].append({**_cite(nodes, item, [item.id]), "type": item.type, "edge_types": []})
+    if len(candidates) > 5:
+        evidence["truncated"] = True
+
+
+def _upload_evidence(graph, question):
+    """Resolve archive handlers from registered endpoints before matching common verbs."""
+    nodes = {node.id: node for node in graph.nodes}
+    handlers = {}
+    for edge in graph.relationships:
+        if edge.type != "DEPENDS_ON":
+            continue
+        route, handler = nodes[edge.source], nodes[edge.target]
+        if (route.type != "API_ENDPOINT" or handler.type not in {"FUNCTION", "METHOD"}
+                or route.properties.get("resolution") != "static"
+                or not route.name.startswith(("POST ", "PUT "))):
+            continue
+        code = _source(handler)["excerpt"].lower()
+        if not re.search(r"\buploadfile\b", code):
+            continue
+        terms = _tokens(route.name + " " + handler.name + " " + code.split("):", 1)[0])
+        if not terms & {"zip", "archive", "repository"}:
+            continue
+        handlers[handler.id] = (route, handler)
+    if not handlers:
+        return _resolve_candidates(graph, [], question, "exact")
+    calls = adjacency(graph.relationships, {"CALLS"})
+    impact = re.search(r"\b(?:change|break|impact|affected)\b", question)
+    queued = re.search(r"\b(?:queued|async|background|jobs?)\b", question)
+    matches = []
+    for route, handler in handlers.values():
+        # Storage-like names rank candidates only. A name cannot prove a write.
+        # Scheduling a worker is a separate boundary, never a direct call to it.
+        score = 0
+        if len(handlers) <= 16 and (queued or not impact):
+            reachable, _, _ = traverse(handler.id, calls, 5)
+            for key in reachable:
+                item = nodes[key]
+                if queued and (_tokens(route.name) & {"job", "queue"} or HANDOFF.search(_source(item)["excerpt"])):
+                    score = 1
+                elif not queued and _tokens(item.name) & {"save", "persist", "commit", "publish", "write"}:
+                    score = 1
+        matches.append((score, handler))
+    strongest = max(score for score, _ in matches)
+    best = [handler for score, handler in matches if score == strongest]
+    if len(best) != 1:
+        return _resolve_candidates(graph, matches, question, "exact")
+    handler = best[0]
+    route = handlers[handler.id][0]
+    result = _entity_evidence(graph, handler, question, "exact")
+    if impact:
+        return result
+    distances, parents, limited = traverse(handler.id, calls, 5)
+    rows = [{**_cite(nodes, route, [route.id]), "type": route.type, "edge_types": []}]
+
+    def priority(key):
+        terms = _tokens(nodes[key].name)
+        return (min(distances[key], 2), not bool(terms & {"publish", "save", "persist", "parse", "parser",
+                                                      "extract", "summarize", "write", "store"}),
+                distances[key], nodes[key].name, key)
+
+    for other, candidate in handlers.values():
+        if candidate.id != handler.id:
+            rows.append({**_cite(nodes, other, [other.id]), "type": other.type, "edge_types": []})
+    for target in sorted(distances, key=priority):
+        path = [target]
+        while path[-1] != handler.id:
+            path.append(parents[path[-1]][0])
+        path = [route.id, *reversed(path)]
+        rows.append({**_cite(nodes, nodes[target], path), "type": nodes[target].type,
+                     "edge_types": ["DEPENDS_ON"] + ["CALLS"] * distances[target]})
+    return {**result, "highlight_title": UPLOAD_TITLE, "highlights": rows,
+            "truncated": limited}
+
+
 def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
     question = _conversation_text(question)
     references = set(REQUIREMENT_REFERENCE.findall(question))
+    if (not references and "::" not in question and re.search(r"\bupload(?:s|ing)?\b", question)
+            and re.search(r"\b(?:zip|archive|upload handler)\b", question)
+            and re.search(r"\b(?:trace|workflow|break|impact|affected)\b", question)):
+        return _upload_evidence(graph, question)
     project_kind = _project_intent(question) if not references else None
     if project_kind:
         return _project_overview(graph, None if project_kind == "overview" else project_kind)
@@ -348,11 +546,16 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
         return _project_overview(graph, inventory.group("kind"))
     if not references and OVERVIEW_QUESTION.fullmatch(question):
         return _project_overview(graph)
-    if not references and re.search(r"\b(?:implemented|implementation|integrated|configured|wired|using|uses|used|use|set up)\b", question):
+    question = re.sub(r"\bfast api\b", "fastapi", question)
+    explanation = re.match(r"(?:how (?:does|do)|why(?: did we (?:choose|pick))?|explain|describe) ", question)
+    usage = re.search(r"\b(?:implemented|implementation|integrated|configured|wired|using|uses|used|use|set up)\b", question)
+    if not references and (explanation or usage):
         technologies = {node.name.casefold() for node in graph.nodes if node.type == "TECHNOLOGY"
                         and re.search(rf"(?<!\w){re.escape(node.name.casefold())}(?!\w)", question)}
         if len(technologies) == 1:
-            return _project_overview(graph, "technologies", technology=technologies.pop())
+            technology = technologies.pop()
+            if usage or re.match(rf"(?:the |our |this )?{re.escape(technology)}\b", question[explanation.end():]):
+                return _project_overview(graph, "technologies", technology=technology)
     matches = []
     mode = "exact"
     requirement_matches = []
@@ -419,13 +622,16 @@ def _entity_evidence(graph, entity, question, mode):
                 paths[path[-1]] = path
         return [_cite(nodes, node, paths[node.id]) for node in items]
 
-    return {
+    evidence = {
         "status": "resolved", "entity": entity, **paths, "retrieval_mode": mode,
         "implementations": [_cite(nodes, nodes[target], [entity.id, target]) for target in implementation_ids],
         "tests": related(test_report["tests"], test_report),
         "documents": related(docs_report["sections"], docs_report),
         "test_status": test_report["status"], "documentation_status": docs_report["status"],
     }
+    if paths.get("highlight_title") == "Dependents" and re.search(r"\btests?\b", question):
+        _route_test_suggestions(graph, nodes, evidence)
+    return evidence
 
 
 def planned_evidence(graph, plan, question, rank=None):

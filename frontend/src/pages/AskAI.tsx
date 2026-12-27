@@ -22,10 +22,22 @@ const STARTERS = [
   { label: 'Trace a requirement', question: 'Which tests and docs support REQ-001?' },
 ];
 
-function contextualQuestion(question: string, prior?: ProjectEvidence) {
+function contextualQuestion(question: string, previous?: Turn) {
+  const prior = previous?.reply?.evidence;
   if (prior?.status !== 'resolved') return question;
   const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
   if (prior.scope === 'project') {
+    const nextTech = follow.match(/^(?:(?:tell|show)(?: me)? |do )?(?:the same (?:for|about)|same (?:for|about)|what about|how about)(?: the)? ([\w+#-]+(?:\.[\w-]+)*|fast api)[.!?]*$/i);
+    if (nextTech && prior.inventory === 'technologies' && prior.inventory_total === 1) {
+      const previousQuestion = previous?.resolvedQuestion ?? previous?.question ?? '';
+      const subject = nextTech[1];
+      if (/^how (?:does|do)\b/i.test(previousQuestion)) {
+        const why = /\bwhy\b/i.test(previousQuestion) ? ', and why did we choose ' + subject : '';
+        return 'How does ' + subject + ' work in this project' + why + '?';
+      }
+      if (/^why\b/i.test(previousQuestion)) return 'Why did we choose ' + subject + '?';
+      return 'How is ' + subject + ' used in this project?';
+    }
     const revisit = /^(?:please )?(?:go (?:through|throught|thru)|review|check|inspect|look at) (?:the )?architecture(?: and (?:find|check|try) again)?[.!?]*$/i;
     if (prior.inventory && revisit.test(follow)) {
       return 'List all the ' + prior.inventory + ' in the project based on architecture and source code';
@@ -41,6 +53,10 @@ function contextualQuestion(question: string, prior?: ProjectEvidence) {
     ? (prior.inventory === 'technologies' && prior.inventory_total === 1 ? prior.highlights?.[0]?.name : undefined)
     : prior.entity.properties.reference || prior.entity.name;
   if (typeof focus !== 'string' || !focus.trim() || /[\r\n]/.test(focus)) return question;
+  if (prior.highlight_title === 'Upload route and static calls' && /\b(?:impact|break|change|affected|tests?)\b/i.test(follow)) {
+    const scoped = follow.replace(/\b(?:the |this |that )?(?:zip )?upload handler\b/i, () => focus);
+    if (scoped !== follow && scoped.length <= 2000) return scoped;
+  }
   const pronoun = /\b(it|this (?:method|function|class|service|file|route)|that (?:method|function|class|service|file|route))\b/i;
   if (/^(?:tell me more|explain (?:that|more)|go deeper|more details|why does that matter)[.!?]*$/i.test(follow)) {
     return 'Explain ' + focus + ' in more detail with an example';
@@ -85,7 +101,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     followLatest.current = true;
     const id = retryId ?? ++sequence.current;
     const resolvedQuestion = retryId === undefined
-      ? contextualQuestion(question, turns.at(-1)?.reply?.evidence)
+      ? contextualQuestion(question, turns.at(-1))
       : turns.find(turn => turn.id === retryId)?.resolvedQuestion ?? question;
     if (retryId !== undefined) updateTurn(id, { error: undefined, stopped: false });
     else {
@@ -190,8 +206,40 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
             strokeLinecap="round" strokeLinejoin="round"><path d="M10 15V5m-4 4 4-4 4 4" /></svg>
         </button>}
       </form>
-      <p className="ask-composer-note">Ask a complete question each time. Answers use the current project’s evidence.</p>
+      <p className="ask-composer-note">Follow up on the last question or start a new conversation. Answers use this project’s evidence.</p>
     </footer>
+  </section>;
+}
+
+function ImplementationPath({ projectId, rows }: { projectId: string; rows: EvidenceCitation[] }) {
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const paths = rows.filter(row => row.edge_types?.[0] === 'DEPENDS_ON'
+    && row.graph_path.length === row.edge_types.length + 1
+    && row.graph_path.every(step => byId.has(step.id)));
+  const submission = paths.find(row => /\b(?:submit|enqueue|delay)\(/.test(row.excerpt));
+  const chosen = submission ?? paths.find(row => /\.(save|persist|commit)\(/.test(row.excerpt))
+    ?? paths.at(-1);
+  if (!chosen) return null;
+  const handler = chosen.graph_path[1];
+  const graphUrl = (id: string) => '/projects/' + projectId + '/graph?nodeId=' + encodeURIComponent(id);
+  return <section className="ask-workflow" aria-label="Implementation path">
+    <h3>Implementation path</h3>
+    <ol>
+      {chosen.graph_path.map((step, index) => {
+        const source = byId.get(step.id)!;
+        const query = new URLSearchParams({nodeId: step.id});
+        if (source.line_start) query.set('line', String(source.line_start));
+        return <li key={step.id}>
+          <Link to={graphUrl(step.id)}>{step.name}</Link>
+          {source.path && source.excerpt && <Link className="ask-location" to={'/projects/' + projectId + '/editor?' + query}>
+            {source.path}{source.line_start ? ':' + source.line_start : ''}
+          </Link>}
+          {index < chosen.graph_path.length - 1 && <small>↓ {index === 0 ? 'handled by' : 'calls'}</small>}
+        </li>;
+      })}
+    </ol>
+    {submission && <p>Callback submission appears in the source. The stored path ends here.</p>}
+    <Link className="ask-path-link" to={graphUrl(handler.id)}>Explore graph path <span aria-hidden="true">→</span></Link>
   </section>;
 }
 
@@ -277,7 +325,10 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
         {item.path && <p><code>{item.path}{item.line_start ? `:${item.line_start}` : ''}
           {item.line_end && item.line_end !== item.line_start ? `–${item.line_end}` : ''}</code></p>}
         {item.graph_path.length > 1 && <p>{pathLabel(item)}</p>}
-        {item.excerpt && <pre style={{ whiteSpace: 'pre-wrap' }}>{item.excerpt}</pre>}
+        {item.excerpt && <details className="ask-excerpt">
+          <summary>View excerpt</summary>
+          <pre>{item.excerpt}</pre>
+        </details>}
       </article>)}
     </section>;
 
@@ -299,7 +350,7 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
             {' '}{[...new Set(claim.citations)].map(id => {
               const title = sources.find(item => item.id === id)?.name ?? 'Evidence';
               return <Link key={id} className="ask-citation" to={graphLink(id)} title={title}
-                aria-label={`Source ${citationNumbers.get(id)} · ${title}`}>{citationNumbers.get(id)}</Link>;
+                aria-label={`Source ${citationNumbers.get(id)} · ${title}`}>[{citationNumbers.get(id)}]</Link>;
             })}
           </span>)}
         </p>
@@ -312,6 +363,8 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
       {answer?.status === 'invalid_output' && <p role="status">The AI provider returned an invalid answer. You can still open the project evidence.</p>}
       {answer?.status === 'invalid_citations' && <p role="status">The answer cited evidence outside these results. Open Sources and graph details to review the retrieved evidence.</p>}
       {answer?.status === 'insufficient_evidence' && <p role="status">The retrieved evidence was insufficient to answer this question.</p>}
+      {result.highlight_title === 'Upload route and static calls' &&
+        <ImplementationPath projectId={projectId} rows={result.highlights ?? []} />}
       <details className="ask-source-panel" open={answer?.status !== 'generated'}>
         <summary>Sources and graph details</summary>
         {citationNumbers.size > 0 && <ol>{[...citationNumbers.keys()].map(id => <li key={id}>

@@ -1355,3 +1355,41 @@ that dropped worker settings. Forwarding those settings restored the smoke run.
   passed 81 with two skips outside the disposable runner. git diff --check passed.
   Full suite and Chrome repeat after these two refinements, Ubuntu Node 24,
   hosted cancellation and private repository acceptance NOT_RUN. Pending review.
+
+## Session 33 - 2026-12-28 - Ask AI workflow tracing and change impact
+
+**Status — READY_FOR_REVIEW for the ZIP workflow.** The broader
+[AI Intelligence Enhancement milestone](AI_INTELLIGENCE_ENHANCEMENT.md)
+remains in progress. Its [acceptance record](AI_INTELLIGENCE_ENHANCEMENT.md#upload-workflow-checks)
+lists the commands, environments and remaining checks.
+
+### What changed
+
+- The initial offline replay exposed two symbol-selection errors. Ask AI
+  treated `graph` as the upload subject and lost the handler on the next turn.
+  Pasted numbering also interfered with technology lookup.
+- The pinned source audit located five of eight expected links initially.
+  Resolving FastAPI factory mounts raised that to seven. Following a unique
+  lifespan-bound service through request state located the eighth. Ambiguous
+  assignments stay unresolved. Reanalyze previously imported snapshots.
+- The direct ZIP question now follows `POST /projects/analyze`. A queued
+  request follows `POST /analysis-jobs`. The answer distinguishes submission
+  text, the worker's stored calls and the conditional save operation.
+- The change-impact follow-up retains the selected handler. The direct route
+  yielded five test candidates from literal HTTP requests and zero mapped
+  tests. A fresh conversation leaves both plausible handlers available.
+- Ask AI now previews the implementation path, opens the editor at a cited
+  line and preserves the chat on return. Technology follow-ups, collapsed
+  excerpts and transcript scrolling were checked in the same browser run.
+
+### Observed verification
+
+The local nine-case replay made zero provider calls. Stored multi-hop paths
+passed direction checks and generated citation IDs were present in evidence.
+The disposable Neo4j run passed 291 backend tests with one dependency warning.
+All 34 frontend tests passed. Lint, production build, connected Chrome self-check
+and `git diff --check` passed. The build reported a bundle-size warning.
+
+The next acceptance task is an independent repository with different route,
+worker and storage names. Hosted generation, runtime coverage, graph playback
+and final human acceptance remain unverified.

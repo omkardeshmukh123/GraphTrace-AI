@@ -150,9 +150,79 @@ def plan_search(settings, runtime, question):
     return plan, usage or {}
 
 
+def _workflow_answer(evidence):
+    """Render observed registrations and calls without depending on a provider."""
+    from backend.app.graph.retrieval import HANDOFF
+
+    rows = evidence["highlights"]
+    handler = evidence["entity"]
+    claims = []
+    for row in rows:
+        path = row["graph_path"]
+        if len(path) == 2 and path[-1]["id"] == handler.id and row.get("edge_types") == ["DEPENDS_ON"]:
+            claims.append({"text": f"{path[0]['name']} maps to {handler.name} in {row['path']}:{row['line_start']}.",
+                           "citations": [row["id"]]})
+            break
+    if not claims:
+        return {"status": "insufficient_evidence"}
+    for row in rows:
+        path = row["graph_path"]
+        if row.get("edge_types", [])[-1:] != ["CALLS"]:
+            continue
+        source = row["excerpt"]
+        callback = HANDOFF.search(source)
+        writes = re.search(r"\b([\w.]+\.(?:save|persist|commit))\(", source)
+        relevant = re.search(r"(?:parse|extract|publish|persist|summarize|save)", row["name"], re.I)
+        if len(path) > 3 and not (callback or writes or relevant):
+            continue
+        text = " → ".join(item["name"] for item in path[1:]) + "."
+        if callback:
+            text += f" The source references {callback[1]} as a callback. Execution is unverified."
+        if writes:
+            text += f" The excerpt contains {writes[1]}(). Check its surrounding conditions."
+        claims.append({"text": text, "citations": [row["id"]]})
+        if len(claims) >= 7:
+            break
+    claims.append({"text": "These static paths cannot establish which storage backend ran or whether the upload succeeded.",
+                   "citations": [claims[0]["citations"][0]]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def _handler_review(evidence):
+    """Keep graph mappings separate from literal request matches and execution."""
+    claims = []
+    for row in evidence["highlights"]:
+        if row.get("type") == "API_ENDPOINT" and row.get("edge_types") == ["DEPENDS_ON"]:
+            claims.append({"text": f"Review {row['name']} because it depends on {evidence['entity'].name}.",
+                           "citations": [row["id"]]})
+    if not claims:
+        return None
+    for row in evidence["highlights"]:
+        if row.get("edge_types") == ["CALLS"]:
+            claims.append({"text": f"Direct caller to review: {row['name']}.", "citations": [row["id"]]})
+    for test in evidence["tests"][:3]:
+        claims.append({"text": f"Mapped test to run: {test['name']}.", "citations": [test["id"]]})
+    if not evidence["tests"]:
+        note = ("Test mapping was not evaluated." if evidence["test_status"] == "not_evaluated"
+                else "No mapped tests appear in the retrieved evidence.")
+        claims.append({"text": note, "citations": [evidence["entity"].id]})
+    for row in evidence["highlights"]:
+        if row.get("type") == "TEST_CASE" and not row.get("edge_types"):
+            claims.append({"text": f"Review candidate: {row['name']} in {row['path']}. Its excerpt mentions "
+                                    "the route and HTTP method. Coverage and execution are unverified.",
+                           "citations": [row["id"]]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
 def answer_question(settings: Settings, runtime: ProviderRuntime, question: str, evidence: dict) -> dict:
     if evidence["status"] != "resolved":
         return {"status": "insufficient_evidence"}
+    if evidence.get("highlight_title") == "Upload route and static calls":
+        return _workflow_answer(evidence)
+    if evidence.get("highlight_title") == "Dependents" and re.search(r"\btests?\b", question, re.I):
+        review = _handler_review(evidence)
+        if review:
+            return review
     context = {
         group: sorted(evidence[group], key=lambda item: item["id"])
         for group in ("implementations", "tests", "documents")
@@ -178,6 +248,14 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
         ]
         context["implementations"] = evidence["implementations"][:6]
         if evidence.get("inventory"):
+            if evidence["inventory"] == "technologies":
+                instructions += (
+                    " For a framework explanation, lead with its role here. When a route and its "
+                    "handler are linked, walk through one request from method and path to the "
+                    "handler's result. Cite both. Distinguish a documented choice from a benefit "
+                    "visible in code. If asked why it was chosen and no rationale is recorded, "
+                    "say so briefly. Avoid unrelated technology inventories."
+                )
             context["entity"][0]["inventory"] = evidence["inventory"]
             context["entity"][0]["inventory_total"] = evidence["inventory_total"]
             overview_sources = evidence["documents"][:6]

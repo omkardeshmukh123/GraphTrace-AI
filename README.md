@@ -39,6 +39,7 @@ Local project data lives in `.data/`. Local configuration, uploaded archives, ex
 | Looking for | Start here |
 | --- | --- |
 | Confirmed remaining implementation and completion criteria | [Project closeout plan](docs/PROJECT_CLOSEOUT_PLAN.md) |
+| Ask AI roadmap, benchmark, interface design and acceptance checklist | [AI Intelligence Enhancement](docs/AI_INTELLIGENCE_ENHANCEMENT.md) |
 | Current checkpoint, owner decisions and deferred checks | [Pre–Phase 8 readiness audit](docs/PRE_PHASE_8_READINESS_AUDIT.md) |
 | Change Impact implementation and revision comparison | [Phase 8 acceptance](docs/PHASE_8_ACCEPTANCE.md) |
 | Product scope and team ownership | [Master specification](docs/GraphTrace%20AI%20%E2%80%94%20Complete%20Project%20Master%20Specification.md) and [module breakdown](docs/GT_Modules.md) |

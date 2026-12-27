@@ -272,12 +272,14 @@ class CodeParser:
                 ))
 
         resolver = PythonResolver(python_modules, entities)
-        relationships.extend(resolver.collect())
+        resolver.collect()
+        registrations = route_records(resolver, javascript_records)
+        relationships.extend(resolver.edges.values())
         relationships.extend(javascript_relationships(javascript_records, entities))
 
         # ── 4. Build summary metadata ──────────────────────────────────────
         metadata = {
-            "api_routes": route_records(resolver, javascript_records),
+            "api_routes": registrations,
             "parser": "static-ast",
             "folder_count": len(all_folders),
             "file_count": len(code_files),
