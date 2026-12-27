@@ -269,7 +269,7 @@ The plan retains the full item names and dependencies. A verified slice is
 | 12–13 | Five deterministic cases and API/bundle metrics recorded. Broader human-labeled relevance, supported claims, live model use and process memory remain open. |
 | 14–15 | Summary aggregates and bounded reads tested on local and disposable Neo4j. |
 | 16–18 | Durable jobs, observed stages and idempotency tested through the API. Browser retry/reload is BLOCKED. |
-| 19–20 | Parser timeout, provider transport deadlines, job cancellation and client abort covered in part. A disconnected browser does not cancel in-flight provider work. |
+| 19–20 | Parser timeout, job cancellation, total provider deadlines and disconnect cancellation covered locally in backend/tests/test_closeout_limits.py and backend/tests/test_worker_limits.py. Hosted cancellation and Ubuntu worker execution remain unverified. |
 | 21–22 | Bounded preview and neighbor navigation implemented. Virtualization assessment remains open pending connected browser measurements. |
 | 23–24 | Archive/file/time limits and near-limit scale runs verified. OS-level process memory limits and whole-process memory are open. |
 | 25–26 | Lazy pages and on-demand bounded source excerpts are implemented. |

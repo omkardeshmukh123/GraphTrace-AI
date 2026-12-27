@@ -3,6 +3,11 @@
 import sys
 
 
+def default_parser_memory_mb():
+    # Linux RLIMIT_AS counts V8's virtual address reservations, even untouched pages.
+    return 2048 if sys.platform == "linux" else 1024
+
+
 def apply_limit(megabytes):
     size = megabytes * 1024 * 1024
     if sys.platform == "win32":

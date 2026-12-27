@@ -1324,3 +1324,34 @@ Both new initial probes failed before implementation.
 passed 59 cases, four skipped, one dependency warning. Full regression and
 physical host interruption NOT_RUN for this batch. Legacy anonymous temporary
 files cannot be safely assigned to a job. Owner review pending.
+
+## Session 31 - Linux parser address space and Node 24
+
+The owner reproduced missing TypeScript evidence under Linux RLIMIT_AS at
+1024 MiB. The default is now 2048 MiB on Linux and 1024 MiB elsewhere.
+Explicit settings and stricter inherited limits still apply. The new ZIP
+import test requires both functions and the cross-file run -> validate CALLS
+edge. The Linux settings assertion initially failed (1024 instead of 2048).
+`backend/venv/Scripts/python.exe -m pytest backend/tests/test_worker_limits.py backend/tests/test_javascript_dependencies.py backend/tests/test_draft_impact.py -q --tb=short` passed 9 cases on Windows with Node 24.19.0, one Neo4j
+case skipped and one dependency warning. git diff --check passed. Ubuntu
+Node 24 execution and full regression NOT_RUN for this change. The existing
+Ubuntu workflow runs the new test through backend/tests after npm ci.
+
+## Session 32 - 2026-12-27 - Provider and storage limits
+
+Total HTTP deadlines and disconnect cancellation cover generation and embeddings.
+Added SQLite reclamation, corruption handling and cross-process invalidation,
+plus a retained ZIP quota. Initial checks exposed slow streams, invalid vectors,
+stale writes and missing quota enforcement. Chrome exposed a parser wrapper
+that dropped worker settings. Forwarding those settings restored the smoke run.
+
+- scripts/run_disposable_neo4j_tests.ps1 with temporary Neo4j 5.26.0 and JDK 21
+  (in-memory backend path and guarded process cleanup adaptation) passed 277
+  backend tests with one Starlette deprecation warning.
+- backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check passed ten routes and connected source, revision, evidence and deletion checks.
+- After the full run, repeated index damage reproduced a discard failure.
+  Handled that case and removed the delay on quick provider responses.
+  backend/venv/Scripts/python.exe -m pytest backend/tests/test_closeout_limits.py backend/tests/test_hardening.py backend/tests/test_documentation_intelligence.py backend/tests/test_graph_retrieval.py backend/tests/test_retrieval_evaluation.py -q --tb=short
+  passed 81 with two skips outside the disposable runner. git diff --check passed.
+  Full suite and Chrome repeat after these two refinements, Ubuntu Node 24,
+  hosted cancellation and private repository acceptance NOT_RUN. Pending review.

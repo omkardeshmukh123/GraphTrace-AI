@@ -24,14 +24,14 @@ from backend.app.parser_worker import run_parser
 from scripts.hardening_baseline import FIXTURE, PARSER, sample_upload, verify_fixture
 
 
-def parse_with_cancellation_fixture(parser, project_id, root, requirements, workspace, timeout, check_cancel):
+def parse_with_cancellation_fixture(parser, project_id, root, requirements, workspace, timeout, check_cancel, **limits):
     if (root / "audit_cancel.py").is_file():
         deadline = monotonic() + 30
         while monotonic() < deadline:
             check_cancel()
             sleep(0.05)
         raise AppError(422, "parser_timeout", "Cancellation fixture reached its time limit.")
-    return run_parser(parser, project_id, root, requirements, workspace, timeout, check_cancel)
+    return run_parser(parser, project_id, root, requirements, workspace, timeout, check_cancel, **limits)
 
 
 def make_git_fixture(root, files):

@@ -3,11 +3,38 @@ import subprocess
 import sys
 
 import pytest
+from fastapi.testclient import TestClient
 
 from backend.app.analysis_jobs import AnalysisJobs
 from backend.app.config import Settings
 from backend.app.graph.store import LocalGraphStore
+from backend.app.main import create_app
 from backend.app.source_retention import git_source_archive_path, retain_git_archive
+from backend.tests.test_hardening import PARSER, archive
+
+
+@pytest.mark.parametrize("platform, expected", [("linux", 2048), ("win32", 1024)])
+def test_platform_parser_budget(platform, expected, monkeypatch):
+    monkeypatch.delenv("GRAPHTRACE_PARSER_MEMORY_MB", raising=False)
+    monkeypatch.setattr(sys, "platform", platform)
+    assert Settings(_env_file=None).parser_memory_mb == expected
+    monkeypatch.setenv("GRAPHTRACE_PARSER_MEMORY_MB", "1536")
+    assert Settings(_env_file=None).parser_memory_mb == 1536
+
+
+def test_default_worker_import_preserves_typescript_calls(tmp_path, monkeypatch):
+    monkeypatch.delenv("GRAPHTRACE_PARSER_MEMORY_MB", raising=False)
+    settings = Settings(_env_file=None, data_dir=tmp_path, store="local", parser=PARSER)
+    files = archive({"src/run.ts": "import { validate } from './check';\nexport function run() { return validate(); }\n",
+                     "src/check.ts": "export function validate() { return true; }\n"})
+    with TestClient(create_app(settings)) as client:
+        result = client.post("/projects/analyze", files=files)
+        assert result.status_code == 201, result.text
+        graph = client.get(f"/projects/{result.json()['id']}/graph").json()
+        functions = {node["name"]: node["id"] for node in graph["nodes"] if node["type"] == "FUNCTION"}
+        assert set(functions) == {"run", "validate"}
+        assert any(edge["type"] == "CALLS" and edge["source"] == functions["run"]
+                   and edge["target"] == functions["validate"] for edge in graph["relationships"])
 
 
 @pytest.mark.skipif(sys.platform not in {"win32", "linux"}, reason="Windows or Linux only")

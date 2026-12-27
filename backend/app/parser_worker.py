@@ -11,10 +11,13 @@ from time import monotonic
 
 from backend.app.errors import AppError
 from backend.app.models import ArtifactGraph
+from backend.app.parser_limits import default_parser_memory_mb
 from backend.app.plugins import load_plugin
 
 
-def run_parser(parser_path, project_id, root, requirements, workspace, timeout, check_cancel=None, *, memory_mb=1024):
+def run_parser(parser_path, project_id, root, requirements, workspace, timeout, check_cancel=None, *, memory_mb=None):
+    if memory_mb is None:
+        memory_mb = default_parser_memory_mb()
     input_file = workspace / "parser_input.json"
     output_file = workspace / "parser_output.json"
     input_file.write_text(json.dumps({"parser": parser_path, "project_id": project_id,

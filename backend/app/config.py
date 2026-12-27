@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from backend.app.parser_limits import default_parser_memory_mb
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -21,7 +23,7 @@ class Settings(BaseSettings):
     github_cache_max_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
     max_parse_file_bytes: int = Field(default=4 * 1024 * 1024, gt=0)
     parser_timeout_seconds: float = Field(default=60, gt=0)
-    parser_memory_mb: int = Field(default=1024, ge=128, le=32768)
+    parser_memory_mb: int = Field(default_factory=default_parser_memory_mb, ge=128, le=32768)
     analysis_workers: int = Field(default=1, ge=1)
     analysis_queue_size: int = Field(default=3, ge=0)
     parser: str = ""
@@ -42,6 +44,7 @@ class Settings(BaseSettings):
     evidence_items_per_type: int = Field(24, ge=1)
     evidence_excerpt_chars: int = Field(2400, ge=1)
     embedding_cache_bytes: int = Field(32 * 1024 * 1024, ge=0)
+    retained_source_max_bytes: int = Field(4 * 1024 ** 3, gt=0)
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_username: str = "neo4j"
     neo4j_password: SecretStr = SecretStr("")

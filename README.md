@@ -185,11 +185,31 @@ See the [verification and benchmark](docs/PROJECT_CLOSEOUT_PLAN.md#c42---verifie
 ## Parser resource limits
 
 Set `GRAPHTRACE_PARSER_MEMORY_MB` in the backend environment and restart
-the server. The default is 1024 MiB. Windows limits committed memory across
+the server. Remove an existing 1024 MiB override on Linux to use the new
+2048 MiB default. Node 24 needs room for V8 virtual address reservations.
+Windows defaults to 1024 MiB and limits committed memory across
 the worker job and its children. Linux limits virtual address space per
 process, including inherited limits for the Node compiler. Other platforms
 retain the worker timeout only. A caught allocation failure returns HTTP 413.
 An abrupt OS termination can still surface as a generic parser failure.
+
+## Local storage and provider limits
+
+`GRAPHTRACE_RETAINED_SOURCE_MAX_BYTES` defaults to 4 GiB across retained
+source ZIPs. An import that would exceed it returns HTTP 507
+(`retained_source_limit`). Existing snapshots stay available. Increase the
+limit or remove unneeded snapshots to make space. Allow separate space for
+temporary copies, Git history, graph data and caches.
+
+`GRAPHTRACE_EMBEDDING_CACHE_BYTES` defaults to 32 MiB. The SQLite index
+uses a minimum of four pages when enabled. Temporary journals, the lock
+database and one quarantined damaged index are outside this budget.
+Repeated corruption disables cache reuse until the damaged files are reviewed.
+
+Generation and embedding timeouts apply to each complete HTTP request,
+including streaming reads. Queue time has its own limit. Disconnecting the
+browser cancels active local HTTP work. Remote processing and billing may
+continue after the connection closes.
 
 ## Ask AI and model settings
 

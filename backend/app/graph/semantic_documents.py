@@ -132,6 +132,7 @@ class SemanticDocuments:
         query_key = self.cache.key(search)
         passage_keys = tuple(inputs)
         inputs[query_key] = search
+        generation = self.cache.generation()
         vectors = self.cache.read(project_id, inputs)
         missing = [key for key in inputs if key not in vectors]
         generated = {}
@@ -144,7 +145,8 @@ class SemanticDocuments:
         if any(len(vector) != len(query) for vector in vectors.values()):
             self.cache.discard(project_id)
             raise ValueError("Embedding dimensions changed")
-        self.cache.write(project_id, generated)
+        if generation is not None:
+            self.cache.write(project_id, generated, generation=generation)
 
         similarity = {key: sum(left * right for left, right in zip(query, vectors[key], strict=True))
                       for key in passage_keys}

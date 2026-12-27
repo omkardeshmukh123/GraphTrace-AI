@@ -23,7 +23,7 @@ from backend.app.models import (
     NodeType, PathView, ProjectSummary, RelationshipType,
     RequirementSummary, TechStackView, TraceabilityView,
 )
-from backend.app.provider import ProviderBusy
+from backend.app.provider import ProviderBusy, cancel_on_disconnect
 
 router = APIRouter()
 Types = Annotated[list[RelationshipType] | None, Query()]
@@ -74,6 +74,7 @@ def documentation(project_id: Identifier, request: Request, entity_id: Identifie
 
 
 @router.post("/projects/{project_id}/documentation/search", tags=["Documentation"])
+@cancel_on_disconnect
 def semantic_documentation(project_id: Identifier, body: SemanticDocSearch, request: Request):
     from backend.app.graph.document_queries import documentation as query
 
@@ -105,6 +106,7 @@ def project_evidence(project_id: Identifier, request: Request,
 
 
 @router.post("/projects/{project_id}/ask", tags=["GraphRAG"])
+@cancel_on_disconnect
 def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request):
     from backend.app.graph.answers import answer_question, plan_search
     from backend.app.graph.retrieval import REQUIREMENT_REFERENCE, bound_evidence, planned_evidence, retrieve_evidence
@@ -402,6 +404,7 @@ def impact(project_id: Identifier, node_id: Identifier, request: Request,
 
 
 @router.post("/projects/{project_id}/impact/{node_id}/explain", tags=["Change Impact"])
+@cancel_on_disconnect
 def explain_impact(project_id: Identifier, node_id: Identifier, body: ProjectQuestion, request: Request,
                    max_depth: Depth = 2, limit: Annotated[int, Query(ge=1, le=200)] = 200):
     from backend.app.graph.answers import answer_question
@@ -416,6 +419,7 @@ def draft_impact(project_id: Identifier, body: DraftImpactRequest, request: Requ
 
 
 @router.post("/projects/{project_id}/draft/explain", tags=["Change Impact"])
+@cancel_on_disconnect
 def explain_draft_impact(project_id: Identifier, body: DraftExplainRequest, request: Request):
     from backend.app.graph.answers import answer_question
     report = review_drafts(request.app.state.store.get(project_id), body, request.app.state.settings)

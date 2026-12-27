@@ -26,6 +26,12 @@ def git_source_archive_path(settings, project_id: str) -> Path:
 def retain_git_archive(settings, project_id, archive):
     target = git_source_archive_path(settings, project_id)
     target.parent.mkdir(parents=True, exist_ok=True)
+    # Both callers hold GIT_SOURCE_LOCK. Charge replacements only once.
+    used = sum(item.stat().st_size for item in target.parent.glob("*.zip")
+               if item != target and item.is_file())
+    if used + archive.seek(0, os.SEEK_END) > settings.retained_source_max_bytes:
+        raise AppError(507, "retained_source_limit", "Retained source storage is full. "
+                       "Increase GRAPHTRACE_RETAINED_SOURCE_MAX_BYTES or remove an unneeded snapshot.")
     temporary = None
     try:
         with NamedTemporaryFile(dir=target.parent, prefix=target.name + ".part-", suffix=".tmp", delete=False) as file:
