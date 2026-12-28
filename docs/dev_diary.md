@@ -1431,3 +1431,17 @@ The owner will place an independent source ZIP in the repository root for the
 next session. Inspect it as untrusted input and record its digest and expected
 workflow before replay. Its code and tests must remain unexecuted. Keep the
 archive out of Git pending inspection for secrets and unrelated content.
+
+## Session 35 - Independent replay and Ask AI history
+
+Plombery returned insufficient evidence for ZIP upload. The independent
+FastAPI module passed 12/12 checks after correcting archive root handling.
+The focused workflow suite passed 11 tests. Full repository review remains open.
+
+Ask AI now restores earlier chats within the project and browser tab. Users
+can search, rename, reopen and delete chats. Interrupted follow-ups retain
+the last subject and ambiguous answers clear it.
+
+Frontend tests passed 37/37. The build passed with a bundle size warning.
+Lint reported a state update warning in the storage error handler. Browser
+verification of history is pending.

@@ -305,3 +305,20 @@
   .ask-question { max-width: 92%; }
   .ask-reply { gap: .55rem; }
 }
+
+.ask-history { position: relative; margin-left: auto; }
+.ask-history summary { cursor: pointer; font-size: .875rem; }
+.ask-history > div {
+  position: absolute; right: 0; top: 100%; z-index: 12;
+  width: min(21rem, 72vw); max-height: 60dvh; overflow: auto;
+  display: grid; gap: .65rem; padding: 1rem; border-radius: 1rem;
+  background: var(--bg-card, Canvas); color: var(--text-primary, CanvasText);
+  box-shadow: 0 6px 28px #0003;
+}
+.ask-history :is(form, div > div) { display: flex; gap: .5rem; }
+.ask-history :is(input, button) {
+  min-width: 0; color: inherit; background: transparent; padding: .45rem;
+  border: 1px solid currentColor; border-radius: .5rem; overflow-wrap: anywhere;
+}
+.ask-history button { cursor: pointer; }
+.ask-history :is(form, div > div) > :first-child { flex: 1; text-align: left; }

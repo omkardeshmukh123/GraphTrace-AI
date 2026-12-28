@@ -25,7 +25,7 @@ Each row tracks the **new milestone**. Existing capabilities are starting points
 | E | Manage project knowledge and conversation context | M3 + M4 | C, D | IN_PROGRESS | Handler follow-up verified in Chrome |
 | F | Validate evidence and verify answers | M3 | B, D, E | IN_PROGRESS | Path and citation membership checks |
 | G | Control inference cost, caching and model routing | M3 | A, F | IN_PROGRESS | Local ZIP and handler review |
-| H | Redesign the assistant and conversation experience | M4 | A for prototype | IN_PROGRESS | Implementation path preview |
+| H | Redesign the assistant and conversation experience | M4 | A for prototype | IN_PROGRESS | Session history, search, rename and deletion await browser review |
 | I | Integrate citations, code and graph exploration | M3 + M4 | D, F, H | IN_PROGRESS | Editor and return navigation |
 | J | Add learning, onboarding and developer strategies | M3 + M4 | E–I | PLANNED | Review with unfamiliar users |
 | K | Evaluate quality, cost, usability and performance | All | A–J | IN_PROGRESS | [Offline replay and regression results](#upload-workflow-checks) |
@@ -193,7 +193,7 @@ human usability checks and evidence precision scoring remain open.
 
 ### Replaying the ZIP workflow on another project
 
-Keep the independent repository check **pending**. The renamed local fixture
+Full independent repository acceptance remains pending. The renamed local fixture
 exercises competing handlers, a missing route and unrelated tests. It is synthetic.
 The pinned GraphTrace replay passed 12/12 checks offline. Its five suggested
 tests were recorded after inspecting the output, so they measure repeatability
@@ -214,6 +214,18 @@ into the impact question. It checks stored edge direction, source ranges,
 citations, handler identity, affected routes and test selection. A digest
 mismatch stops the import. Inspect any missing hop manually before acceptance.
 Static references alone cannot establish runtime coverage.
+
+### Independent source replay
+
+Plombery returned insufficient evidence for ZIP upload. A separate static
+replay used Shubhamsaboo/awesome-llm-apps from the public [upload module](https://github.com/Shubhamsaboo/awesome-llm-apps/blob/main/agent_skills/self-improving-agent-skills/backend/app.py)
+(SHA-256 269aced03d8cb187afe42cdc16bd5116cd9672f923054a3a212944320b099150).
+The reviewed POST /api/upload handler upload_skill reads ZIP members and
+calls create_session_from_files for in-memory session storage. The competing
+/api/upload-files route was excluded. The first wrapped ZIP scored 10/12
+because the verifier retained the enclosing directory. After aligning paths
+with import, both layouts passed 12/12 offline. The single file contains
+no mapped tests. Full repository impact and graph persistence remain open.
 
 ## Architecture
 

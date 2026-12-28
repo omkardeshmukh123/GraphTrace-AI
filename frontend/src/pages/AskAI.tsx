@@ -1,73 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, isDemoMode } from '../api';
-import type { EvidenceCitation, ProjectAnswer, ProjectEvidence } from '../api';
+import type { EvidenceCitation } from '../api';
 import './AskAI.css';
 
-type Reply = { evidence: ProjectEvidence; answer: ProjectAnswer };
-type Turn = { id: number; question: string; resolvedQuestion?: string; reply?: Reply; error?: string; stopped?: boolean };
-
-function readTranscript(key: string): Turn[] {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(key) ?? '[]') as Turn[];
-    if (!Array.isArray(saved)) return [];
-    return saved.map(turn => turn.reply || turn.error ? turn : { ...turn, stopped: true });
-  } catch {
-    return [];
-  }
-}
+import { restoreChats, type Chat, contextualQuestion, type Turn, type Reply } from '../conversation';
 
 const STARTERS = [
   { label: 'Project overview', question: 'Summarize this project.' },
   { label: 'Trace a requirement', question: 'Which tests and docs support REQ-001?' },
 ];
-
-function contextualQuestion(question: string, previous?: Turn) {
-  const prior = previous?.reply?.evidence;
-  if (prior?.status !== 'resolved') return question;
-  const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
-  if (prior.scope === 'project') {
-    const nextTech = follow.match(/^(?:(?:tell|show)(?: me)? |do )?(?:the same (?:for|about)|same (?:for|about)|what about|how about)(?: the)? ([\w+#-]+(?:\.[\w-]+)*|fast api)[.!?]*$/i);
-    if (nextTech && prior.inventory === 'technologies' && prior.inventory_total === 1) {
-      const previousQuestion = previous?.resolvedQuestion ?? previous?.question ?? '';
-      const subject = nextTech[1];
-      if (/^how (?:does|do)\b/i.test(previousQuestion)) {
-        const why = /\bwhy\b/i.test(previousQuestion) ? ', and why did we choose ' + subject : '';
-        return 'How does ' + subject + ' work in this project' + why + '?';
-      }
-      if (/^why\b/i.test(previousQuestion)) return 'Why did we choose ' + subject + '?';
-      return 'How is ' + subject + ' used in this project?';
-    }
-    const revisit = /^(?:please )?(?:go (?:through|throught|thru)|review|check|inspect|look at) (?:the )?architecture(?: and (?:find|check|try) again)?[.!?]*$/i;
-    if (prior.inventory && revisit.test(follow)) {
-      return 'List all the ' + prior.inventory + ' in the project based on architecture and source code';
-    }
-    if (/^(?:what about|how about|and)?\s*(?:the )?(?:stack|tech stack|technologies|modules|components|services|architecture)[.!?]*$/i.test(follow)) {
-      if (/architecture/i.test(follow)) return 'Explain the architecture of this project';
-      if (/stack/i.test(follow)) return 'List the technologies in this project';
-      return 'List the ' + follow.split(/[.!?]/)[0].split(' ').at(-1) + ' in this project';
-    }
-  }
-  // Keep only the last resolved subject. Never include model output or code excerpts.
-  const focus = prior.scope === 'project'
-    ? (prior.inventory === 'technologies' && prior.inventory_total === 1 ? prior.highlights?.[0]?.name : undefined)
-    : prior.entity.properties.reference || prior.entity.name;
-  if (typeof focus !== 'string' || !focus.trim() || /[\r\n]/.test(focus)) return question;
-  if (prior.highlight_title === 'Upload route and static calls' && /\b(?:impact|break|change|affected|tests?)\b/i.test(follow)) {
-    const scoped = follow.replace(/\b(?:the |this |that )?(?:zip )?upload handler\b/i, () => focus);
-    if (scoped !== follow && scoped.length <= 2000) return scoped;
-  }
-  const pronoun = /\b(it|this (?:method|function|class|service|file|route)|that (?:method|function|class|service|file|route))\b/i;
-  if (/^(?:tell me more|explain (?:that|more)|go deeper|more details|why does that matter)[.!?]*$/i.test(follow)) {
-    return 'Explain ' + focus + ' in more detail with an example';
-  }
-  const expanded = follow.replace(pronoun, () => focus);
-  if (expanded !== follow && expanded.length <= 2000) return expanded;
-  if (/^(?:explain|describe|tell me|show me)(?: it| that| more)? (?:in (?:detail|simple terms|plain english)|about it|like i.m five)[.!?]*$/i.test(follow)) {
-    return 'Explain ' + focus + ' in plain language with an example';
-  }
-  return question;
-}
 
 export default function AskAI() {
   const { projectId } = useParams();
@@ -80,7 +22,29 @@ export default function AskAI() {
 function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; initialQuestion: string }) {
   const storageKey = `${isDemoMode ? 'graphtrace.demo.ask.v1:' : 'graphtrace.ask.v1:'}${projectId}`;
   const [input, setInput] = useState(initialQuestion);
-  const [turns, setTurns] = useState(() => readTranscript(storageKey));
+  const [saved] = useState(() => {
+    try { return restoreChats(sessionStorage.getItem(storageKey) ?? '[]'); }
+    catch { return []; }
+  });
+  const [turns, setTurns] = useState<Turn[]>(() => saved[0]?.turns ?? []);
+  const [title, setTitle] = useState(saved[0]?.title);
+  const [others, setOthers] = useState(() => saved.slice(1));
+  const [search, setSearch] = useState('');
+  const [storageError, setStorageError] = useState(false);
+
+  function switchChat(chat?: Chat, discard = false) {
+    stop();
+    const current = turns.map(turn => turn.reply || turn.error ? turn : { ...turn, stopped: true });
+    const rest = others.filter(item => item !== chat);
+    if (current.length && !discard) rest.unshift({ title, turns: current });
+    setOthers(rest);
+    setTitle(chat?.title);
+    setTurns(chat?.turns ?? []);
+    setInput('');
+    setSearch('');
+    followLatest.current = true;
+    editor.current?.focus();
+  }
   const activeRequest = useRef<AbortController | null>(null);
   const sequence = useRef(turns.at(-1)?.id ?? 0);
   const transcript = useRef<HTMLDivElement>(null);
@@ -101,7 +65,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     followLatest.current = true;
     const id = retryId ?? ++sequence.current;
     const resolvedQuestion = retryId === undefined
-      ? contextualQuestion(question, turns.at(-1))
+      ? contextualQuestion(question, turns)
       : turns.find(turn => turn.id === retryId)?.resolvedQuestion ?? question;
     if (retryId !== undefined) updateTurn(id, { error: undefined, stopped: false });
     else {
@@ -129,12 +93,13 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
   useEffect(() => () => activeRequest.current?.abort(), []);
   useEffect(() => {
     try {
-      if (turns.length) sessionStorage.setItem(storageKey, JSON.stringify(turns));
+      const chats = turns.length ? [{ title, turns }, ...others] : [{ turns: [] }, ...others];
+      if (turns.length || others.length) sessionStorage.setItem(storageKey, JSON.stringify(chats));
       else sessionStorage.removeItem(storageKey);
     } catch {
-      // Limited or disabled browser storage should not interrupt the current conversation.
+      setStorageError(true);
     }
-  }, [storageKey, turns]);
+  }, [storageKey, turns, title, others]);
   useEffect(() => {
     if (transcript.current && followLatest.current) {
       transcript.current.scrollTop = transcript.current.scrollHeight;
@@ -144,13 +109,40 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
   return <section className="ask-workspace" aria-labelledby="ask-title">
     <header className="ask-toolbar">
       <h1 id="ask-title">AI assistant</h1>
-      {turns.length > 0 && <button type="button" className="ask-new" onClick={() => {
-        stop();
-        setTurns([]);
-        setInput('');
-        editor.current?.focus();
-      }}>New conversation</button>}
-    </header>
+      <details className="ask-history">
+        <summary>History</summary>
+        <div>
+          <small>Saved in this tab for this project until the session ends.</small>
+          <input type="search" aria-label="Search conversations" placeholder="Search questions" value={search}
+            onChange={event => setSearch(event.target.value)} />
+          {turns.length > 0 && <form onSubmit={event => {
+            event.preventDefault();
+            setTitle(String(new FormData(event.currentTarget).get('title')).trim() || undefined);
+          }}>
+            <input name="title" key={String(latest?.id) + String(title)} aria-label="Conversation title"
+              defaultValue={title ?? turns[0].question.slice(0, 64)} maxLength={100} />
+            <button type="submit">Rename</button>
+          </form>}
+          {others.map((chat, index) => {
+            const label = chat.title ?? chat.turns[0].question.slice(0, 64);
+            if (![label, ...chat.turns.map(turn => turn.question)].some(value =>
+              value.toLowerCase().includes(search.trim().toLowerCase()))) return null;
+            return <div key={index}>
+              <button onClick={event => {
+                event.currentTarget.closest('details')!.open = false;
+                switchChat(chat);
+              }}>{label}</button>
+              <button aria-label={'Delete ' + label} onClick={() => {
+                if (window.confirm('Delete this conversation?')) setOthers(others.filter(item => item !== chat));
+              }}>Delete</button>
+            </div>;
+          })}
+          {turns.length > 0 && <button onClick={() => {
+            if (window.confirm('Delete this conversation?')) switchChat(undefined, true);
+          }}>Delete current conversation</button>}
+        </div>
+      </details>
+      {turns.length > 0 && <button type="button" className="ask-new" onClick={() => switchChat()}>New conversation</button>}    </header>
     <div className="ask-transcript" ref={transcript} onScroll={event => {
       const pane = event.currentTarget;
       followLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 100;
@@ -210,7 +202,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
             strokeLinecap="round" strokeLinejoin="round"><path d="M10 15V5m-4 4 4-4 4 4" /></svg>
         </button>}
       </form>
-      <p className="ask-composer-note">Follow up on the last question or start a new conversation. Answers use this project’s evidence.</p>
+      {storageError && <p role="alert">Chat storage unavailable. New changes may be lost on reload.</p>}<p className="ask-composer-note">Follow up on the last question or start a new conversation. Answers use this project’s evidence.</p>
     </footer>
   </section>;
 }

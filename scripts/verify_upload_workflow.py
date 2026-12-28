@@ -58,6 +58,14 @@ def check_workflow(graph, trace, review, files, *, route, handler, sink, tests):
     return {"passed": all(checks.values()), "checks": checks}
 
 
+def archive_paths(names):
+    """Match the importer's single enclosing directory removal."""
+    roots = {name.split("/", 1)[0] for name in names}
+    prefix = next(iter(roots)) + "/" if len(roots) == 1 else ""
+    return {name.removeprefix(prefix): name for name, count in Counter(names).items()
+            if count == 1 and not name.endswith("/")}
+
+
 def matches_source(row, files, nodes=None):
     path, start, end = row["path"], row["line_start"], row["line_end"]
     if path not in files or not row["excerpt"] or not isinstance(start, int) or not isinstance(end, int):
@@ -108,15 +116,15 @@ def main():
             # Only inspect admitted, bounded files after normal import validation.
             files = {}
             with ZipFile(BytesIO(data)) as zipped:
-                names = Counter(zipped.namelist())
+                names = archive_paths(zipped.namelist())
                 for body in (trace, review):
                     evidence = body["evidence"]
                     for item in evidence.get("highlights", []) + evidence.get("tests", []):
                         path = item["path"]
-                        if not path or path in files or names[path] != 1:
+                        if not path or path in files or path not in names:
                             continue
-                        if zipped.getinfo(path).file_size <= settings.max_parse_file_bytes:
-                            files[path] = zipped.read(path).decode("utf-8-sig")
+                        if zipped.getinfo(names[path]).file_size <= settings.max_parse_file_bytes:
+                            files[path] = zipped.read(names[path]).decode("utf-8-sig")
             report = check_workflow(graph, trace, review, files, route=args.route, handler=args.handler,
                                     sink=args.sink, tests=args.tests)
             print(json.dumps({"sha256": args.sha256, "provider_calls": post.call_count, **report}, indent=2))

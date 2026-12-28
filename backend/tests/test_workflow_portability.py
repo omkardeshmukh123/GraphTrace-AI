@@ -237,3 +237,11 @@ def test_neutral_upload_uses_reachable_zip_reader_and_preserves_method(tmp_path)
     assert trace["entity"].name == "receive"
     assert [row["name"] for row in trace["highlights"]] == ["PUT /restore", "receive", "decode"]
     assert retrieve_evidence(graph, "Trace a ZIP upload via POST /image to storage")["status"] == "no_entity"
+
+
+def test_replay_resolves_only_single_archive_root():
+    from scripts.verify_upload_workflow import archive_paths
+
+    assert archive_paths(["repo/", "repo/api.py"])["api.py"] == "repo/api.py"
+    assert "api.py" not in archive_paths(["repo/api.py", "other/api.py"])
+    assert "api.py" not in archive_paths(["repo/api.py", "repo/api.py"])
