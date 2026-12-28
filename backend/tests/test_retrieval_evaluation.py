@@ -294,6 +294,15 @@ def test_project_architecture_uses_source_over_labels(tmp_path):
     assert all(len(item["graph_path"]) == 1 for item in technology["implementations"])
     go = retrieve_evidence(graph, "how is Go implemented")
     assert go["scope"] == "project" and go["implementations"] == []
+    comparison = retrieve_evidence(graph, "Compare project evidence for Neo4j, Go, Redis")
+    assert [row["name"].lower() for row in comparison["highlights"]] == ["neo4j", "go", "redis"]
+    assert comparison["implementations"][0]["path"] == "backend/store.py"
+    from backend.app.graph.answers import answer_question
+    answer = answer_question(None, None, "Compare project evidence for Neo4j, Go, Redis", comparison)
+    assert len(answer["claims"]) == 3
+    assert "backend/store.py" in answer["claims"][0]["text"]
+    assert "no matching implementation" in answer["claims"][1]["text"]
+    assert "backend/store.py" not in answer["claims"][1]["text"]
     architecture = retrieve_evidence(graph, "Explain the architecture of this project")
     assert architecture["scope"] == "project"
     assert architecture["documents"][0]["path"] == "architecture.md"
@@ -448,3 +457,60 @@ def test_cached_generation_reuses_only_identical_context(project, monkeypatch):
     runtime.answers.invalidate(project_id)
     ask("Explain")
     assert len(calls) == 3
+    ask("Explain")
+    assert len(calls) == 3
+    answer_question(settings, runtime, "Explain", evidence, project_id=project_id, snapshot="new-revision")
+    assert len(calls) == 4
+    prior_epoch = runtime.answers.epoch()
+    runtime.answers.invalidate(project_id)
+    answer_question(settings, runtime, "Explain", evidence, project_id=project_id, snapshot="new-revision",
+                    read_epoch=prior_epoch)
+    answer_question(settings, runtime, "Explain", evidence, project_id=project_id, snapshot="new-revision")
+    assert len(calls) == 6
+
+
+def test_file_walkthrough_is_local_scoped_and_cited(project, monkeypatch):
+    client, project_id = project
+    def reject(*args, **kwargs):
+        pytest.fail("Unexpected inference")
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", reject)
+    result = client.post(f"/projects/{project_id}/ask", json={"question": "Walk me through src/auth_service.py"}).json()
+    assert result["answer"]["model"] == "Static graph"
+    implementations = result["evidence"]["implementations"]
+    assert implementations and all(item["path"] == "src/auth_service.py" for item in implementations)
+    assert any("verify_password" in claim["text"] for claim in result["answer"]["claims"])
+    assert {item["id"] for item in implementations} == {key for claim in result["answer"]["claims"] for key in claim["citations"]}
+    missing = client.post(f"/projects/{project_id}/ask", json={"question":"Walk me through absent/example.py"}).json()
+    assert missing["evidence"]["status"] == "no_entity"
+
+
+def test_change_with_tests_distinguishes_indirect_review_from_execution(project, monkeypatch):
+    client, project_id = project
+    calls = []
+    def unexpected(*args, **kwargs):
+        calls.append(1)
+        raise ValueError("unexpected generation")
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", unexpected)
+    result = client.post(f"/projects/{project_id}/ask", json={
+        "question":"If I change verify_password, what could break and which tests should I run?"}).json()
+    assert not calls
+    assert result["answer"]["model"] == "Static graph"
+    report = " ".join(row["text"] for row in result["answer"]["claims"])
+    assert "Direct" in report and "login" in report
+    assert "Indirect" in report and "test_auth_service_successful_login" in report
+    assert "unverified" in report
+
+
+def test_dependency_order_uses_source_names_before_random_ids():
+    from backend.app.models import Node, Relationship
+    from types import SimpleNamespace
+    from backend.app.graph.retrieval import _dependency_highlights
+    focus = Node(id="entry", type="FUNCTION", name="verify_password")
+    for values in [("z","a"), ("a","z")]:
+        nodes = {focus.id:focus}
+        links = []
+        for identifier,name in zip(values, ["process","validate"]):
+            nodes[identifier] = Node(id=identifier, type="FUNCTION", name=name)
+            links.append(Relationship(source=identifier,target=focus.id,type="CALLS"))
+        result = _dependency_highlights(SimpleNamespace(relationships=links),nodes,focus,"who calls verify_password?")
+        assert [row["name"] for row in result["highlights"]] == ["process","validate"]

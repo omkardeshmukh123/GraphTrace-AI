@@ -111,13 +111,14 @@ def project_evidence(project_id: Identifier, request: Request,
 @cancel_on_disconnect
 def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request):
     from backend.app.provider import request_budget
-    with request_budget(request.app.state.settings.ask_max_provider_calls):
+    settings = request.app.state.settings
+    with request_budget(settings.ask_max_provider_calls, settings.ask_max_micro_usd):
         return _ask_snapshot(project_id, body, request)
 
 
 def _ask_snapshot(project_id, body, request):
     from backend.app.graph.answers import answer_question, plan_search
-    from backend.app.graph.retrieval import (FILE_FOCUS, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS,
+    from backend.app.graph.retrieval import (FILE_FOCUS, FILE_TOUR, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS,
                                              bound_evidence, enrich_workflow, planned_evidence, retrieve_evidence)
     settings = request.app.state.settings
     index = request.app.state.semantic_documents
@@ -130,14 +131,16 @@ def _ask_snapshot(project_id, body, request):
 
     runtime = request.app.state.provider
     with index.project_lock(project_id):
+        read_epoch = runtime.answers.epoch()
         graph = request.app.state.store.get(project_id)
         evidence = retrieve_evidence(graph, body.question, rank=rank)
     usage = {}
-    explicit = any(pattern.search(body.question) for pattern in (FILE_FOCUS, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS))
+    explicit = any(pattern.search(body.question) for pattern in (FILE_FOCUS, FILE_TOUR, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS))
     if evidence["status"] == "no_entity" and not explicit:
         plan, usage = plan_search(settings, runtime, body.question)
         if plan:
             with index.project_lock(project_id):
+                read_epoch = runtime.answers.epoch()
                 graph = request.app.state.store.get(project_id)
                 evidence = planned_evidence(graph, plan, body.question, rank) or evidence
     from backend.app.graph.retrieval import validate_snapshot
@@ -145,7 +148,12 @@ def _ask_snapshot(project_id, body, request):
         evidence = {"status": "no_entity", "candidates": [], "truncated": True}
     enrich_workflow(graph, evidence, settings)
     evidence = bound_evidence(evidence, settings.evidence_items_per_type, settings.evidence_excerpt_chars)
-    answer = answer_question(settings, runtime, body.question, evidence, project_id=project_id)
+    snapshot = None
+    if settings.answer_cache_entries:
+        from hashlib import sha256
+        snapshot = sha256(graph.model_dump_json().encode()).hexdigest()
+    answer = answer_question(settings, runtime, body.question, evidence, project_id=project_id,
+                             snapshot=snapshot, read_epoch=read_epoch)
     if usage:
         totals = answer.setdefault("usage", {})
         for key, count in usage.items():

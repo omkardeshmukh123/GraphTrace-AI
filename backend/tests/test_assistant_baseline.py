@@ -86,3 +86,57 @@ def test_snapshot_checks_ranges_without_exposing_source():
     assert result["mismatched"] == 1
     assert result["ambiguous_names"] == 1
     assert "private value" not in str(result)
+
+
+def test_coverage_accounts_for_missing_symbols_and_partial_files():
+    from scripts.assistant_baseline import audit_coverage
+    nodes = [SimpleNamespace(type="DOCUMENT", properties={"path":"src/a.py","status":state})
+             for state in ("parsed", "parse_error")]
+    nodes.append(SimpleNamespace(type="FUNCTION", properties={"path":"gone.py"}))
+    report = audit_coverage(nodes, ["src/a.py","tests/test_x.py","README.md","file.bin",""])
+    assert report["by_language"]["Python"]["partial"] == 1
+    assert report["by_artifact"]["tests"]["unassessed"] == 1
+    assert report["by_artifact"]["documentation"]["unassessed"] == 1
+    assert report["by_language"]["other"]["unsupported"] == 1
+    assert report["missing_symbol_files"] == 1
+    files = audit_coverage([SimpleNamespace(type="FUNCTION", properties={"path":"lib.ts"})],
+                           ["lib.ts", "private.py"], {"private.py":"private_path"})
+    assert files["by_language"]["TypeScript"]["symbols_only"] == 1
+    assert files["by_language"]["Python"]["excluded"] == 1
+    assert report["requirements"] == 0
+
+
+def test_first_unsatisfied_gate_redacts_question_and_reports_snapshot_break():
+    from scripts.assistant_baseline import initial_gap, audit_integrity
+    row = dict(status="resolved", target_hit=True, answer="missing_key", invalid_citations=0,
+               invalid_paths=0, question="secret", case="Q1", claim_count=0)
+    assert initial_gap(row) == "generation"
+    assert initial_gap(dict(row,invalid_paths=1)) == "retrieval"
+    assert initial_gap(dict(row,status="ambiguous",case="Q5",answer="insufficient_evidence",claim_count=0)) is None
+    node = SimpleNamespace(id="n",type="METHOD",name="secret",properties={})
+    edge = SimpleNamespace(source="n",target="foreign",type="CALLS")
+    reversed_edge = SimpleNamespace(source="n",target="n",type="IMPLEMENTED_BY")
+    report = audit_integrity([node,node],[edge,reversed_edge])
+    assert report["duplicate_ids"] == report["dangling_edges"] == report["illegal_directions"] == 1
+    assert "secret" not in str(report)
+
+
+def test_shareable_baseline_uses_allowlist_for_redaction():
+    from scripts.assistant_baseline import shareable_results
+    row = {"case":"Q9", "question":"secret", "subject":"private", "paths":[["secret"]],
+           "usage":{"input_tokens":8,"trace":"secret"}, "provider_calls":0, "answer":"missing_key"}
+    result = shareable_results([row])
+    assert "secret" not in str(result) and "private" not in str(result)
+    assert result[0]["case"] == "Q9" and result[0]["usage"] == {"input_tokens":8}
+    assert result[0]["provider_calls"] == 0
+
+
+def test_truncated_source_requires_valid_end_and_snapshot_digest():
+    from scripts.assistant_baseline import audit_sources
+    node = SimpleNamespace(name="a",type="FUNCTION",properties={
+        "path":"code.py","line_start":1,"line_end":3,
+        "source_excerpt":{"status":"available","text":"one","line_end":1,"truncated":True,"content_sha256":"old"}})
+    result = audit_sources([node],{"code.py":["one","two","three"]},{"code.py":"new"})
+    assert result["stale"] == 1
+    node.properties["source_excerpt"].update(content_sha256="new",line_end=3)
+    assert audit_sources([node],{"code.py":["one","two","three"]},{"code.py":"new"})["mismatched"] == 1

@@ -322,10 +322,15 @@ def _dependency_highlights(graph, nodes, entity, question):
         title = "Exposed endpoints" if exposed else "Route handler"
     elif routes and upstream:
         title = "Affected endpoints"
-    edges = sorted(graph.relationships, key=lambda edge: (edge.source, edge.target, edge.type))
+    def source_order(key):
+        node = nodes[key]
+        path = str(node.properties.get("path") or "")
+        return (path, node.properties.get("line_start") or 0, node.name, key)
+
+    edges = sorted(graph.relationships, key=lambda edge: (source_order(edge.source), source_order(edge.target), edge.type))
     distances, parents, limited = traverse(entity.id, adjacency(edges, types, reverse=upstream), 1 if direct else 3)
     rows = []
-    for target in sorted(parents, key=lambda key: (distances[key], key)):
+    for target in sorted(parents, key=lambda key: (distances[key], source_order(key))):
         if routes and (upstream or exposed) and nodes[target].type != "API_ENDPOINT":
             continue
         path = [target]
@@ -571,6 +576,7 @@ def _route_test_suggestions(graph, nodes, evidence):
 
 
 ROUTE_FOCUS = re.compile(r"\b(GET|PUT|POST|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^?\s\x60,]*)", re.I)
+FILE_TOUR = re.compile(r"(?:walk me through|explain file|show me around) `?([\w./-]+\.(?:py|tsx?|jsx?))`?[?!.]*", re.I)
 FILE_FOCUS = re.compile(r"\b(?:in|from|inside)\s+`?([\w.-]+(?:/[\w.-]+)+\.(?:py|tsx?|jsx?|java|md))\b", re.I)
 SYMBOL_FOCUS = re.compile(r"(?<![\w@])@([\w./-]+(?:::[\w.]+)?)")
 
@@ -704,10 +710,38 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
         matches = [(1, item) for item in graph.nodes if item.type in SEARCH_TYPES and
                    (item.name in symbols or item.properties.get("reference") in symbols)]
         return _resolve_candidates(graph, matches, question, "exact")
+    walkthrough = FILE_TOUR.fullmatch(original.strip())
+    if walkthrough and not references:
+        path = walkthrough[1]
+        symbols = sorted((node for node in graph.nodes if node.type in {"CLASS", "FUNCTION", "METHOD"}
+                          and node.properties.get("path") == path),
+                         key=lambda node: (node.properties.get("line_start") or 0, node.id))
+        if not symbols:
+            return {"status":"no_entity", "candidates":[]}
+        nodes = {node.id: node for node in graph.nodes}
+        return {"status":"resolved", "scope":"project", "entity":nodes[graph.project_id],
+                "overview":{"node_count":len(nodes), "relationship_count":len(graph.relationships),
+                            "counts":dict(Counter(node.type for node in graph.nodes))},
+                "highlights":[], "documents":[], "tests":[], "highlight_title":"File walkthrough",
+                "implementations":[_cite(nodes, node, [node.id]) for node in symbols],
+                "test_status":None, "documentation_status":None}
     project_kind = _project_intent(question) if not references else None
     if project_kind:
         return _project_overview(graph, None if project_kind == "overview" else project_kind)
     inventory = INVENTORY_QUESTION.fullmatch(question)
+    comparison = re.fullmatch(r"compare (?:project evidence for )?([\w.+#-]+),\s*([\w.+#-]+),?\s+(?:and )?([\w.+#-]+)[?!]*", question)
+    if comparison and not references:
+        subjects = list(dict.fromkeys(comparison.groups()))
+        indexed = {node.name.casefold() for node in graph.nodes if node.type == "TECHNOLOGY"}
+        if len(subjects) != 3 or not indexed.issuperset(subjects):
+            return {"status": "no_entity", "candidates": []}
+        parts = [_project_overview(graph, "technologies", technology=subject) for subject in subjects]
+        evidence = parts[0].copy()
+        evidence["highlight_title"] = "Technology comparison"
+        evidence["inventory_total"] = sum(part["inventory_total"] for part in parts)
+        for group in ("highlights", "implementations", "documents"):
+            evidence[group] = [row for part in parts for row in part[group][:1]]
+        return evidence
     if not references and ARCHITECTURE_REQUEST.fullmatch(question):
         return _project_overview(graph, "components")
     if not references and inventory:

@@ -231,6 +231,46 @@ try {
   }
   await page.setViewportSize({width:1440,height:900});
   console.log('PASS Ask AI keeps scrolling inside the transcript on desktop and mobile');
+  await mentionInput.fill('Walk me through src/auth_service.py');
+  await page.getByRole('button',{name:'Send question'}).click();
+  const tour = page.locator('.ask-turn').last().locator('.ask-answer');
+  await tour.waitFor({timeout:30000});
+  assert.match(await tour.innerText(), /verify_password.*src\/auth_service\.py:\d+/);
+  assert.ok(await tour.locator('.ask-citation').count() > 0);
+  console.log('PASS offline reading order for an explicit file with line citations');
+  const defaultTheme = await page.evaluate(() => document.documentElement.dataset.theme);
+  const prompt = 'Who calls verify_password?';
+  const apiPattern = '**/api/projects/*/ask';
+  await page.route(apiPattern, async route => {
+    const original = await route.fetch();
+    const result = await original.json();
+    assert.equal(result.evidence.status, 'resolved');
+    await route.fulfill({response: original, json: {...result, answer:{status:'provider_timeout'}}});
+  }, {times:1});
+  await mentionInput.focus();
+  await page.keyboard.type(prompt);
+  await page.keyboard.press('Enter');
+  const failure = page.locator('.ask-turn').last();
+  await failure.getByText(/timed out/i).waitFor({timeout:15000});
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await page.evaluate(() => document.activeElement.closest('.ask-turn') !== null));
+  await page.keyboard.press('Tab');
+  assert.ok(await mentionInput.evaluate(input => input === document.activeElement));
+  for (const theme of ['chatgpt','alpine','emerald-midnight','cyber-blue','violet-night','amber-core']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:850});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1
+        && document.documentElement.scrollHeight <= window.innerHeight + 1), theme);
+    }
+  }
+  await page.evaluate(value => { document.documentElement.dataset.theme = value; }, defaultTheme);
+  await page.setViewportSize({width:1440,height:900});
+  await mentionInput.focus();
+  await page.keyboard.type(prompt);
+  await page.keyboard.press('Enter');
+  await failure.locator('.ask-answer').waitFor();
+  console.log('PASS six theme layouts and keyboard recovery after injected provider timeout');
 
   const routeZip = new JSZip();
   routeZip.file('http/backend/main.py', 'from fastapi import FastAPI\nfrom .routes import users\napp = FastAPI()\napp.include_router(users, prefix="/api/v1")\n');
@@ -723,6 +763,14 @@ try {
       if (!(await storage.isVisible())) await neo.getByText('Sources and graph details').click();
       assert.match(await storage.innerText(), /Neo4jGraphStore|GraphDatabase\.driver|neo4j\.py/i);
       console.log('PASS FastAPI to Neo4j preserves the question and retrieves storage evidence');
+      await page.locator('#evidence-question').fill('same for React');
+      await page.getByRole('button', {name:'Send question'}).click();
+      await neo.locator('.ask-evidence-group').filter({hasText:/Project technologies .*1 of 1/}).waitFor({state:'attached'});
+      await page.locator('#evidence-question').fill('compare all three');
+      await page.getByRole('button', {name:'Send question'}).click();
+      await neo.locator('.ask-answer').waitFor({timeout:15000});
+      assert.match(await neo.locator('.ask-answer').innerText(), /FastAPI:.*Neo4j:.*React:/is);
+      console.log('PASS scoped comparison of three technologies');
       await page.locator('#evidence-question').fill('4. Trace a ZIP upload from the API route to graph storage. Show me the code.');
       await page.getByRole('button', {name:'Send question'}).click();
       const trace = page.locator('.ask-turn').filter({hasText:'4. Trace a ZIP upload'});

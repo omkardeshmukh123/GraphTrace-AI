@@ -145,6 +145,10 @@ def test_requirement_evidence_uses_only_project_mappings(tmp_path, monkeypatch, 
         claim_text = "Login is handled by POST /fabricated-login."
         unsupported = client.post(ask, json={"question": "REQ-001"}).json()["answer"]
         assert unsupported["status"] == "invalid_citations"
+        for claim_text in ("All tests passed.", "The test suite passed in production.",
+                           "Runtime coverage is 98%.", "The deployment succeeded."):
+            unsupported = client.post(ask, json={"question": "REQ-001"}).json()["answer"]
+            assert unsupported["status"] == "insufficient_evidence"
         failed = True
         result = client.post(ask, json={"question": "REQ-001"}).json()
         assert result["answer"]["status"] == "provider_unavailable"
@@ -419,3 +423,60 @@ def test_answer_cache_isolated_bounded_and_stale_writes_refused():
     cache.invalidate("p")
     cache.publish("p", "two", epoch, "late")
     assert cache.lookup("p", "two")[1] is None
+
+
+def test_shared_cost_reservation_counts_embeddings_and_output_before_dispatch():
+    from backend.app.provider import request_budget, charge_call, ProviderBusy
+    with request_budget(4, max_cost=10):
+        charge_call(3)
+        charge_call(7)
+        with pytest.raises(ProviderBusy):
+            charge_call(1)
+    with request_budget(None, max_cost=0):
+        with pytest.raises(ProviderBusy):
+            charge_call(1)
+    with request_budget(None, max_cost=10):
+        with pytest.raises(ProviderBusy):
+            charge_call(None)
+        charge_call(10)
+
+
+def test_request_cost_guard_blocks_transport_and_resets_per_turn():
+    from backend.app.provider import request_budget, ProviderBusy, ProviderRuntime, estimate_reservation
+    from backend.app.config import Settings
+    import httpx
+    settings = Settings(_env_file=None, ai_provider="openai", input_usd_per_million=1,
+                        output_usd_per_million=2, embedding_usd_per_million=1)
+    payload = {"max_output_tokens":10, "input":"demo"}
+    cost = estimate_reservation(settings, "generation", payload)
+    assert cost > 20
+    calls = []
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={})
+    with ProviderRuntime(settings, transport=httpx.MockTransport(respond)) as runtime:
+        with request_budget(None, max_cost=cost):
+            runtime.post("https://example.invalid/answer", stage="generation", json=payload)
+            with pytest.raises(ProviderBusy):
+                runtime.post("https://example.invalid/embedding", stage="embedding", json={"input":"demo"})
+        with request_budget(None, max_cost=cost):
+            runtime.post("https://example.invalid/embedding", stage="embedding", json={"input":"demo"})
+            with pytest.raises(ProviderBusy):
+                runtime.post("https://example.invalid/unpriced", stage="generation", json={"input":"demo"})
+    assert calls == ["/answer", "/embedding"]
+
+
+def test_adaptive_context_preserves_distinct_sources_and_complete_lines():
+    from backend.app.graph.answers import compact_context
+    from copy import deepcopy
+    rows = {"entity":[{"id":"focus"}],"implementations":[
+        {"id":"a","excerpt":"a()\n" + "x"*4096,"line_start":4,"line_end":5},
+        {"id":"b","excerpt":"b()","line_start":7,"line_end":7}]}
+    original = deepcopy(rows)
+    trimmed = compact_context(rows, 400)
+    assert trimmed["implementations"][0]["excerpt"] == "a()"
+    assert trimmed["implementations"][0]["line_end"] == 4
+    assert trimmed["implementations"][1] == rows["implementations"][1]
+    assert original == rows
+    with pytest.raises(ValueError):
+        compact_context(rows, 2)

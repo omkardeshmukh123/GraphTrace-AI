@@ -29,6 +29,38 @@ export function contextualQuestion(question: string, history: Turn[]) {
     return revised.length <= 2000 && revised !== original ? revised : question;
   }
   if (prior?.status !== 'resolved') return question;
+  const relative = /^(?:who calls|what does|which functions does) the (former|latter)(?: call)?[?.!]?$/i.exec(question.trim());
+  if (relative && prior.scope !== 'project') {
+    const subjects = new Map<string, string>();
+    for (let i = history.length - 1; i >= 0 && subjects.size < 2; i--) {
+      const turn = history[i];
+      if (turn.stopped || turn.error) continue;
+      const evidence = turn.reply?.evidence;
+      if (evidence?.status !== 'resolved' || evidence.scope === 'project') break;
+      const reference = evidence.entity.properties.reference;
+      if (typeof reference !== 'string' || !/^[\w./-]+::[\w.]+$/.test(reference)) break;
+      subjects.set(evidence.entity.id, reference);
+    }
+    if (subjects.size !== 2) return question;
+    const [recent, earlier] = subjects.values();
+    const selected = relative[1].toLowerCase() === 'former' ? earlier : recent;
+    const expanded = question.replace(/the (former|latter)/i, () => '@' + selected);
+    return expanded.length <= 2000 ? expanded : question;
+  }
+  if (/^(?:please )?compare (?:all three|the three|those three|all 3)[.!?]*$/i.test(question.trim())) {
+    const topics = new Map<string, string>();
+    for (let i = history.length - 1; i >= 0 && topics.size < 3; i--) {
+      const turn = history[i];
+      if (turn.stopped || turn.error) continue;
+      const item = turn.reply?.evidence;
+      if (item?.status !== 'resolved' || item.scope !== 'project' ||
+          item.inventory !== 'technologies' || item.inventory_total !== 1) break;
+      const name = item.highlights?.[0]?.name;
+      if (!name || !/^[\w.+#-]{1,80}$/.test(name)) break;
+      topics.set(name.toLowerCase(), name);
+    }
+    return topics.size === 3 ? 'Compare project evidence for ' + [...topics.values()].reverse().join(', ') : question;
+  }
   const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
   if (prior.scope === 'project') {
     const nextTech = follow.match(/^(?:(?:tell|show)(?: me)? |do )?(?:(?:the )?same (?:for|about)|what about|how about)(?: the)? ([\w+#-]+(?:\.[\w-]+)*|fast api)[.!?]*$/i);

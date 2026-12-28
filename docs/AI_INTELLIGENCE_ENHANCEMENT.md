@@ -554,3 +554,110 @@ answer text in RAM. Hits repeat citation checks and omit historical token
 usage. Deletion and mapping review invalidate entries. Reuse still runs
 retrieval. Hosted cost ceilings, full revision and access isolation, dynamic
 token windows and live cold/warm measurements remain pending.
+
+### B2 archive coverage checkpoint
+
+The pinned local replay accounted for 288 files. Parsed status appeared on
+127 files. Another 73 had indexed classes, methods or functions without a
+parser status. The remaining files included 58 unassessed, 29 unsupported
+and one private exclusion. All tracked symbols had an archive path. No
+requirement nodes were recorded. Missing requirements cannot be inferred
+from that count alone. TypeScript contributed 42 symbol-only files and
+19 unassessed files. The report uses aggregate counts only.
+
+### E–G review evidence · local acceptance
+
+**E · Try a three-turn comparison.** Ask how FastAPI works, follow with
+"same for Neo4j" and "same for React", then ask "compare all three".
+Only consecutive single-technology resolutions in the active chat contribute.
+A clarification or another topic resets the selection. The comparison cites
+one indexed entry per technology and marks missing implementation excerpts.
+Source mentions alone do not verify runtime use. For a file outline, ask
+"Walk me through src/auth_service.py". The answer follows indexed symbols
+in line order and links to the selected snapshot. An absent file returns
+no entity and bypasses provider planning.
+
+**F · Execution claims.** Generated claims that match explicit test outcome,
+deployment result or numeric coverage patterns return insufficient evidence.
+Tests use a valid requirement citation with invented outcomes. The check
+covers the recorded expressions. Imported reports are untrusted. Semantic
+review of unrestricted prose remains an owner task.
+
+**G · Optional request reservation.** For a hosted Ask turn, configure
+GRAPHTRACE_ASK_MAX_MICRO_USD in millionths of a dollar. Configure
+GRAPHTRACE_INPUT_USD_PER_MILLION, GRAPHTRACE_OUTPUT_USD_PER_MILLION
+and GRAPHTRACE_EMBEDDING_USD_PER_MILLION as applicable using the selected
+models' rates. Both GRAPHTRACE_PLANNER_OUTPUT_TOKENS and
+GRAPHTRACE_PROVIDER_OUTPUT_TOKENS should be set for hosted generation.
+When the allowance is configured, a call lacking its required price or
+generation output ceiling is blocked before transport. The reserve uses
+serialized input bytes plus 256 for framing and the configured output
+maximum. It ignores cache discounts. This is a per-question estimate.
+Actual bills and token use require provider records. Local inference
+reserves zero hosted dollars. Omit the allowance for the existing default.
+
+With an exact answer cache enabled, the runtime fingerprints the graph
+snapshot and the prompt context. A mapping review or deletion during retrieval
+prevents publishing the earlier result. The controlled replay made one
+generation on the first question, zero additional generations on its repeat,
+and one additional generation on a revision change. This measures mocked
+generation calls only. Hosted billing and semantic retrieval remain unmeasured.
+
+### 2026-12-29 · Additional acceptance evidence
+
+| Check | Observed result | Limits |
+| --- | --- | --- |
+| D workflow | Full Plombery archive, direct caller, direct callees and test impact all passed locally | Independent pipeline creation workflow. The archive lacks a ZIP handler. |
+| D semantic | Live synthetic semantic search ranked Session renewal first | One synthetic query. Repository content stayed local. |
+| E context | Chrome followed FastAPI to Neo4j to React and compared their source mentions | Local comparison of three indexed technologies. Human explanation review pending. |
+| F evidence | Modified excerpts, reversed calls, invented outcomes, numeric coverage and oversized contexts exercised | Literal claim filters have limited language coverage. |
+| G cache | Generation one used 3393 input and 44 output tokens with zero cached. Generation two used 3390 input with 3367 cached and 48 output. Both contained the expected duration. | 99.32% of second input reported cached. Recorded token counts do not establish billed savings. |
+
+For the independent replay run
+`backend/venv/Scripts/python.exe -m scripts.replay_plombery plombery-main.zip`.
+The script checks the reviewed digest before static analysis. The router
+in src/plombery/api/routers/pipelines.py lines 61–92 calls run_pipeline_now
+in src/plombery/orchestrator/__init__.py lines 489–529. That function calls
+create_pipeline_run in src/plombery/database/repository.py lines 58–65.
+The archive's test functions are candidate callers. The import performed
+zero provider requests. The original result list used random ID tie breaks.
+The regression now swaps IDs and requires stable source order.
+
+For the hosted synthetic check use `backend/venv/Scripts/python.exe -m scripts.live_openai_smoke --live`
+only with authorized access. Two generation calls and one embedding call
+returned HTTP 200. The correct result was 15 minutes in both phrasings.
+The owner still needs to set quality targets and review the results.
+
+### A–B verification report · December 29
+
+Reproduce with backend/venv/Scripts/python.exe -m scripts.assistant_baseline --redacted
+from the repository root. The target is the fixed SNAPSHOT in that script.
+The engine includes working tree changes. Each case starts without a key.
+The scoped impact case takes the resolved handler reference from Q4.
+Timings include nested operations and must not be summed. Missing token
+counts are unknown. The paid provider transport was blocked.
+
+| Decision | Measurement |
+| --- | --- |
+| Resolution, directed hops and citation membership | 9/9 retrieval checks passed. Four cases produced claims. |
+| First observable gap | Q1, Q2, Q3 and numbered Q2 reached generation with a missing key. Q5 requested clarification. |
+| Local API timing | 134.43–395.06 ms across nine single observations. Median 173.55 ms. |
+| Stored graph | No duplicate node IDs, repeated edges, missing endpoints or illegal checked directions in the pinned run. |
+| Static source | 947 full matches, 266 confirmed prefixes, zero stale, unavailable, unknown or mismatched excerpts. 166 recurring names require qualification. |
+| UI | Chrome passed all six shipped themes at 390 and 1440 pixels with the same transcript. Keyboard navigation returned to the composer after a simulated timeout. Long scrolling, excerpts and retry passed. |
+
+The shareable output includes case numbers, outcome, first observed gap,
+item omissions, stage durations, provider call counts and selected usage
+counters. The detailed local mode contains benchmark questions, paths,
+candidates and selected IDs. No provider cache hit can be inferred from
+absent usage. The browser uses the Ask response's evidence and answer fields
+for transcript rendering, Markdown response saving and citation navigation.
+Evidence-report downloads can execute a separate lookup. An exported report
+requires its own provenance review.
+
+For owner review, the proposed local regression gates are nine of nine
+retrieval checks, zero invalid paths, zero invalid cited IDs, zero provider
+calls for deterministic cases and zero stale excerpts on a fresh snapshot.
+Quality and cost thresholds require owner agreement. The current graph audit
+checks CALLS and IMPLEMENTED_BY directions. Missing symbols cannot establish
+absence of runtime behavior. Human acceptance remains pending.

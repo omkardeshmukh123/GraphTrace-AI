@@ -1,6 +1,9 @@
 """Shared async connections behind the synchronous project query API."""
 
 import asyncio
+import json
+from dataclasses import dataclass, field
+from math import ceil
 from collections import OrderedDict
 from concurrent.futures import wait
 from contextlib import ExitStack, contextmanager
@@ -47,22 +50,51 @@ _allowance = ContextVar("ask_allowance", default=None)
 
 
 @contextmanager
-def request_budget(limit):
+def request_budget(limit, max_cost=None):
     """One allowance shared by request tasks, including copied thread contexts."""
-    token = _allowance.set(None if limit is None else (Lock(), iter(range(limit))))
+    token = _allowance.set(_Budget(limit, max_cost))
     try:
         yield
     finally:
         _allowance.reset(token)
 
 
-def charge_call():
+@dataclass
+class _Budget:
+    calls: int | None
+    remaining: int | None
+    lock: Lock = field(default_factory=Lock)
+
+
+def charge_call(cost=0):
     allowance = _allowance.get()
     if allowance is not None:
-        lock, remaining = allowance
-        with lock:
-            if next(remaining, None) is None:
+        with allowance.lock:
+            if allowance.calls == 0:
                 raise ProviderBusy("Provider call limit reached")
+            if allowance.remaining is not None:
+                if cost is None or cost > allowance.remaining:
+                    raise ProviderBusy("Provider cost allowance exceeded or unpriced")
+                allowance.remaining -= cost
+            if allowance.calls is not None:
+                allowance.calls -= 1
+
+
+def estimate_reservation(settings, stage, payload):
+    """Conservative local reserve in microdollars, independent of provider billing."""
+    if settings.ai_provider != "openai":
+        return 0
+    embedding = stage == "embedding"
+    rate = settings.embedding_usd_per_million if embedding else settings.input_usd_per_million
+    if not rate:
+        return None
+    # Use encoded bytes plus framing headroom as an upper estimate for text.
+    total = (len(json.dumps(payload).encode()) + 256) * rate
+    if not embedding:
+        if not payload.get("max_output_tokens") or not settings.output_usd_per_million:
+            return None
+        total += payload["max_output_tokens"] * settings.output_usd_per_million
+    return ceil(total)
 
 
 class AnswerCache:
@@ -72,6 +104,10 @@ class AnswerCache:
         self._entries = OrderedDict()
         self._epoch = 0
         self._lock = Lock()
+
+    def epoch(self):
+        with self._lock:
+            return self._epoch
 
     def lookup(self, project, digest):
         with self._lock:
@@ -155,7 +191,9 @@ class ProviderRuntime:
         if stopped is not None and stopped.is_set():
             raise httpx.RequestError("Client disconnected")
         with self.slot():
-            charge_call()
+            budget = _allowance.get()
+            charge_call(estimate_reservation(settings, stage, kwargs["json"])
+                        if budget and budget.remaining is not None else 0)
             if stopped is None:
                 return self._portal.call(send)
             if stopped.is_set():

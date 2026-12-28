@@ -34,6 +34,46 @@ CASES = [
 ]
 
 
+def initial_gap(row):
+    """First observable unsuccessful gate. A missing key is an environment gap."""
+    if row["case"] == "Q5" and row["status"] == "ambiguous":
+        return None if row["answer"] == "insufficient_evidence" and not row["claim_count"] else "clarification"
+    if row["status"] != "resolved" or not row["target_hit"]:
+        return "resolution"
+    if row["invalid_paths"]:
+        return "retrieval"
+    if row["invalid_citations"] or row["answer"] == "invalid_citations":
+        return "validation"
+    if not row["claim_count"]:
+        return "generation"
+    return None
+
+
+def audit_integrity(nodes, edges):
+    from backend.app.models import CODE_TYPES
+    by_id = {node.id: node for node in nodes}
+    counts = Counter(duplicate_ids=len(nodes) - len(by_id), dangling_edges=0, illegal_directions=0,
+                     duplicate_edges=0, ambiguous=0, unresolved=0)
+    seen = set()
+    for node in nodes:
+        resolution = node.properties.get("resolution")
+        if resolution in ("ambiguous", "unresolved"):
+            counts[resolution] += 1
+    for edge in edges:
+        key = (edge.source, edge.type, edge.target)
+        if key in seen:
+            counts["duplicate_edges"] += 1
+        seen.add(key)
+        left, right = by_id.get(edge.source), by_id.get(edge.target)
+        if not left or not right:
+            counts["dangling_edges"] += 1
+        elif edge.type == "IMPLEMENTED_BY" and (left.type != "REQUIREMENT" or right.type not in CODE_TYPES):
+            counts["illegal_directions"] += 1
+        elif edge.type == "CALLS" and (left.type not in CODE_TYPES or right.type not in CODE_TYPES):
+            counts["illegal_directions"] += 1
+    return dict(counts)
+
+
 def score_replay(rows):
     """Score retrieval and reference integrity independently of generated prose."""
     handler = next((row["handler_id"] for row in rows if row["case"] == "Q4"), None)
@@ -123,9 +163,9 @@ def audit_zip(graph):
     return [audit_step(graph, *step) for step in steps]
 
 
-def audit_sources(nodes, files):
+def audit_sources(nodes, files, digests=None):
     """Check indexed symbol excerpts against the pinned archive without logging bodies."""
-    totals = Counter(verified=0, mismatched=0, unavailable=0, partial=0)
+    totals = Counter(verified=0, mismatched=0, unavailable=0, partial=0, stale=0, unknown_revision=0)
     names = Counter()
     for node in nodes:
         if node.type not in {"FUNCTION", "METHOD", "CLASS"}:
@@ -143,9 +183,19 @@ def audit_sources(nodes, files):
                 or excerpt.get("line_start", start) != start):
             totals["mismatched"] += 1
             continue
+        if digests is not None:
+            recorded = excerpt.get("content_sha256")
+            if not recorded or not digests.get(props["path"]):
+                totals["unknown_revision"] += 1
+                continue
+            if recorded != digests[props["path"]]:
+                totals["stale"] += 1
+                continue
         original = "\n".join(lines[start - 1:end])
         snippet = excerpt.get("text")
-        if excerpt.get("truncated") and snippet and original.startswith(snippet):
+        if not isinstance(snippet, str) or excerpt.get("line_end", end) != start + snippet.count("\n"):
+            totals["mismatched"] += 1
+        elif excerpt.get("truncated") and snippet and original.startswith(snippet):
             totals["partial"] += 1
         elif original and original == snippet:
             totals["verified"] += 1
@@ -154,7 +204,80 @@ def audit_sources(nodes, files):
     return {**totals, "ambiguous_names": sum(count > 1 for count in names.values())}
 
 
+def audit_coverage(nodes, members, excluded=None):
+    """Account for archive files independently of whether the parser emitted symbols."""
+    paths = {path for path in members if path and not path.endswith("/")}
+    languages = {".py": "Python", ".ts": "TypeScript", ".tsx": "TypeScript",
+                 ".js": "JavaScript", ".jsx": "JavaScript"}
+    statuses = {}
+    missing = set()
+    symbol_paths = set()
+    for node in nodes:
+        path = node.properties.get("path")
+        if node.type in {"DOCUMENT", "TEST_FILE"}:
+            statuses.setdefault(path, set()).add(node.properties.get("status"))
+        if node.type in {"FUNCTION", "METHOD", "CLASS"}:
+            if path in paths:
+                symbol_paths.add(path)
+            else:
+                missing.add(path or node.id)
+    by_language, by_artifact = {}, {}
+    for path in sorted(paths):
+        file = Path(path)
+        suffix = file.suffix.lower()
+        language = languages.get(suffix, "other")
+        if suffix in {".md", ".markdown", ".rst", ".txt"}:
+            artifact = "documentation"
+        elif "tests" in file.parts or file.name.startswith("test_") or ".spec." in file.name:
+            artifact = "tests"
+        elif suffix in languages:
+            artifact = "source"
+        else:
+            artifact = "other"
+        states = statuses.get(path, set())
+        failed = bool(states & {"parse_error", "unreadable"})
+        if excluded and path in excluded:
+            state = "excluded"
+        elif "parsed" in states:
+            state = "partial" if failed else "parsed"
+        elif path in symbol_paths:
+            state = "partial" if failed else "symbols_only"
+        elif failed:
+            state = "failed"
+        elif artifact == "other" and suffix not in {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}:
+            state = "unsupported"
+        else:
+            state = "unassessed"
+        by_language.setdefault(language, Counter())[state] += 1
+        by_artifact.setdefault(artifact, Counter())[state] += 1
+    return {"by_language": by_language, "by_artifact": by_artifact,
+            "missing_symbol_files": len(missing), "requirements": sum(n.type == "REQUIREMENT" for n in nodes),
+            "exclusion_reasons": Counter((excluded or {}).values())}
+
+
+def shareable_results(rows):
+    """Export benchmark outcomes without questions, symbols, file names or code."""
+    output = []
+    fields = ("case", "ms", "status", "mode", "first_gap", "invalid_paths", "invalid_citations",
+              "truncated", "claim_count", "provider_calls", "answer", "omitted_by_group")
+    for row in rows:
+        public = {key: row[key] for key in fields if key in row}
+        usage = row.get("usage")
+        public["usage"] = None if usage is None else {
+            key: usage[key] for key in ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens")
+            if isinstance(usage.get(key), int)}
+        public["timings_ms"] = {stage: duration for stage, duration in row.get("timings_ms", {}).items()
+                                if stage in {"normalize", "retrieve", "rewrite", "bound", "answer", "generate"}
+                                and isinstance(duration, (float, int))}
+        output.append(public)
+    return output
+
+
 def main():
+    from argparse import ArgumentParser
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--redacted", action="store_true", help="Report only aggregate counts and anonymized case outcomes")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     archive = subprocess.check_output(["git", "archive", "--format=zip", SNAPSHOT], cwd=root)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
@@ -169,16 +292,58 @@ def main():
             graph = client.app.state.store.get(project)
             workflow = audit_zip(graph)
             with ZipFile(BytesIO(archive)) as snapshot:
-                files = {path: snapshot.read(path).decode("utf-8-sig").splitlines()
-                         for path in snapshot.namelist() if path.endswith((".py", ".ts", ".tsx", ".js", ".jsx"))}
-                source_audit = audit_sources(graph.nodes, files)
+                files, digests = {}, {}
+                for path in snapshot.namelist():
+                    if path.endswith((".py", ".ts", ".tsx", ".js", ".jsx")):
+                        data = snapshot.read(path)
+                        digests[path] = hashlib.sha256(data).hexdigest()
+                        files[path] = data.decode("utf-8-sig").splitlines()
+                source_audit = audit_sources(graph.nodes, files, digests)
+                from backend.app.uploads import exclusion_reason
+                excluded = {entry.filename: reason for entry in snapshot.infolist() if not entry.is_dir()
+                            and (reason := exclusion_reason(entry.filename.split("/"), entry.file_size, settings))}
+                coverage = audit_coverage(graph.nodes, snapshot.namelist(), excluded)
             nodes = {node.id: node for node in graph.nodes}
             stored = {(edge.source, edge.type, edge.target) for edge in graph.relationships}
             results = []
 
             def replay(case, question, targets):
+                from backend.app.graph.retrieval import bound_evidence
+                omitted = {}
+                def measure(evidence, *args):
+                    groups = ("highlights", "implementations", "documents", "tests", "candidates")
+                    before = {group: len(evidence.get(group, [])) for group in groups}
+                    bounded = bound_evidence(evidence, *args)
+                    omitted.update({key: count - len(bounded.get(key, [])) for key, count in before.items()})
+                    return bounded
+
+                from contextlib import ExitStack
+                from backend.app.graph import retrieval, answers
+                timings = Counter()
+
+                def timed(stage, operation):
+                    def wrapped(*args, **kwargs):
+                        tick = perf_counter()
+                        try:
+                            return operation(*args, **kwargs)
+                        finally:
+                            timings[stage] += round((perf_counter() - tick) * 1000, 3)
+                    return wrapped
+
+                previous_calls = post.call_count
                 start = perf_counter()
-                response = client.post(f"/projects/{project}/ask", json={"question": question})
+                with ExitStack() as trace:
+                    for module, name, stage in (
+                        (retrieval, "_conversation_text", "normalize"),
+                        (retrieval, "retrieve_evidence", "retrieve"),
+                        (answers, "plan_search", "rewrite"),
+                        (retrieval, "bound_evidence", "bound"),
+                        (answers, "answer_question", "answer"),
+                        (answers, "_generate", "generate"),
+                    ):
+                        operation = measure if stage == "bound" else getattr(module, name)
+                        trace.enter_context(patch.object(module, name, timed(stage, operation)))
+                    response = client.post(f"/projects/{project}/ask", json={"question": question})
                 elapsed = perf_counter() - start
                 response.raise_for_status()
                 body = response.json()
@@ -193,7 +358,9 @@ def main():
                 results.append({"case": case, "question": question, "ms": round(elapsed * 1000, 2),
                                 "retrieval_mode": evidence.get("retrieval_mode"),
                                 "candidate_ids": [node["id"] for node in evidence.get("candidates", [])],
-                                "provider_calls": post.call_count,
+                                "provider_calls": post.call_count - previous_calls,
+                                "timings_ms": dict(timings),
+                                "omitted_by_group": omitted,
                                 "usage": body["answer"].get("usage"),
                                 "claim_count": len(claims),
                                 "invalid_citations": sum(not claim["citations"] or
@@ -207,6 +374,7 @@ def main():
                                 "submission_excerpt": any(".submit(" in row["excerpt"] for row in rows),
                                 "save_excerpt": any(".save(" in row["excerpt"] for row in rows),
                                 "answer": body["answer"]["status"], **summarize(body["evidence"], targets)})
+                results[-1]["first_gap"] = initial_gap(results[-1])
                 return evidence
 
             for case, question, targets in CASES:
@@ -218,6 +386,13 @@ def main():
                                [result["entity"]["name"].casefold()])
             replay("Q4-job", "Trace a queued ZIP upload from the API route to storage.", ["start_analysis_job"])
             post.assert_not_called()
+            if args.redacted:
+                print(json.dumps({"snapshot": SNAPSHOT, "engine_head": revision, "provider_calls": post.call_count,
+                                  "source_audit": source_audit, "coverage": coverage,
+                                  "integrity": audit_integrity(graph.nodes, graph.relationships),
+                                  "retrieval_score": score_replay(results),
+                                  "results": shareable_results(results)}, indent=2))
+                return
             print(json.dumps({"snapshot": SNAPSHOT, "engine_head": revision,
                               "engine_dirty": bool(subprocess.check_output(
                                   ["git", "status", "--porcelain", "--", "backend/app"], cwd=root)),
@@ -226,7 +401,8 @@ def main():
                               "evidence_excerpt_chars": settings.evidence_excerpt_chars,
                               "archive_sha256": hashlib.sha256(archive).hexdigest(), "parser": PARSER,
                               "zip_steps": workflow, "provider_calls": post.call_count,
-                              "source_audit": source_audit,
+                              "integrity": audit_integrity(graph.nodes, graph.relationships),
+                              "source_audit": source_audit, "coverage": coverage,
                               "retrieval_score": score_replay(results), "results": results}, indent=2))
 
 

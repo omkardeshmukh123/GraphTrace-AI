@@ -50,6 +50,12 @@ def _supported_routes(claim, rows):
     return not routes
 
 
+_EXECUTION_ASSERTION = re.compile(
+    r"\b(?:tests?|test suite|deployment|build|pipeline)\s+(?:(?:has|have|all|were|was|successfully)\s+)*"
+    r"(?:passed|failed|succeeded|executed|run successfully)\b|"
+    r"\b(?:runtime |test |code )?coverage\s+(?:is |was |of |reached )?\d+(?:\.\d+)?%", re.I)
+
+
 def _supported_calls(claim, rows):
     """Check literal positive call claims against adjacent directed hops."""
     pairs = re.findall(r"\b([\w.]+)\s+calls\s+([\w.]+)", claim.text)
@@ -112,6 +118,33 @@ def _overview_document_rank(document):
     if title & {"setup", "execution", "installation", "requirements", "test", "technologies"}:
         return 3
     return 2
+
+
+def compact_context(context, budget):
+    """Fit complete lines while keeping identifiers, edge labels and all evidence groups."""
+    def fits(rows):
+        serialized = json.dumps({"evidence": rows}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return len(serialized.encode("utf-8")) <= budget
+
+    if fits(context):
+        return context
+    limited = {group: [dict(item) for item in rows] for group, rows in context.items()}
+    excerpts = [(item, item["excerpt"]) for rows in limited.values() for item in rows if item.get("excerpt")]
+    # Test progressively shorter prefixes, always retaining at least the first line.
+    cap = max((len(body) for _, body in excerpts), default=0)
+    while cap:
+        cap //= 2
+        for item, body in excerpts:
+            if len(body) <= cap:
+                continue
+            boundary = body.rfind("\n", 0, cap + 1)
+            prefix = body[:boundary] if boundary > 0 else body.partition("\n")[0]
+            item["excerpt"] = prefix
+            if isinstance(item.get("line_start"), int):
+                item["line_end"] = item["line_start"] + prefix.count("\n")
+        if fits(limited):
+            return limited
+    raise ValueError("Evidence metadata and first lines exceed the configured input allowance")
 
 
 def _generate(settings: Settings, runtime: ProviderRuntime, evidence: str, question: str,
@@ -256,6 +289,29 @@ def _handler_review(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
+def _change_review(evidence):
+    claims = []
+    for row in evidence["highlights"]:
+        path = row["graph_path"]
+        edges = row.get("edge_types") or []
+        if len(path) < 2 or path[0]["id"] != row["id"] or path[-1]["id"] != evidence["entity"].id:
+            continue
+        if len(edges) != len(path) - 1:
+            continue
+        distance = "Direct" if len(edges) == 1 else "Indirect"
+        chain = path[0]["name"] + "".join(f" -[{kind}]→ {step['name']}" for kind, step in zip(edges, path[1:]))
+        claims.append({"text": f"{distance} review candidate: {chain}.", "citations": [row["id"]]})
+    for test in evidence["tests"]:
+        claims.append({"text": f"Linked test to review: {test['name']}.", "citations": [test["id"]]})
+    if not claims:
+        return {"status": "insufficient_evidence"}
+    note = "Static dependencies only. Runtime effects and test execution are unverified."
+    if not evidence["tests"]:
+        note += " No explicit test mapping was retrieved. Treat test callers as suggestions."
+    claims.append({"text": note, "citations": [evidence["entity"].id]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
 def _direct_calls(evidence):
     """Read each stored CALLS edge in its original direction."""
     claims = []
@@ -270,6 +326,27 @@ def _direct_calls(evidence):
         claims.append({"text": f"Static call: {caller['name']} → {callee['name']}.",
                        "citations": [row["id"]]})
     if not claims:
+        return {"status": "insufficient_evidence"}
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def _compare_technologies(evidence):
+    claims = []
+    for subject in evidence["highlights"]:
+        name = subject["name"]
+        pattern = re.compile(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", re.I)
+        citations = [subject["id"]]
+        details = []
+        for group, label in (("implementations", "source mention"), ("documents", "documentation")):
+            match = next((item for item in evidence[group] if item.get("path")
+                          and pattern.search(item.get("excerpt") or "")), None)
+            if match:
+                citations.append(match["id"])
+                details.append(f"{label} in {match['path']}")
+            elif group == "implementations":
+                details.append("no matching implementation in the selected excerpts")
+        claims.append({"text": f"{name}: " + ", ".join(details) + ".", "citations": citations})
+    if len(claims) != 3:
         return {"status": "insufficient_evidence"}
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
@@ -308,13 +385,21 @@ def _reading_path(evidence):
 
 
 def answer_question(settings: Settings, runtime: ProviderRuntime, question: str, evidence: dict,
-                    *, project_id=None) -> dict:
+                    *, project_id=None, snapshot=None, read_epoch=None) -> dict:
     if evidence["status"] != "resolved":
         return {"status": "insufficient_evidence"}
     if (evidence.get("highlight_title") in {"Direct callers", "Direct callees"}
             and re.fullmatch(r"(?:(?:who|what) calls [\w./:@-]+|(?:which functions|what(?: functions)?) does "
                              r"[\w./:@-]+ call)[?!.]?", " ".join(question.split()), re.I)):
         return _direct_calls(evidence)
+    if evidence.get("scope") == "project" and evidence.get("highlight_title") == "File walkthrough":
+        claims = []
+        for item in evidence["implementations"]:
+            location = item["path"] + (f":{item['line_start']}" if item.get("line_start") else "")
+            claims.append({"text": f"{item['name']} is indexed at {location}.", "citations": [item["id"]]})
+        return {"status": "generated", "model": "Static graph", "claims": claims}
+    if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Technology comparison":
+        return _compare_technologies(evidence)
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Local project summary":
         return _local_overview(evidence)
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Suggested reading order":
@@ -334,6 +419,8 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
         review = _handler_review(evidence)
         if review:
             return review
+        if re.search(r"\b(?:change|edit|modify|remove|changing)\b", question, re.I):
+            return _change_review(evidence)
     context = {
         group: sorted(evidence[group], key=lambda item: item["id"])
         for group in ("implementations", "tests", "documents")
@@ -376,6 +463,18 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
             {key: item[key] for key in ("id", "name", "path", "line_start", "line_end", "excerpt")}
             for item in overview_sources
         ]
+    request_text = json.dumps({"question": question}, ensure_ascii=False)
+    if settings.provider_input_bytes:
+        overhead = sum(len(value.encode("utf-8")) for value in (
+            request_text, instructions, json.dumps(Answer.model_json_schema())))
+        try:
+            compacted = compact_context(context, settings.provider_input_bytes - overhead)
+        except ValueError:
+            evidence["truncated"] = True
+            return {"status": "insufficient_evidence"}
+        if compacted is not context:
+            evidence["truncated"] = True
+            context = compacted
     cited_rows = {}
     for rows in context.values():
         for row in rows:
@@ -386,15 +485,17 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
     metadata = {}
     try:
         sources = json.dumps({"evidence": context}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        request_text = json.dumps({"question": question}, ensure_ascii=False)
         content = usage = None
         reuse = project_id and settings.answer_cache_entries
         if reuse:
-            signature = [settings.ai_provider, settings.openai_model, settings.ollama_model,
+            signature = [snapshot, settings.ai_provider, settings.openai_model, settings.ollama_model,
                          settings.openai_reasoning_effort, instructions, Answer.model_json_schema(),
                          request_text, sources]
             digest = sha256(json.dumps(signature, sort_keys=True).encode()).digest()
             epoch, content = runtime.answers.lookup(project_id, digest)
+            if read_epoch is not None and epoch != read_epoch:
+                reuse = False
+                content = None
         cache_miss = content is None
         if cache_miss:
             content, usage = _generate(settings, runtime, sources, request_text, instructions)
@@ -418,6 +519,9 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
            or not _supported_routes(claim, cited_rows) or not _supported_calls(claim, cited_rows)
            for claim in answer.claims):
         return {"status": "invalid_citations", **metadata}
+    # Static test relationships and untrusted imported reports cannot attest execution.
+    if any(_EXECUTION_ASSERTION.search(claim.text) for claim in answer.claims):
+        return {"status": "insufficient_evidence", **metadata}
     if reuse and cache_miss:
         runtime.answers.publish(project_id, digest, epoch, content)
     model = settings.openai_model if settings.ai_provider == "openai" else settings.ollama_model

@@ -1552,3 +1552,55 @@ Live providers and browser checks for these additions are pending.
 Session 37 combines the work previously numbered 37 through 40. The milestone
 tracker lists the remaining A–G acceptance checks. The 319-test run preceded
 the final excerpt guard adjustment, which passed the 78-test focused rerun.
+
+## Session 38 - Archive coverage, context, verification and inference controls
+
+### Archive coverage
+
+The first coverage test failed on a missing audit function. A second test
+caught TypeScript symbols being counted as unassessed. The audit now counts
+archive members by language and artifact, applies import exclusions and
+checks for missing symbol files.
+
+backend/venv/Scripts/python.exe -m pytest backend/tests/test_assistant_baseline.py backend/tests/test_retrieval_evaluation.py -q -x --tb=short
+passed 54 tests with one dependency warning. backend/venv/Scripts/python.exe -m scripts.assistant_baseline
+passed nine retrieval cases with four answers containing claims.
+
+### Context, verification and inference controls
+
+The assistant can compare three recent technologies and resolve the former
+or latter qualified symbol. The local file outline links to retained lines.
+A missing file initially invoked the planner. The explicit path guard now
+prevents that fallback. Unsupported test results, changed snapshots and
+stale cache publishers have dedicated regression checks.
+
+The full Plombery impact question initially required a key. A deterministic
+answer now cites stored directed paths and labels static test candidates.
+A failing ordering test exposed random ID tie breaks. File and line order
+now determine which candidates appear first.
+
+npm.cmd --prefix frontend test passed 41 tests. Lint and build passed with
+a large chunk warning. The final scripts/run_disposable_neo4j_tests.ps1 run
+passed 326 tests with one dependency warning. The 84-test focused regression
+also passed. scripts.audit_sample_workflow with Chrome and --self-check passed
+the real local application, three technologies, file line citations, project
+cleanup and sample routes. The former and latter check has unit coverage.
+scripts.replay_plombery passed three questions on a fresh temporary local import.
+scripts.live_openai_smoke --live passed on isolated synthetic data. The archive
+stays outside version control. See the tracker for measurement limits.
+
+## Session 39 - Offline diagnostics and retained-source audit
+
+The missing initial-gap check, redaction and stale source
+regressions ran before implementation. The offline benchmark now audits
+graph integrity and compares retained ranges to the exact archived bytes.
+The six-theme check initially assumed Tab would reach an enabled Send button
+with an empty draft. The final test navigated backward into the turn and
+forward to the composer, then retried using Enter.
+
+The disposable Neo4j script ran 328 backend tests successfully with one
+dependency warning. The final redacted replay passed nine resolution cases.
+The connected self-check in Chrome passed the sample, revision exercises,
+six theme layouts, keyboard recovery and self-import. The timeout used
+an injected failure response over real retrieved evidence. Owner review
+of the quality thresholds and the observed output remains pending.

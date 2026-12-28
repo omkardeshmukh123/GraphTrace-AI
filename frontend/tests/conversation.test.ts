@@ -38,3 +38,23 @@ test('a numbered clarification chooses a qualified symbol from the last turn', (
   assert.equal(contextualQuestion('the second one', [ambiguous]), 'Who calls @b.py::login?')
   assert.equal(contextualQuestion('third', [ambiguous]), 'third')
 })
+
+test('compare three recent technologies only within a continuous topic', () => {
+  const technology = (name: string) => ({reply:{evidence:{status:'resolved', scope:'project',
+    inventory:'technologies', inventory_total:1, highlights:[{name}]}}}) as unknown as typeof first
+  const turns = [first,technology('Neo4j'),technology('React')]
+  assert.equal(contextualQuestion('compare all three', turns),'Compare project evidence for FastAPI, Neo4j, React')
+  assert.equal(contextualQuestion('compare all three', [first, {reply:{evidence:{status:'ambiguous'}}} as unknown as typeof first, ...turns.slice(1)]),'compare all three')
+  assert.equal(contextualQuestion('compare all three', [first,first,technology('React')]),'compare all three')
+})
+
+test('former and latter resolve two distinct qualified subjects within a topic', () => {
+  const symbol = (reference: string) => ({reply:{ evidence:{status:'resolved', scope:'symbol',
+    entity:{name:'login',id:reference,properties:{reference}}}}}) as unknown as typeof first
+  const pair = [symbol('auth.py::login'),symbol('api.py::login')]
+  assert.equal(contextualQuestion('who calls the former?',pair),'who calls @auth.py::login?')
+  assert.equal(contextualQuestion('what does the latter call?',pair),'what does @api.py::login call?')
+  assert.equal(contextualQuestion('who calls the former?', [pair[0],first,pair[1]]),'who calls the former?')
+  assert.equal(contextualQuestion('who calls the former?', [pair[0],pair[0]]),'who calls the former?')
+  assert.equal(contextualQuestion('compare all three',[]),'compare all three')
+})
