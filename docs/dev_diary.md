@@ -1393,3 +1393,41 @@ and `git diff --check` passed. The build reported a bundle-size warning.
 The next acceptance task is an independent repository with different route,
 worker and storage names. Hosted generation, runtime coverage, graph playback
 and final human acceptance remain unverified.
+
+## Session 34 - 2026-12-28 - ZIP workflow verification
+
+The renamed fixture initially selected the batch handler. A method mismatch
+also resolved, and clipped excerpts overstated their line ranges. Retrieval
+now respects the requested method and symbol, checks reachable archive readers,
+and asks for clarification when handlers tie. Selecting a candidate drafts a
+qualified question for review. Comments and string examples are excluded from
+call detection. Truncated excerpts cite complete lines.
+
+### Local checks
+
+- `backend/venv/Scripts/python.exe -m pytest backend/tests/test_workflow_portability.py -q --tb=short`
+  covered competing routes, explicit misses, source integrity and offline replay.
+  The [replay instructions](AI_INTELLIGENCE_ENHANCEMENT.md#replaying-the-zip-workflow-on-another-project)
+  describe the labels. All 12 checks passed on the pinned GraphTrace archive
+  with zero provider calls. The five observed test suggestions need relevance review.
+- `backend/venv/Scripts/python.exe -m scripts.assistant_baseline` ran nine
+  offline cases. The ZIP traces and scoped impact returned grounded results.
+- The disposable Neo4j launcher timed out before identifying its listener.
+  After checking the loopback port, Java process, temporary JRE and database
+  directory, the test block from `scripts/run_disposable_neo4j_tests.ps1` ran
+  `backend/venv/Scripts/python.exe -m pytest backend/tests -q -rs -p no:cacheprovider`
+  against that disposable instance. 301 passed with one deprecation warning.
+- `npm --prefix frontend test` passed 34 tests. `npm --prefix frontend run lint`
+  and `npm --prefix frontend run build` passed with a build chunk warning.
+- `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`
+  timed out on editor draft navigation once. The retry passed, including
+  keyboard clarification, source navigation, trace and impact. The intermittent
+  editor timeout remains unexplained.
+
+Independent repository acceptance is deferred by request. Human review and
+hosted generation remain open.
+
+The owner will place an independent source ZIP in the repository root for the
+next session. Inspect it as untrusted input and record its digest and expected
+workflow before replay. Its code and tests must remain unexecuted. Keep the
+archive out of Git pending inspection for secrets and unrelated content.

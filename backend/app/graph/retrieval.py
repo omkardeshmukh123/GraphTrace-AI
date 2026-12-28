@@ -1,7 +1,9 @@
 """Retrieve bounded graph evidence for project overviews and named entities."""
 
 from collections import Counter
+from io import StringIO
 import re
+import tokenize
 
 import httpx
 
@@ -47,7 +49,7 @@ INVENTORY_QUESTION = re.compile(
 
 
 def bound_evidence(evidence, max_items, max_excerpt):
-    truncated = False
+    truncated = bool(evidence.get("truncated"))
     if evidence["status"] == "resolved":
         for group in ("implementations", "tests", "documents", "highlights"):
             if group not in evidence:
@@ -57,8 +59,14 @@ def bound_evidence(evidence, max_items, max_excerpt):
             truncated |= len(items) > len(evidence[group])
             for item in evidence[group]:
                 excerpt = item["excerpt"]
-                item["excerpt"] = excerpt[:max_excerpt]
-                truncated |= len(excerpt) > len(item["excerpt"])
+                if len(excerpt) > max_excerpt:
+                    truncated = True
+                    text = excerpt[:max_excerpt]
+                    if isinstance(item.get("line_start"), int):
+                        if excerpt[max_excerpt] != "\n" and "\n" in text:
+                            text = text.rsplit("\n", 1)[0]
+                        item["line_end"] = item["line_start"] + text.count("\n")
+                    item["excerpt"] = text
     else:
         candidates = evidence["candidates"]
         evidence["candidates"] = candidates[:max_items]
@@ -79,6 +87,11 @@ def _source(node):
     retained = properties.get("source_excerpt")
     if isinstance(retained, dict) and retained.get("status") == "available":
         properties = {**properties, **retained}
+        snippet = retained.get("text")
+        if (retained.get("truncated") and isinstance(snippet, str) and "\n" in snippet
+                and isinstance(properties.get("line_start"), int)):
+            complete = snippet.rsplit("\n", 1)[0]
+            properties.update(text=complete, line_end=properties["line_start"] + complete.count("\n"))
     return {
         "id": node.id, "name": node.name, "path": properties.get("path"),
         "line_start": properties.get("line_start"), "line_end": properties.get("line_end"),
@@ -227,11 +240,16 @@ def _dependency_highlights(graph, nodes, entity, question):
     exposed = routes and entity.type in {"COMPONENT", "SERVICE"}
     passive = bool(re.search(r"\b(?:called|invoked) (?:from|in)\b|\bgets? called\b", question))
     uses = bool(re.search(rf"\b(?:where|who|what)\b.*(?<!\w){subject}\s+used\b", question))
-    impact = bool(re.search(r"\b(?:breaks?|affected|impacted|impact|affect)\b|"
+    test_review = bool(re.search(r"\btests?\b", intent) and re.search(
+        r"\b(?:if (?:i|we|you) (?:change|edit|remove|modify)|changing)\b", intent))
+    impact = test_review or bool(re.search(r"\b(?:breaks?|affected|impacted|impact|affect)\b|"
                             r"\bwhat (?:would |will )?happen[s]? if (?:i|we|you) "
                             r"(?:change[ds]?|edit(?:ed)?|remove[ds]?|modify|modified)\b", question))
     calls = passive or uses or bool(re.search(r"\b(?:callers?|calls?|calling|invokes?|invoking|called by)\b", question))
-    if handler or exposed:
+    if test_review and entity.type in CODE_TYPES:
+        upstream = True
+        calls = False
+    elif handler or exposed:
         upstream = False
     elif passive or uses or impact:
         upstream = True
@@ -372,6 +390,26 @@ HANDOFF = re.compile(r"\b(?:submit|enqueue|delay)\(\s*(?:self\.)?([A-Za-z_]\w*)\
 BOUNDARY = re.compile(r"\b(?:submit|enqueue|delay|save|persist|commit|publish|write)\s*\(")
 
 
+def workflow_code(source):
+    """Hide strings and comments from call heuristics, preserving source line offsets."""
+    lines = source.splitlines()
+    try:
+        for token in tokenize.generate_tokens(StringIO(source).readline):
+            if token.type not in {tokenize.STRING, tokenize.COMMENT, tokenize.ERRORTOKEN}:
+                continue
+            first, left = token.start
+            last, right = token.end
+            for index in range(first - 1, min(len(lines), last)):
+                line = lines[index]
+                begin = left if index == first - 1 else 0
+                end = right if index == last - 1 else len(line)
+                lines[index] = line[:begin] + " " * (end - begin) + line[end:]
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        # An incomplete string must never supply positive implementation evidence.
+        return ""
+    return "\n".join(lines)
+
+
 def enrich_workflow(graph, evidence, settings):
     """Show bounded snapshot lines for indirect transfers without fabricating CALLS."""
     if evidence.get("highlight_title") != UPLOAD_TITLE:
@@ -406,11 +444,13 @@ def enrich_workflow(graph, evidence, settings):
         lines = files[path]
         if last > len(lines):
             continue
-        matches = [i for i in range(first - 1, last) if BOUNDARY.search(lines[i])
-                   and not lines[i].lstrip().startswith(("#", "def ", "async def "))]
+        code = workflow_code("\n".join(lines[first - 1:last])).splitlines()
+        matches = [offset for offset, line in enumerate(code) if BOUNDARY.search(line)
+                   and not line.lstrip().startswith(("def ", "async def "))]
         # Prefer the final store operation over incidental writes to a temporary archive.
-        for index in reversed(matches):
-            line = lines[index]
+        for offset in reversed(matches):
+            index = first - 1 + offset
+            line = code[offset]
             # Keep the excerpt contiguous and the displayed line numbers accurate.
             start = max(first - 1, index - 5)
             row.update(line_start=start + 1, line_end=index + 1, excerpt="\n".join(lines[start:index + 1]))
@@ -437,21 +477,40 @@ def enrich_workflow(graph, evidence, settings):
     rows.sort(key=lambda row: len(row["graph_path"]) > 3)
 
 
+def _literal_requests(snippet):
+    """Read a literal first argument without evaluating a test or its expressions."""
+    tokens = []
+    try:
+        for part in tokenize.generate_tokens(StringIO(snippet).readline):
+            if part.type in {tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT}:
+                continue
+            tokens.append(part)
+            if len(tokens) < 5:
+                continue
+            dot, method, opening, value, following = tokens[-5:]
+            if (dot.string == "." and method.string in {"put", "post"} and opening.string == "("
+                    and value.type == tokenize.STRING and following.string in {",", ")"}
+                    and value.string.startswith(("'/", '"/'))):
+                yield method.string.upper(), value.string[1:-1]
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        # Retained snippets may end in the middle of a statement.
+        return
+
+
 def _route_test_suggestions(graph, nodes, evidence):
     """A literal request is a review hint, never a new TESTED_BY mapping."""
     linked = {item["id"] for item in evidence["tests"]}
     routes = [item["name"].partition(" ") for item in evidence["highlights"]
               if item.get("type") == "API_ENDPOINT" and item.get("edge_types") == ["DEPENDS_ON"]]
-    patterns = [re.compile(rf"""\.{verb.lower()}\(\s*(['"]){re.escape(path)}\1\s*[,)]""")
-                for verb, _, path in routes[:8] if verb in {"POST", "PUT"} and path]
-    if not patterns:
+    registered = {(verb, path) for verb, _, path in routes if verb in {"POST", "PUT"} and path}
+    if not registered:
         return
     candidates = []
     for item in graph.nodes:
         if item.type != "TEST_CASE" or item.id in linked:
             continue
         snippet = _source(item)
-        if any(pattern.search(snippet["excerpt"]) for pattern in patterns):
+        if any(request in registered for request in _literal_requests(snippet["excerpt"])):
             candidates.append(item)
     for item in sorted(candidates, key=lambda n: (n.name, n.id))[:5]:
         evidence["highlights"].append({**_cite(nodes, item, [item.id]), "type": item.type, "edge_types": []})
@@ -459,53 +518,81 @@ def _route_test_suggestions(graph, nodes, evidence):
         evidence["truncated"] = True
 
 
-def _upload_evidence(graph, question):
+ROUTE_FOCUS = re.compile(r"\b(GET|PUT|POST|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^?\s\x60,]*)", re.I)
+SYMBOL_FOCUS = re.compile(r"(?<![\w@])@([\w./-]+(?:::[\w.]+)?)")
+
+
+def _upload_evidence(graph, question, endpoints, symbols):
     """Resolve archive handlers from registered endpoints before matching common verbs."""
     nodes = {node.id: node for node in graph.nodes}
+    calls = adjacency(graph.relationships, {"CALLS"})
     handlers = {}
+    archive_checks = 0
     for edge in graph.relationships:
         if edge.type != "DEPENDS_ON":
             continue
         route, handler = nodes[edge.source], nodes[edge.target]
         if (route.type != "API_ENDPOINT" or handler.type not in {"FUNCTION", "METHOD"}
+                or (endpoints and route.name not in endpoints)
                 or route.properties.get("resolution") != "static"
                 or not route.name.startswith(("POST ", "PUT "))):
             continue
-        code = _source(handler)["excerpt"].lower()
+        if symbols and not symbols.intersection({handler.name, handler.properties.get("reference")}):
+            continue
+        code = workflow_code(_source(handler)["excerpt"]).lower()
         if not re.search(r"\buploadfile\b", code):
             continue
-        terms = _tokens(route.name + " " + handler.name + " " + code.split("):", 1)[0])
+        terms = _tokens(route.name + " " + handler.name + " " + code)
+        # Neutral argument names are common. Require a reachable archive reader
+        # before treating an otherwise unrelated file endpoint as a ZIP upload.
         if not terms & {"zip", "archive", "repository"}:
-            continue
-        handlers[handler.id] = (route, handler)
+            if archive_checks >= 16:
+                continue
+            archive_checks += 1
+            nearby, _, _ = traverse(handler.id, calls, 2)
+            if not any(re.search(r"\b(?:ZipFile|is_zipfile|unpack_archive)\s*\(",
+                                 workflow_code(_source(nodes[key])["excerpt"]))
+                       for key in list(nearby)[:32]):
+                continue
+        handlers[route.id] = (route, handler)
     if not handlers:
         return _resolve_candidates(graph, [], question, "exact")
-    calls = adjacency(graph.relationships, {"CALLS"})
-    impact = re.search(r"\b(?:change|break|impact|affected)\b", question)
+    impact = re.search(r"\b(?:changes?|changing|breaks?|impact|affected|tests?)\b", question)
     queued = re.search(r"\b(?:queued|async|background|jobs?)\b", question)
     matches = []
     for route, handler in handlers.values():
         # Storage-like names rank candidates only. A name cannot prove a write.
         # Scheduling a worker is a separate boundary, never a direct call to it.
         score = 0
-        if len(handlers) <= 16 and (queued or not impact):
+        if len(handlers) <= 16 and len(endpoints) <= 1 and len(symbols) <= 1 and (queued or not impact):
             reachable, _, _ = traverse(handler.id, calls, 5)
             for key in reachable:
                 item = nodes[key]
-                if queued and (_tokens(route.name) & {"job", "queue"} or HANDOFF.search(_source(item)["excerpt"])):
+                code = workflow_code(_source(item)["excerpt"])
+                if queued and (_tokens(route.name) & {"job", "queue"} or HANDOFF.search(code)):
                     score = 1
-                elif not queued and _tokens(item.name) & {"save", "persist", "commit", "publish", "write"}:
+                elif not queued and (_tokens(item.name) & {"save", "persist", "commit", "publish", "write"}
+                                     or re.search(r"\.(?:save|persist|commit)\(", code)):
                     score = 1
-        matches.append((score, handler))
+        matches.append((score, route))
     strongest = max(score for score, _ in matches)
-    best = [handler for score, handler in matches if score == strongest]
+    best = [route for score, route in matches if score == strongest]
     if len(best) != 1:
+        candidates = {handlers[route.id][1].id for route in best}
+        if not endpoints and len(candidates) == len(best):
+            return _resolve_candidates(graph, [(1, nodes[key]) for key in candidates], question, "exact")
         return _resolve_candidates(graph, matches, question, "exact")
-    handler = best[0]
-    route = handlers[handler.id][0]
-    result = _entity_evidence(graph, handler, question, "exact")
+    route, handler = handlers[best[0].id]
     if impact:
+        # "Which tests should I run?" can precede or follow the change clause.
+        # Keep the handler as the sole focus of both evidence operations.
+        intent = "impact and tests" if re.search(r"\btests?\b", question) else "impact"
+        result = _entity_evidence(graph, handler, intent, "exact")
+        if endpoint := next(iter(endpoints), None):
+            result["highlights"] = [row for row in result["highlights"]
+                                    if row.get("type") != "API_ENDPOINT" or row["name"] == endpoint]
         return result
+    result = _entity_evidence(graph, handler, question, "exact")
     distances, parents, limited = traverse(handler.id, calls, 5)
     rows = [{**_cite(nodes, route, [route.id]), "type": route.type, "edge_types": []}]
 
@@ -516,7 +603,7 @@ def _upload_evidence(graph, question):
                 distances[key], nodes[key].name, key)
 
     for other, candidate in handlers.values():
-        if candidate.id != handler.id:
+        if other.id != route.id:
             rows.append({**_cite(nodes, other, [other.id]), "type": other.type, "edge_types": []})
     for target in sorted(distances, key=priority):
         path = [target]
@@ -530,12 +617,20 @@ def _upload_evidence(graph, question):
 
 
 def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
+    # Preserve case-sensitive route paths before normalizing conversational words.
+    endpoints = {method.upper() + " " + path.rstrip(".!") for method, path in ROUTE_FOCUS.findall(question)}
+    symbols = {name.rstrip(".") for name in SYMBOL_FOCUS.findall(question)}
     question = _conversation_text(question)
     references = set(REQUIREMENT_REFERENCE.findall(question))
-    if (not references and "::" not in question and re.search(r"\bupload(?:s|ing)?\b", question)
+    if (not references and ("::" not in question or symbols) and re.search(r"\bupload(?:s|ing)?\b", question)
             and re.search(r"\b(?:zip|archive|upload handler)\b", question)
-            and re.search(r"\b(?:trace|workflow|break|impact|affected)\b", question)):
-        return _upload_evidence(graph, question)
+            and re.search(r"\b(?:trace|workflow|break|impact|affected|change|walk (?:me )?through|step by step|"
+                          r"how (?:does|do|is)|what happens (?:when|after))\b", question)):
+        return _upload_evidence(graph, question, endpoints, symbols)
+    if symbols and not references:
+        matches = [(1, item) for item in graph.nodes if item.type in SEARCH_TYPES and
+                   (item.name in symbols or item.properties.get("reference") in symbols)]
+        return _resolve_candidates(graph, matches, question, "exact")
     project_kind = _project_intent(question) if not references else None
     if project_kind:
         return _project_overview(graph, None if project_kind == "overview" else project_kind)

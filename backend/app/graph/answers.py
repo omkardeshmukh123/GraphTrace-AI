@@ -152,7 +152,7 @@ def plan_search(settings, runtime, question):
 
 def _workflow_answer(evidence):
     """Render observed registrations and calls without depending on a provider."""
-    from backend.app.graph.retrieval import HANDOFF
+    from backend.app.graph.retrieval import HANDOFF, workflow_code
 
     rows = evidence["highlights"]
     handler = evidence["entity"]
@@ -169,7 +169,7 @@ def _workflow_answer(evidence):
         path = row["graph_path"]
         if row.get("edge_types", [])[-1:] != ["CALLS"]:
             continue
-        source = row["excerpt"]
+        source = workflow_code(row["excerpt"])
         callback = HANDOFF.search(source)
         writes = re.search(r"\b([\w.]+\.(?:save|persist|commit))\(", source)
         relevant = re.search(r"(?:parse|extract|publish|persist|summarize|save)", row["name"], re.I)

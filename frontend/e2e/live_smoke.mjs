@@ -704,8 +704,13 @@ try {
       await preview.waitFor({timeout:30000});
       assert.match(await preview.innerText(), /POST \/projects\/analyze[\s\S]*analyze_project[\s\S]*publish_with_source/);
       assert.doesNotMatch(await preview.innerText(), /POST \/analysis-jobs/);
-      const sourceLink = preview.getByRole('link', {name:/routes\.py:170/});
-      assert.match(await sourceLink.getAttribute('href'), /\/editor\?nodeId=.*&line=170/);
+      const sourceLink = preview.getByRole('link', {name:'analyze_project', exact:true})
+        .locator('..').locator('.ask-location');
+      const location = await sourceLink.innerText();
+      assert.match(location, /routes\.py:\d+$/);
+      const handlerURL = new URL(await sourceLink.getAttribute('href'), base);
+      assert.equal(handlerURL.searchParams.get('line'), location.split(':').at(-1));
+      assert.match(handlerURL.pathname, /\/editor$/);
       assert.equal(await preview.getByRole('link', {name:'Explore graph path'}).count(), 1);
       const workflow = trace.getByRole('heading', {name:'Upload route and static calls', includeHidden:true});
       await workflow.waitFor({state:'attached', timeout:30000});
@@ -743,6 +748,22 @@ try {
       await page.goBack();
       await preview.waitFor({timeout:30000});
       assert.equal(await page.locator('.ask-turn').count(), savedTurns);
+      await page.getByRole('button', {name:'New conversation'}).click();
+      const draft = 'Which tests should I run if I change the upload handler?';
+      await page.locator('#evidence-question').fill(draft);
+      await page.getByRole('button', {name:'Send question'}).click();
+      const narrow = page.getByRole('button', {name:/Use .*routes\.py::start_analysis_job/});
+      await narrow.waitFor({timeout:15000});
+      await narrow.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await page.locator('#evidence-question').inputValue(),
+        'Which tests should I run if I change @backend/app/api/routes.py::start_analysis_job?');
+      assert.equal(await page.locator('.ask-turn').count(), 1);
+      await page.getByRole('button', {name:'Send question'}).click();
+      const chosen = page.locator('.ask-turn').last();
+      await chosen.getByText(/Review POST \/analysis-jobs/).waitFor({timeout:30000});
+      assert.doesNotMatch(await chosen.innerText(), /Review POST \/projects\/analyze/);
+      console.log('PASS ambiguous handler clarification, keyboard selection and explicit review scope');
       console.log('PASS ZIP workflow and scoped upload impact with real directed paths');
     } finally {
       assert.ok((await page.request.delete(base + 'api/projects/' + self.id)).ok());

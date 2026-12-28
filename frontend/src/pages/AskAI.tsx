@@ -174,7 +174,11 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
               <div className="ask-reply-label">GraphTrace Studio</div>
               {turn.resolvedQuestion && turn.resolvedQuestion !== turn.question &&
                 <p role="status">Using context: {turn.resolvedQuestion}</p>}
-              {turn.reply ? <EvidenceReply projectId={projectId} submitted={turn.resolvedQuestion ?? turn.question} {...turn.reply} />
+              {turn.reply ? <EvidenceReply projectId={projectId} submitted={turn.resolvedQuestion ?? turn.question}
+                onClarify={turn.id === latest?.id && !input.trim() ? draft => {
+                  setInput(draft);
+                  editor.current?.focus();
+                } : undefined} {...turn.reply} />
                 : turn.error ? <p role="alert" className="ask-status">{turn.error}</p>
                   : turn.stopped ? <p className="ask-status">Stopped waiting for this answer.</p>
                     : <p role="status" className="ask-status">Looking for project evidence…</p>}
@@ -250,8 +254,8 @@ function SparkIcon() {
   </svg>;
 }
 
-function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply & {
-  projectId: string; submitted: string;
+function EvidenceReply({ projectId, submitted, evidence: result, answer, onClarify }: Reply & {
+  projectId: string; submitted: string; onClarify?: (draft: string) => void;
 }) {
   const graphLink = (id: string) => `/projects/${projectId}/graph?nodeId=${encodeURIComponent(id)}`;
   const overview = result?.status === 'resolved' ? result.overview : undefined;
@@ -337,9 +341,19 @@ function EvidenceReply({ projectId, submitted, evidence: result, answer }: Reply
     {result?.status === 'ambiguous' && <section className="ask-evidence-group">
       <h2>Which one do you mean?</h2>
       <p>I found several matches. Use a name and its file path to narrow the question.</p>
-      <ul>{result.candidates.map(node => <li key={node.id}><Link to={graphLink(node.id)}>
-        {String(node.properties.reference ?? node.name)}
-      </Link></li>)}</ul>
+      <ul>{result.candidates.map(node => {
+        const reference = String(node.properties.reference ?? node.name);
+        const route = node.type === 'API_ENDPOINT' && /^(?:PUT|POST) \/[\w./{}-]+$/.test(node.name);
+        const symbol = ['FUNCTION', 'METHOD'].includes(node.type) && /^[\w./-]+::[\w.]+$/.test(reference);
+        const choice = route ? 'upload handler on ' + node.name : '@' + reference;
+        const draft = submitted.replace(/\b(?:the |this |that )?(?:zip )?upload handler\b/i, () => choice);
+        return <li key={node.id}>
+          <Link to={graphLink(node.id)}>{reference}</Link>
+          {onClarify && (route || symbol) && draft !== submitted && draft.length <= 2000 &&
+            <button type="button" className="ask-new" aria-label={'Use ' + reference}
+              onClick={() => onClarify(draft)}>Use {node.name}</button>}
+        </li>;
+      })}</ul>
     </section>}
     {result?.status === 'resolved' && <section className="ask-evidence" aria-label="Graph evidence">
       {answer?.status !== 'generated' && <h2><Link to={graphLink(result.entity.id)}>{result.entity.name}</Link></h2>}

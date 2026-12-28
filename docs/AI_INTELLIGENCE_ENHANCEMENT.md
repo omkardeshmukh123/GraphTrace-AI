@@ -191,6 +191,30 @@ unrelated symbols, unmapped tests, negative routes and mismatched source.
 An independent second repository, hosted generation, broader impact review,
 human usability checks and evidence precision scoring remain open.
 
+### Replaying the ZIP workflow on another project
+
+Keep the independent repository check **pending**. The renamed local fixture
+exercises competing handlers, a missing route and unrelated tests. It is synthetic.
+The pinned GraphTrace replay passed 12/12 checks offline. Its five suggested
+tests were recorded after inspecting the output, so they measure repeatability
+only. A reviewer still needs to judge relevance and claim support.
+
+For a new archive, independently record its SHA-256, method, full route,
+qualified handler, storage function and expected tests before running the check.
+Use an archive with repository-relative paths. Replace the example labels below
+and repeat `--test` for each expected test. Omit it for an empty expected set.
+
+```powershell
+backend/venv/Scripts/python.exe -m scripts.verify_upload_workflow --archive source.zip --sha256 $reviewedDigest --route "PUT /v2/load" --handler "incoming.py::accept" --sink "vault.py::catalogue" --test test_accept
+```
+
+The runner imports into temporary local storage and blocks provider requests.
+It asks the trace question without labels and carries the resolved handler
+into the impact question. It checks stored edge direction, source ranges,
+citations, handler identity, affected routes and test selection. A digest
+mismatch stops the import. Inspect any missing hop manually before acceptance.
+Static references alone cannot establish runtime coverage.
+
 ## Architecture
 
 ```mermaid
