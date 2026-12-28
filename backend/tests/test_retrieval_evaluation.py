@@ -97,6 +97,22 @@ def test_project_inventory_questions_retrieve_graph_entities(project, question):
     assert all(item["type"] in {"MODULE", "PACKAGE", "COMPONENT", "SERVICE"} for item in result["highlights"])
 
 
+def test_inventory_count_skips_inference_and_uses_full_total(project, monkeypatch):
+    client, project_id = project
+    def unexpected(*args, **kwargs):
+        pytest.fail("Counting indexed modules must stay local")
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", unexpected)
+    response = client.post(f"/projects/{project_id}/ask", json={"question": "How many modules are in this project?"})
+    response.raise_for_status()
+    reply = response.json()
+    evidence = reply["evidence"]
+    assert reply["answer"]["model"] == "Static graph"
+    claim, = reply["answer"]["claims"]
+    assert str(evidence["inventory_total"]) in claim["text"]
+    assert claim["citations"] == [evidence["entity"]["id"]]
+
+
 @pytest.mark.parametrize("question, expected", [
     ("Who calls verify_password?", ["login"]),
     ("Which functions does login call?", None),
@@ -319,3 +335,116 @@ def test_conversation_direction(project, question, direction, names):
     data = client.get(f"/projects/{project_id}/evidence", params={"question": question}).json()
     assert data.get("highlight_title") == direction
     assert {item["name"] for item in data["highlights"]} == names
+
+
+def test_first_reading_path_uses_available_sources_only(project, monkeypatch):
+    client, project_id = project
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post",
+                        lambda *args, **kwargs: pytest.fail("Reading path should be local"))
+    body = client.post(f"/projects/{project_id}/ask", json={"question": "I'm new here, where should I start reading?"}).json()
+    assert body["answer"]["model"] == "Static graph"
+    sources = {item["id"]: item for key in ("documents", "implementations") for item in body["evidence"][key]}
+    claims = body["answer"]["claims"]
+    assert 1 <= len(claims) <= 4
+    paths = set()
+    for claim in claims:
+        row = sources[claim["citations"][0]]
+        assert row["path"] in claim["text"] and row["excerpt"]
+        assert row["path"] not in paths
+        paths.add(row["path"])
+
+
+@pytest.mark.parametrize("question, pairs", [
+    ("Who calls verify_password?", [("login", "verify_password")]),
+    ("What does AuthService.login call?", [("login", "verify_password"), ("login", "find_by_username")]),
+    ("Which functions does AuthService.login call?", [("login", "verify_password"), ("login", "find_by_username")]),
+])
+def test_direct_calls_are_local_and_directional(project, monkeypatch, question, pairs):
+    client, project_id = project
+    calls = []
+    def record(*args, **kwargs):
+        calls.append(kwargs.get("stage"))
+        raise AssertionError("Unexpected inference")
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", record)
+    reply = client.post(f"/projects/{project_id}/ask", json={"question": question}).json()
+    assert calls == []
+    assert reply["answer"]["model"] == "Static graph"
+    rows = {row["id"]: row for row in reply["evidence"]["highlights"]}
+    claims = reply["answer"]["claims"]
+    assert len(claims) == len(pairs)
+    for claim in claims:
+        row = rows[claim["citations"][0]]
+        caller, callee = [step["name"].split(".")[-1] for step in row["graph_path"]]
+        assert (caller, callee) in pairs
+        assert claim["text"].index(caller) < claim["text"].index(callee)
+        assert row["edge_types"] == ["CALLS"]
+
+
+def test_exact_path_and_fixture_disambiguation(project):
+    from types import SimpleNamespace
+    from backend.app.models import Node
+    from backend.app.graph.retrieval import retrieve_evidence, _rank_candidates
+
+    nodes = [Node(id=key, name="dispatch", type="FUNCTION",
+                  properties={"path": path, "reference": path + "::dispatch"})
+             for key, path in (("example", "fixtures/demo.py"), ("real", "src/core.py"))]
+    graph = SimpleNamespace(nodes=nodes, relationships=[])
+    matches, _ = _rank_candidates(graph, "dispatch", None, set())
+    assert max(matches, key=lambda pair: pair[0])[1].id == "real"
+    assert retrieve_evidence(graph, "Where is dispatch defined?")["status"] == "ambiguous"
+    assert retrieve_evidence(graph, "Explain dispatch in missing/core.py")["status"] == "no_entity"
+    client, project_id = project
+    response = client.get(f"/projects/{project_id}/evidence",
+                          params={"question": "Who calls verify_password in src/auth_service.py?"})
+    assert response.json()["entity"]["name"].endswith("verify_password")
+
+
+def test_duplicate_citations_do_not_displace_distinct_paths():
+    from backend.app.graph.retrieval import bound_evidence
+    row = {"id":"a", "excerpt":"one", "graph_path":[{"id":"a"}]}
+    other = dict(row, id="b", excerpt="two", graph_path=[{"id":"b"}])
+    result = bound_evidence({"status":"resolved", "highlights":[row,row.copy(),other]}, 2, 100)
+    assert [item["id"] for item in result["highlights"]] == ["a","b"]
+
+
+def test_local_project_summary_cites_only_snapshot_entities(project, monkeypatch):
+    client, project_id = project
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", lambda *a, **k: pytest.fail("Provider call"))
+    result = client.post(f"/projects/{project_id}/ask", json={"question":"Give me an offline project summary"}).json()
+    assert result["answer"]["model"] == "Static graph"
+    evidence = result["evidence"]
+    assert str(evidence["overview"]["node_count"]) in result["answer"]["claims"][0]["text"]
+    allowed = {item["id"] for group in ("documents","highlights","implementations") for item in evidence[group]}
+    allowed.add(evidence["entity"]["id"])
+    assert all(set(claim["citations"]) <= allowed for claim in result["answer"]["claims"])
+
+
+def test_cached_generation_reuses_only_identical_context(project, monkeypatch):
+    from backend.app.graph.answers import answer_question
+    from backend.app.provider import AnswerCache
+    from types import SimpleNamespace
+    import json
+    client, project_id = project
+    graph = client.app.state.store.get(project_id)
+    from backend.app.graph.retrieval import retrieve_evidence
+    evidence = retrieve_evidence(graph, "What does verify_password do?")
+    settings = client.app.state.settings.model_copy(update={"answer_cache_entries": 2})
+    runtime = SimpleNamespace(answers=AnswerCache(2))
+    calls = []
+
+    def generate(*args):
+        calls.append(1)
+        return json.dumps({"claims":[{"text":"Review verify_password.","citations":[evidence["entity"].id]}]}), {"input_tokens":21}
+
+    monkeypatch.setattr("backend.app.graph.answers._generate", generate)
+    def ask(prompt):
+        return answer_question(settings, runtime, prompt, evidence, project_id=project_id)
+    assert ask("Explain")["usage"]["input_tokens"] == 21
+    assert "usage" not in ask("Explain")
+    assert len(calls) == 1
+    ask("Do not explain")
+    assert len(calls) == 2
+    runtime.answers.invalidate(project_id)
+    ask("Explain")
+    assert len(calls) == 3

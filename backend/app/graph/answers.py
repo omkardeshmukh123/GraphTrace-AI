@@ -1,5 +1,6 @@
 """Generate cited answers from retrieved evidence using the selected provider."""
 
+from hashlib import sha256
 import json
 import re
 from typing import Literal
@@ -27,6 +28,41 @@ SEARCH_INSTRUCTIONS = (
     "expressing the same meaning. For unrelated messages or missing context use unsupported. "
     "For overview, architecture and unsupported use empty terms."
 )
+
+
+_HTTP_ROUTE = re.compile(r"\b(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(/[^\s`'\")\]<>]*)")
+
+
+def _routes_in(text):
+    return {(method, path.rstrip(".,;:!?")) for method, path in _HTTP_ROUTE.findall(text)}
+
+
+def _supported_routes(claim, rows):
+    routes = _routes_in(claim.text)
+    if not routes:
+        return True
+    for key in claim.citations:
+        for row in rows[key]:
+            for field in ("name", "reference", "excerpt"):
+                value = row.get(field)
+                if isinstance(value, str):
+                    routes.difference_update(_routes_in(value))
+    return not routes
+
+
+def _supported_calls(claim, rows):
+    """Check literal positive call claims against adjacent directed hops."""
+    pairs = re.findall(r"\b([\w.]+)\s+calls\s+([\w.]+)", claim.text)
+    if not pairs:
+        return True
+    linked = set()
+    for key in claim.citations:
+        for row in rows[key]:
+            path = row.get("graph_path", [])
+            for left, edge, right in zip(path, row.get("edge_types") or [], path[1:]):
+                if edge == "CALLS":
+                    linked.add((left["name"], right["name"]))
+    return all((caller, callee.rstrip(".")) in linked for caller, callee in pairs)
 
 
 class Claim(BaseModel):
@@ -81,6 +117,10 @@ def _overview_document_rank(document):
 def _generate(settings: Settings, runtime: ProviderRuntime, evidence: str, question: str,
               instructions: str, *, output=Answer) -> tuple[str, dict | None]:
     schema = output.model_json_schema()
+    output_limit = settings.planner_output_tokens if output is SearchPlan else settings.provider_output_tokens
+    if settings.provider_input_bytes and sum(len(value.encode("utf-8")) for value in (
+            evidence, question, instructions, json.dumps(schema))) > settings.provider_input_bytes:
+        raise ValueError("Provider input budget exceeded")
     if settings.ai_provider == "ollama":
         response = runtime.post("http://127.0.0.1:11434/api/chat", stage="generation", json={
             "model": settings.ollama_model,
@@ -90,6 +130,7 @@ def _generate(settings: Settings, runtime: ProviderRuntime, evidence: str, quest
                 {"role": "user", "content": question},
             ],
             "format": schema,
+            **({"options": {"num_predict": output_limit}} if output_limit else {}),
             "stream": False,
         })
         response.raise_for_status()
@@ -102,6 +143,7 @@ def _generate(settings: Settings, runtime: ProviderRuntime, evidence: str, quest
                   {"role": "user", "content": question}],
         "reasoning": {"effort": settings.openai_reasoning_effort},
         "store": False,
+        **({"max_output_tokens": output_limit} if output_limit else {}),
         "text": {"format": {"type": "json_schema", "name": "retrieval_plan" if output is SearchPlan else "graph_answer", "strict": True, "schema": schema}},
     }
     if output is Answer and settings.openai_model in {"gpt-6-luna", "gpt-6.1-terra"}:
@@ -214,9 +256,78 @@ def _handler_review(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
-def answer_question(settings: Settings, runtime: ProviderRuntime, question: str, evidence: dict) -> dict:
+def _direct_calls(evidence):
+    """Read each stored CALLS edge in its original direction."""
+    claims = []
+    incoming = evidence["highlight_title"] == "Direct callers"
+    for row in evidence["highlights"]:
+        path = row["graph_path"]
+        if (row.get("edge_types") != ["CALLS"] or len(path) != 2
+                or path[1 if incoming else 0]["id"] != evidence["entity"].id
+                or path[0 if incoming else 1]["id"] != row["id"]):
+            return {"status": "insufficient_evidence"}
+        caller, callee = path
+        claims.append({"text": f"Static call: {caller['name']} → {callee['name']}.",
+                       "citations": [row["id"]]})
+    if not claims:
+        return {"status": "insufficient_evidence"}
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def _local_overview(evidence):
+    overview = evidence["overview"]
+    claims = [{"text": f"This snapshot contains {overview['node_count']} entities and "
+                       f"{overview['relationship_count']} relationships.",
+               "citations": [evidence["entity"].id]}]
+    for group, label in (("highlights", "Project structure"), ("documents", "Documentation"),
+                         ("implementations", "Implementation examples")):
+        rows = evidence[group][:3]
+        if rows:
+            claims.append({"text": label + ": " + ", ".join(item["name"] for item in rows) + ".",
+                           "citations": [item["id"] for item in rows]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def _reading_path(evidence):
+    claims = []
+    seen = set()
+    for group, limit in (("documents", 2), ("implementations", 4)):
+        for item in evidence[group]:
+            path = item.get("path")
+            if not path or path in seen or not item.get("excerpt"):
+                continue
+            seen.add(path)
+            action = "Read the section" if group == "documents" else "Inspect the implementation of"
+            claims.append({"text": f"{len(claims) + 1}. {action} {item['name']} in {path}.",
+                           "citations": [item["id"]]})
+            if len(claims) >= limit:
+                break
+    if not claims:
+        return {"status": "insufficient_evidence"}
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def answer_question(settings: Settings, runtime: ProviderRuntime, question: str, evidence: dict,
+                    *, project_id=None) -> dict:
     if evidence["status"] != "resolved":
         return {"status": "insufficient_evidence"}
+    if (evidence.get("highlight_title") in {"Direct callers", "Direct callees"}
+            and re.fullmatch(r"(?:(?:who|what) calls [\w./:@-]+|(?:which functions|what(?: functions)?) does "
+                             r"[\w./:@-]+ call)[?!.]?", " ".join(question.split()), re.I)):
+        return _direct_calls(evidence)
+    if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Local project summary":
+        return _local_overview(evidence)
+    if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Suggested reading order":
+        return _reading_path(evidence)
+    inventory = evidence.get("inventory")
+    if (evidence.get("scope") == "project" and inventory and "inventory_total" in evidence
+            and re.fullmatch(r"(?:please )?how many " + re.escape(inventory)
+                             + r"(?: are there| are| exist)?(?: in (?:this|the|our) (?:project|repository|repo|codebase))?[?.!]*",
+                             " ".join(question.lower().split()))):
+        return {"status": "generated", "model": "Static graph", "claims": [{
+            "text": f"Indexed {inventory} in this snapshot: {evidence['inventory_total']}.",
+            "citations": [evidence["entity"].id],
+        }]}
     if evidence.get("highlight_title") == "Upload route and static calls":
         return _workflow_answer(evidence)
     if evidence.get("highlight_title") == "Dependents" and re.search(r"\btests?\b", question, re.I):
@@ -265,15 +376,28 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
             {key: item[key] for key in ("id", "name", "path", "line_start", "line_end", "excerpt")}
             for item in overview_sources
         ]
-    allowed_ids = {row["id"] for rows in context.values() for row in rows}
+    cited_rows = {}
+    for rows in context.values():
+        for row in rows:
+            cited_rows.setdefault(row["id"], []).append(row)
     if settings.ai_provider == "openai" and not settings.openai_api_key.get_secret_value().strip():
         return {"status": "missing_key"}
 
     metadata = {}
     try:
         sources = json.dumps({"evidence": context}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        content, usage = _generate(settings, runtime, sources, json.dumps({"question": question}, ensure_ascii=False),
-                                   instructions)
+        request_text = json.dumps({"question": question}, ensure_ascii=False)
+        content = usage = None
+        reuse = project_id and settings.answer_cache_entries
+        if reuse:
+            signature = [settings.ai_provider, settings.openai_model, settings.ollama_model,
+                         settings.openai_reasoning_effort, instructions, Answer.model_json_schema(),
+                         request_text, sources]
+            digest = sha256(json.dumps(signature, sort_keys=True).encode()).digest()
+            epoch, content = runtime.answers.lookup(project_id, digest)
+        cache_miss = content is None
+        if cache_miss:
+            content, usage = _generate(settings, runtime, sources, request_text, instructions)
         if usage:
             metadata["usage"] = usage
         answer = Answer.model_validate_json(content)
@@ -290,9 +414,12 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
 
     if not answer.claims:
         return {"status": "insufficient_evidence", **metadata}
-    if any(not claim.text.strip() or not claim.citations or set(claim.citations) - allowed_ids
+    if any(not claim.text.strip() or not claim.citations or set(claim.citations) - cited_rows.keys()
+           or not _supported_routes(claim, cited_rows) or not _supported_calls(claim, cited_rows)
            for claim in answer.claims):
         return {"status": "invalid_citations", **metadata}
+    if reuse and cache_miss:
+        runtime.answers.publish(project_id, digest, epoch, content)
     model = settings.openai_model if settings.ai_provider == "openai" else settings.ollama_model
     return {"status": "generated", "model": model, "claims": [claim.model_dump() for claim in answer.claims],
             **metadata}

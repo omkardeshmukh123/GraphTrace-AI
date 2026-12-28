@@ -1,6 +1,9 @@
 """Offline Ask AI replay on a pinned, statically analyzed Git archive."""
 
 import hashlib
+from collections import Counter
+from io import BytesIO
+from zipfile import ZipFile
 import json
 from pathlib import Path
 import subprocess
@@ -29,6 +32,23 @@ CASES = [
     ("Q2-numbered", "2. " + API, ["fastapi"]),
     ("Q4-short", "Trace a ZIP upload from the API route to graph", HANDLERS),
 ]
+
+
+def score_replay(rows):
+    """Score retrieval and reference integrity independently of generated prose."""
+    handler = next((row["handler_id"] for row in rows if row["case"] == "Q4"), None)
+    failed = []
+    for row in rows:
+        matched = row["status"] == "resolved" and row["target_hit"]
+        if row["case"] == "Q5":
+            matched = (row["status"] == "ambiguous" and row["answer"] == "insufficient_evidence"
+                       and not row["claim_count"])
+        elif row["case"] == "Q5-scoped":
+            matched = matched and handler and row["handler_id"] == handler
+        if not matched or row["invalid_paths"] or row["invalid_citations"]:
+            failed.append(row["case"])
+    return {"passed": len(rows) - len(failed), "failed": failed,
+            "with_claims": sum(bool(row["claim_count"]) for row in rows)}
 
 
 def verify_path(row, nodes, stored):
@@ -103,6 +123,37 @@ def audit_zip(graph):
     return [audit_step(graph, *step) for step in steps]
 
 
+def audit_sources(nodes, files):
+    """Check indexed symbol excerpts against the pinned archive without logging bodies."""
+    totals = Counter(verified=0, mismatched=0, unavailable=0, partial=0)
+    names = Counter()
+    for node in nodes:
+        if node.type not in {"FUNCTION", "METHOD", "CLASS"}:
+            continue
+        names[node.name] += 1
+        props = node.properties
+        excerpt = props.get("source_excerpt") or {}
+        lines = files.get(props.get("path"))
+        if lines is None or excerpt.get("status") != "available":
+            totals["unavailable"] += 1
+            continue
+        start, end = props.get("line_start"), props.get("line_end")
+        if (not isinstance(start, int) or not isinstance(end, int) or not 1 <= start <= end <= len(lines)
+                or excerpt.get("path", props["path"]) != props["path"]
+                or excerpt.get("line_start", start) != start):
+            totals["mismatched"] += 1
+            continue
+        original = "\n".join(lines[start - 1:end])
+        snippet = excerpt.get("text")
+        if excerpt.get("truncated") and snippet and original.startswith(snippet):
+            totals["partial"] += 1
+        elif original and original == snippet:
+            totals["verified"] += 1
+        else:
+            totals["mismatched"] += 1
+    return {**totals, "ambiguous_names": sum(count > 1 for count in names.values())}
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     archive = subprocess.check_output(["git", "archive", "--format=zip", SNAPSHOT], cwd=root)
@@ -117,6 +168,10 @@ def main():
             project = upload.json()["id"]
             graph = client.app.state.store.get(project)
             workflow = audit_zip(graph)
+            with ZipFile(BytesIO(archive)) as snapshot:
+                files = {path: snapshot.read(path).decode("utf-8-sig").splitlines()
+                         for path in snapshot.namelist() if path.endswith((".py", ".ts", ".tsx", ".js", ".jsx"))}
+                source_audit = audit_sources(graph.nodes, files)
             nodes = {node.id: node for node in graph.nodes}
             stored = {(edge.source, edge.type, edge.target) for edge in graph.relationships}
             results = []
@@ -136,6 +191,10 @@ def main():
                     allowed.add(evidence["entity"]["id"])
                 claims = body["answer"].get("claims", [])
                 results.append({"case": case, "question": question, "ms": round(elapsed * 1000, 2),
+                                "retrieval_mode": evidence.get("retrieval_mode"),
+                                "candidate_ids": [node["id"] for node in evidence.get("candidates", [])],
+                                "provider_calls": post.call_count,
+                                "usage": body["answer"].get("usage"),
                                 "claim_count": len(claims),
                                 "invalid_citations": sum(not claim["citations"] or
                                                          not set(claim["citations"]) <= allowed for claim in claims),
@@ -166,7 +225,9 @@ def main():
                               "evidence_items_per_type": settings.evidence_items_per_type,
                               "evidence_excerpt_chars": settings.evidence_excerpt_chars,
                               "archive_sha256": hashlib.sha256(archive).hexdigest(), "parser": PARSER,
-                              "zip_steps": workflow, "provider_calls": post.call_count, "results": results}, indent=2))
+                              "zip_steps": workflow, "provider_calls": post.call_count,
+                              "source_audit": source_audit,
+                              "retrieval_score": score_replay(results), "results": results}, indent=2))
 
 
 if __name__ == "__main__":

@@ -1445,3 +1445,110 @@ the last subject and ambiguous answers clear it.
 Frontend tests passed 37/37. The build passed with a bundle size warning.
 Lint reported a state update warning in the storage error handler. Browser
 verification of history is pending.
+
+## Session 36 - Assistant history, source checks and onboarding
+
+Editing or regenerating a turn saves the original conversation and uses only
+the preceding turns for the new answer. Reopening a longer transcript now
+assigns the next ID from that transcript. Answers and excerpts can be copied.
+Retained excerpts link to the editor.
+
+Generated claims with explicit uppercase HTTP methods and paths now require
+matching text in their cited names, references or excerpts. This checks literal
+references. A reviewer still needs to judge whether the evidence supports the
+surrounding explanation. Simple inventory counts use the indexed total.
+“Where should I start reading?” suggests up to four distinct files with
+retained excerpts. Both strategies run locally.
+
+- Run backend/venv/Scripts/python.exe -m pytest backend/tests/test_retrieval_evaluation.py backend/tests/test_graph_retrieval.py backend/tests/test_change_impact.py backend/tests/test_workflow_portability.py -q -x --tb=short
+  for the focused regression. 66 passed with one dependency warning.
+- npm.cmd --prefix frontend test passed 37 tests. npm.cmd --prefix frontend run lint
+  passed. npm.cmd --prefix frontend run build passed with a chunk size warning.
+- backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check
+  passed against the local backend in Chrome. History reload, rename, search,
+  branch preservation, copying, mobile fit, Escape focus and selective deletion
+  passed. Earlier runs timed out on inventory and impact screens. One run
+  found two revision chats matching the deletion selector. The final check
+  targets the specific revision and verifies the other survives.
+- Live hosted inference, full independent repository review and owner acceptance remain open.
+
+### Direct call lookups
+
+Simple caller and callee questions now render stored CALLS edges in source
+order with one citation per result. Questions requesting reasons still use
+the explanation route. The regression detected an inference attempt before
+the change. The Session 36 focused pytest command passed 68 tests after the
+change with one dependency warning. Browser verification of this addition
+and live generation remain open.
+
+The connected Chrome self-check passed with explicit caller and callee
+answers, citation counts and subject reversal. The subsequent "What does
+AuthService.login call?" shortcut initially attempted inference. After extending
+the local matcher the focused suite passed 69 tests with one dependency
+warning. The final shortcut was verified through the API only.
+
+### Offline benchmark scoring
+
+The pinned assistant_baseline replay at 4f2ef96 with local backend edits
+returned eight resolved cases and one clarification (Q5). Four produced
+claims, four needed a provider key and the clarification withheld an answer.
+Zero provider calls and zero invalid checked paths or citation IDs were
+observed. The score distinguishes retrieval from answer availability.
+The new scorer regression failed on missing import before implementation.
+backend/venv/Scripts/python.exe -m pytest backend/tests/test_assistant_baseline.py -q
+passed six tests with one dependency warning.
+
+## Session 37 - Ask AI improvements and A–G verification
+
+### Project references and evidence drawer
+
+The first Chrome check timed out on the missing verify_password suggestion.
+After implementation the connected self-check passed. An expanded run failed
+the scrolling check after an extra duplicate question. The final scenario
+submits the selected reference directly and passed the full connected run.
+It verifies keyboard completion, directed CALLS evidence, excerpt text,
+editor URL and focus return on Escape.
+
+Run backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check.
+npm.cmd --prefix frontend test passed 37 tests. Frontend lint and build
+passed with a bundle size warning from the build. Human review pending.
+
+### Private answer feedback
+
+Ask AI stores helpful ratings and correction notes in the tab's project chat.
+History search includes saved notes. Feedback belongs to the original answer
+when regenerating. A reviewer must verify corrections before using them in
+regression cases. Cross-session feedback aggregation remains open.
+
+node --test frontend/tests/conversation.test.ts first failed on a malformed
+note. npm.cmd --prefix frontend test then passed 38 tests. Lint and build
+passed with the existing chunk warning. The connected Chrome self-check passed note entry, reload, regeneration isolation, original chat
+restoration and clearing. The later note search and empty-note rating changes
+await browser review.
+
+### A–D retrieval and source checks
+
+backend/venv/Scripts/python.exe -m pytest backend/tests/test_assistant_baseline.py backend/tests/test_graph_retrieval.py backend/tests/test_retrieval_evaluation.py backend/tests/test_workflow_portability.py backend/tests/test_change_impact.py -q -x --tb=short
+passed 78 tests with one dependency warning. Regressions caught fixture ties,
+duplicate citations displacing evidence and a missing audit function. A missing
+graph path caused a clipping regression and now defaults to an empty path.
+backend/venv/Scripts/python.exe -m scripts.assistant_baseline passed nine
+retrieval cases. The filtered repeat printed the same score then exited 1
+through Select-Object -First 3. See the A–D local acceptance checkpoint.
+
+### E–G verification
+
+Ordinal clarification failed before implementation. Citation, local summary
+and cache regressions also failed before the corresponding changes.
+npm.cmd --prefix frontend test passed 39 tests. Frontend lint and build passed
+with the existing build chunk warning. scripts/run_disposable_neo4j_tests.ps1
+passed 319 backend tests with one dependency warning. The subsequent stricter
+description fallback passed 78 focused tests using the focused pytest command above.
+See the E–G local verification section for configuration and remaining gates.
+Live providers and browser checks for these additions are pending.
+
+### 2026-12-29 handoff
+
+Session 37 combines the work previously numbered 37 through 40. The milestone
+tracker lists the remaining A–G acceptance checks. The 319-test run preceded
+the final excerpt guard adjustment, which passed the 78-test focused rerun.

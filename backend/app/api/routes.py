@@ -110,8 +110,14 @@ def project_evidence(project_id: Identifier, request: Request,
 @router.post("/projects/{project_id}/ask", tags=["GraphRAG"])
 @cancel_on_disconnect
 def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request):
+    from backend.app.provider import request_budget
+    with request_budget(request.app.state.settings.ask_max_provider_calls):
+        return _ask_snapshot(project_id, body, request)
+
+
+def _ask_snapshot(project_id, body, request):
     from backend.app.graph.answers import answer_question, plan_search
-    from backend.app.graph.retrieval import (REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS,
+    from backend.app.graph.retrieval import (FILE_FOCUS, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS,
                                              bound_evidence, enrich_workflow, planned_evidence, retrieve_evidence)
     settings = request.app.state.settings
     index = request.app.state.semantic_documents
@@ -127,16 +133,19 @@ def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request)
         graph = request.app.state.store.get(project_id)
         evidence = retrieve_evidence(graph, body.question, rank=rank)
     usage = {}
-    explicit = any(pattern.search(body.question) for pattern in (REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS))
+    explicit = any(pattern.search(body.question) for pattern in (FILE_FOCUS, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS))
     if evidence["status"] == "no_entity" and not explicit:
         plan, usage = plan_search(settings, runtime, body.question)
         if plan:
             with index.project_lock(project_id):
                 graph = request.app.state.store.get(project_id)
                 evidence = planned_evidence(graph, plan, body.question, rank) or evidence
+    from backend.app.graph.retrieval import validate_snapshot
+    if not validate_snapshot(graph, evidence):
+        evidence = {"status": "no_entity", "candidates": [], "truncated": True}
     enrich_workflow(graph, evidence, settings)
     evidence = bound_evidence(evidence, settings.evidence_items_per_type, settings.evidence_excerpt_chars)
-    answer = answer_question(settings, runtime, body.question, evidence)
+    answer = answer_question(settings, runtime, body.question, evidence, project_id=project_id)
     if usage:
         totals = answer.setdefault("usage", {})
         for key, count in usage.items():
@@ -325,6 +334,7 @@ def review_mapping(project_id: Identifier, body: MappingReview, request: Request
     with index.project_lock(project_id):
         result = request.app.state.store.review_mapping(project_id, body)
         index.discard(project_id)
+        request.app.state.provider.answers.invalidate(project_id)
     return result
 
 
@@ -368,6 +378,7 @@ def delete_project(project_id: Identifier, request: Request):
             git_source_archive_path(request.app.state.settings, project_id).unlink(missing_ok=True)
             delete_project_decisions(request.app.state.settings, project_id)
             index.discard(project_id)
+            request.app.state.provider.answers.invalidate(project_id)
     return {"status": "deleted", "id": project_id}
 
 

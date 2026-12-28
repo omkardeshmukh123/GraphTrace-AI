@@ -1,11 +1,33 @@
 import type { ProjectAnswer, ProjectEvidence } from './api'
 
 export type Reply = { evidence: ProjectEvidence; answer: ProjectAnswer };
-export type Turn = { id: number; question: string; resolvedQuestion?: string; reply?: Reply; error?: string; stopped?: boolean };
+export type Feedback = { rating: 'helpful' | 'correct'; note: string };
+export type Turn = { id: number; question: string; resolvedQuestion?: string; reply?: Reply; error?: string; stopped?: boolean; feedback?: Feedback };
+
+function restoreTurn(turn: Turn): Turn {
+  if (!turn.reply) return { ...turn, feedback: undefined, stopped: !turn.error };
+  const feedback = turn.feedback;
+  if (feedback && ['helpful', 'correct'].includes(feedback.rating) && typeof feedback.note === 'string'
+      && feedback.note.length <= 500) return turn;
+  return { ...turn, feedback: undefined };
+}
 
 export function contextualQuestion(question: string, history: Turn[]) {
   const previous = history.findLast(turn => turn.reply || (!turn.stopped && !turn.error));
   const prior = previous?.reply?.evidence;
+  if (prior?.status === 'ambiguous' && previous) {
+    const choice = /^(?:the )?(first|second|third|fourth|fifth|[1-9])(?: one)?[.!?]?$/i.exec(question.trim());
+    if (!choice) return question;
+    const token = choice[1].toLowerCase();
+    const index = /^\d$/.test(token) ? Number(token) - 1 : ['first','second','third','fourth','fifth'].indexOf(token);
+    const node = prior.candidates[index];
+    const ref = node?.properties.reference;
+    if (!node || typeof ref !== 'string' || !/^[\w./-]+(?:::[\w.]+)?$/.test(ref)) return question;
+    const original = previous.resolvedQuestion ?? previous.question;
+    const subject = node.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const revised = original.replace(new RegExp('(?<![\\w@])' + subject + '(?!\\w)', 'i'), () => '@' + ref);
+    return revised.length <= 2000 && revised !== original ? revised : question;
+  }
   if (prior?.status !== 'resolved') return question;
   const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
   if (prior.scope === 'project') {
@@ -62,7 +84,7 @@ export function restoreChats(raw: string): Chat[] {
       chat.turns.every(turn => typeof turn?.question === 'string' && Number.isInteger(turn.id)))
       .map(chat => ({
         title: typeof chat.title === 'string' ? chat.title : undefined,
-        turns: chat.turns.map(turn => turn.reply || turn.error ? turn : { ...turn, stopped: true }),
+        turns: chat.turns.map(restoreTurn),
       }));
   } catch {
     return [];

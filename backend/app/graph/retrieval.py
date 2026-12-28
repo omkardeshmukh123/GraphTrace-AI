@@ -54,7 +54,14 @@ def bound_evidence(evidence, max_items, max_excerpt):
         for group in ("implementations", "tests", "documents", "highlights"):
             if group not in evidence:
                 continue
-            items = evidence[group]
+            items = []
+            seen = set()
+            for row in evidence[group]:
+                key = (row["id"], tuple(step["id"] for step in row.get("graph_path", [])),
+                       tuple(row.get("edge_types") or ()), row.get("line_start"), row.get("line_end"), row["excerpt"])
+                if key not in seen:
+                    seen.add(key)
+                    items.append(row)
             evidence[group] = items[:max_items]
             truncated |= len(items) > len(evidence[group])
             for item in evidence[group]:
@@ -97,6 +104,45 @@ def _source(node):
         "line_start": properties.get("line_start"), "line_end": properties.get("line_end"),
         "excerpt": str(properties.get("text") or ""),
     }
+
+
+def validate_snapshot(graph, evidence):
+    """Verify selected rows before clipping or enriching retained text."""
+    if evidence["status"] != "resolved":
+        return True
+    nodes = {node.id: node for node in graph.nodes}
+    edges = {(edge.source, edge.type, edge.target) for edge in graph.relationships}
+    directions = {(source, target) for source, _, target in edges}
+    if evidence["entity"].id not in nodes:
+        return False
+    for group in ("implementations", "tests", "documents", "highlights"):
+        for row in evidence.get(group, []):
+            node = nodes.get(row["id"])
+            if not node or row["name"] != node.name:
+                return False
+            source = _source(node)
+            if any(row.get(key) != source[key] for key in ("path", "line_start", "line_end")):
+                return False
+            expected = source["excerpt"]
+            if not expected and group == "highlights" and evidence.get("scope") == "project":
+                expected = str(node.properties.get("description") or "")
+            if row["excerpt"] != expected:
+                return False
+            path = row["graph_path"]
+            if not path or node.id not in (path[0]["id"], path[-1]["id"]):
+                return False
+            if any(step["id"] not in nodes or nodes[step["id"]].name != step["name"] for step in path):
+                return False
+            if "edge_types" not in row:
+                if any((left["id"], right["id"]) not in directions for left, right in zip(path, path[1:])):
+                    return False
+            else:
+                kinds = row["edge_types"] or []
+                if len(kinds) != len(path) - 1 or any(
+                        (left["id"], kind, right["id"]) not in edges
+                        for left, kind, right in zip(path, kinds, path[1:])):
+                    return False
+    return True
 
 
 def _cite(nodes, node, path):
@@ -350,6 +396,12 @@ def _rank_candidates(graph, question, rank, preferred):
                 # Equal scores must stay tied regardless of insertion order.
                 scores.setdefault(node.id, int(node.type in preferred))
                 scores[node.id] += 2 * passage["ranking_score"]
+    # Break equal search scores only. Explicit references bypass search.
+    if not terms.intersection({"test", "tests", "fixture", "sample", "example", "demo"}):
+        for node in graph.nodes:
+            path = str(node.properties.get("path") or "")
+            if node.id in scores and re.search(r"(?:^|/)(?:fixtures?|examples?|sample_project|demo|tests?)/", path, re.I):
+                scores[node.id] -= 0.01
     return [(scores[node.id], node) for node in graph.nodes if node.id in scores], mode
 
 
@@ -519,6 +571,7 @@ def _route_test_suggestions(graph, nodes, evidence):
 
 
 ROUTE_FOCUS = re.compile(r"\b(GET|PUT|POST|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^?\s\x60,]*)", re.I)
+FILE_FOCUS = re.compile(r"\b(?:in|from|inside)\s+`?([\w.-]+(?:/[\w.-]+)+\.(?:py|tsx?|jsx?|java|md))\b", re.I)
 SYMBOL_FOCUS = re.compile(r"(?<![\w@])@([\w./-]+(?:::[\w.]+)?)")
 
 
@@ -620,7 +673,27 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
     # Preserve case-sensitive route paths before normalizing conversational words.
     endpoints = {method.upper() + " " + path.rstrip(".!") for method, path in ROUTE_FOCUS.findall(question)}
     symbols = {name.rstrip(".") for name in SYMBOL_FOCUS.findall(question)}
+    original = question
     question = _conversation_text(question)
+    if re.fullmatch(r"(?:give me (?:an? )?|show )?(?:offline|local) project summary[?.!]*", question):
+        evidence = _project_overview(graph)
+        evidence["highlight_title"] = "Local project summary"
+        return evidence
+    if not endpoints and not symbols and not REQUIREMENT_REFERENCE.search(original):
+        location = FILE_FOCUS.search(original)
+        if location:
+            path = location[1]
+            scoped = [node for node in graph.nodes if node.type in SEARCH_TYPES
+                      and node.properties.get("path") == path]
+            subject = original[:location.start()] + original[location.end():]
+            named = [(len(node.name), node) for node in scoped
+                     if re.search(rf"(?<!\w){re.escape(node.name)}(?!\w)", subject, re.I)]
+            return _resolve_candidates(graph, named, question, "exact")
+    if re.fullmatch(r"(?:(?:i'm|i am) new here[,! ]+)?(?:where should i start(?: reading)?|"
+                    r"which files should i read first|give me a reading order)(?: in this project)?[?.!]*", question):
+        evidence = _project_overview(graph)
+        evidence["highlight_title"] = "Suggested reading order"
+        return evidence
     references = set(REQUIREMENT_REFERENCE.findall(question))
     if (not references and ("::" not in question or symbols) and re.search(r"\bupload(?:s|ing)?\b", question)
             and re.search(r"\b(?:zip|archive|upload handler)\b", question)

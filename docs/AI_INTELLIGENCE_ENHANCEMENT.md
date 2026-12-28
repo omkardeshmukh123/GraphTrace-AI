@@ -2,6 +2,13 @@
 
 **Milestone status — IN_PROGRESS** · Opened 2026-12-28 · Review owner pending assignment
 
+**2026-12-29 · A–G acceptance remains open.** Session 37 records local checks.
+Before sign-off, A–D still require diagnostic and UI review, agreed budgets,
+parser and revision coverage, compound question evaluation, an independent
+full repository workflow and live semantic retrieval. E–G still require
+revision-aware summaries and conversation checks, wider claim verification,
+spending limits, cache isolation review and measured savings.
+
 **Current checkpoint** · [ZIP trace and handler impact](#upload-workflow-review) are
 ready for human review. [Verification results](#upload-workflow-checks) cover the
 local backend, disposable Neo4j and connected Chrome. The original observations
@@ -23,11 +30,11 @@ Each row tracks the **new milestone**. Existing capabilities are starting points
 | C | Understand, route and plan questions | M3 | A, B | IN_PROGRESS | [Upload intent](#upload-workflow-review) |
 | D | Combine graph traversal, source and hybrid search | M2 + M3 | B, C | IN_PROGRESS | Directed paths and verified local excerpts |
 | E | Manage project knowledge and conversation context | M3 + M4 | C, D | IN_PROGRESS | Handler follow-up verified in Chrome |
-| F | Validate evidence and verify answers | M3 | B, D, E | IN_PROGRESS | Path and citation membership checks |
-| G | Control inference cost, caching and model routing | M3 | A, F | IN_PROGRESS | Local ZIP and handler review |
-| H | Redesign the assistant and conversation experience | M4 | A for prototype | IN_PROGRESS | Session history, search, rename and deletion await browser review |
-| I | Integrate citations, code and graph exploration | M3 + M4 | D, F, H | IN_PROGRESS | Editor and return navigation |
-| J | Add learning, onboarding and developer strategies | M3 + M4 | E–I | PLANNED | Review with unfamiliar users |
+| F | Validate evidence and verify answers | M3 | B, D, E | IN_PROGRESS | Citation membership and explicit HTTP method/path checks |
+| G | Control inference cost, caching and model routing | M3 | A, F | IN_PROGRESS | Local inventory counts, reading guide and ZIP impact |
+| H | Redesign the assistant and conversation experience | M4 | A for prototype | IN_PROGRESS | Session history, branching edits, regeneration and copying |
+| I | Integrate citations, code and graph exploration | M3 + M4 | D, F, H | IN_PROGRESS | Excerpt links, editor and return navigation |
+| J | Add learning, onboarding and developer strategies | M3 + M4 | E–I | IN_PROGRESS | Source-backed reading order awaits contributor review |
 | K | Evaluate quality, cost, usability and performance | All | A–J | IN_PROGRESS | [Offline replay and regression results](#upload-workflow-checks) |
 
 **First reviewable outcome.** Trace one ZIP upload from a registered route to storage, then answer the impact question using the same handler. Show verified callers and tests, plus any unresolved handoffs. Repeat on a second project with different names. Start instrumentation and UI design in A. H can run alongside B–G. Evaluate each slice before K.
@@ -490,3 +497,60 @@ Append one row per reviewed batch. Keep detailed session notes in the [developme
 - [Complete project master specification](GraphTrace%20AI%20%E2%80%94%20Complete%20Project%20Master%20Specification.md) and [module responsibilities](GT_Modules.md)
 - [Project closeout plan](PROJECT_CLOSEOUT_PLAN.md) and [hardening acceptance](HARDENING_ACCEPTANCE.md)
 - [Development protocol](../DEVELOPMENT_PROTOCOL.md) and [frontend development protocol](../FRONTEND_DEVELOPMENT_PROTOCOL.md)
+
+### Project references and evidence navigation
+
+Type @ followed by part of a symbol in Ask AI. Up and Down change the
+selection, Enter inserts the reference, and Escape dismisses suggestions.
+Submit the completed question with Enter. The picker uses the selected
+project's entity search and shows up to six compatible references.
+
+Explore evidence opens the answer's stored sources and directed graph steps.
+Each step links to its graph node. Expand an excerpt to copy it or follow
+its editor link. Escape returns focus to the opener. Inline sources remain
+available for exports and test and documentation mapping status.
+
+### A–D local acceptance checkpoint
+
+The pinned 84a81bd replay passed 9/9 retrieval checks with four responses
+containing claims and zero provider calls. The source audit matched 947
+complete symbol excerpts and 266 partial prefixes, with zero mismatches,
+zero unavailable excerpts and 166 repeated names. Counts cover indexed
+functions, methods and classes only. Cache metrics and live costs are unknown.
+
+File-qualified questions now scope names to the indicated path. An explicit
+missing path stops provider rewriting. Keyword ties prefer production over
+fixture paths. Identical citations sharing a path and range consume one slot.
+The independent full workflow, real embeddings, owner budgets, comprehensive
+parser coverage and human acceptance remain outstanding.
+
+### E–G local verification
+
+- E. Ask "Give me an offline project summary" to retrieve current snapshot
+  totals and citations for available structure, documents and implementation.
+  "The second one" uses the immediately preceding ambiguous turn when its
+  candidate has a usable symbol reference. The resolved question is shown.
+  Summaries are computed on demand. Incremental module summary reuse, durable
+  revision revalidation and deeper comparisons remain open.
+- F. Ask checks the focused ID, source text and ranges, path names and stored
+  directed hops before workflow enrichment. Literal "a calls b" claims must
+  have a cited CALLS hop. Literal matching cannot verify arbitrary explanations.
+  Claim relevance, evidence allocation across subquestions and manual review
+  remain open.
+- G. Settings below are optional. A blank setting uses the existing defaults.
+  Use the GRAPHTRACE_ prefix for environment variables and omit unset values.
+
+| Setting | Scope |
+| --- | --- |
+| ASK_MAX_PROVIDER_CALLS | Shared call allowance per Ask request. Zero blocks transport. |
+| PROVIDER_INPUT_BYTES | UTF-8 content budget for schema, instructions, evidence and question per generation. |
+| PLANNER_OUTPUT_TOKENS | Maximum planner output per request to the model. |
+| PROVIDER_OUTPUT_TOKENS | Maximum answer output per request to the model. |
+| ANSWER_CACHE_ENTRIES | Zero disables reuse. Up to 1024 entries per runtime, 65536 characters per entry. |
+
+Exact answer reuse includes project ID, provider, models, effort, schema,
+instructions, question and serialized evidence. The cache stores validated
+answer text in RAM. Hits repeat citation checks and omit historical token
+usage. Deletion and mapping review invalidate entries. Reuse still runs
+retrieval. Hosted cost ceilings, full revision and access isolation, dynamic
+token windows and live cold/warm measurements remain pending.

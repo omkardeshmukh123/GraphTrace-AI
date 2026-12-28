@@ -1,8 +1,10 @@
 """Shared async connections behind the synchronous project query API."""
 
 import asyncio
+from collections import OrderedDict
 from concurrent.futures import wait
 from contextlib import ExitStack, contextmanager
+from threading import Lock
 from contextvars import ContextVar
 from functools import wraps
 from threading import BoundedSemaphore, Event
@@ -41,9 +43,66 @@ class ProviderBusy(Exception):
     pass
 
 
+_allowance = ContextVar("ask_allowance", default=None)
+
+
+@contextmanager
+def request_budget(limit):
+    """One allowance shared by request tasks, including copied thread contexts."""
+    token = _allowance.set(None if limit is None else (Lock(), iter(range(limit))))
+    try:
+        yield
+    finally:
+        _allowance.reset(token)
+
+
+def charge_call():
+    allowance = _allowance.get()
+    if allowance is not None:
+        lock, remaining = allowance
+        with lock:
+            if next(remaining, None) is None:
+                raise ProviderBusy("Provider call limit reached")
+
+
+class AnswerCache:
+    """Runtime-local exact matches. Invalidation fences concurrent publishers."""
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self._entries = OrderedDict()
+        self._epoch = 0
+        self._lock = Lock()
+
+    def lookup(self, project, digest):
+        with self._lock:
+            key = (project, digest)
+            if key in self._entries:
+                self._entries.move_to_end(key)
+            return self._epoch, self._entries.get(key)
+
+    def publish(self, project, digest, epoch, content):
+        if not self.capacity or len(content) > 65536:
+            return
+        with self._lock:
+            if epoch != self._epoch:
+                return
+            self._entries[project, digest] = content
+            self._entries.move_to_end((project, digest))
+            while len(self._entries) > self.capacity:
+                self._entries.popitem(last=False)
+
+    def invalidate(self, project):
+        with self._lock:
+            self._epoch += 1
+            for key in list(self._entries):
+                if key[0] == project:
+                    del self._entries[key]
+
+
 class ProviderRuntime:
     def __init__(self, settings, *, transport=None):
         self.settings = settings
+        self.answers = AnswerCache(settings.answer_cache_entries)
         self._active = BoundedSemaphore(settings.provider_concurrency)
         self._admitted = BoundedSemaphore(settings.provider_concurrency + settings.provider_queue_size)
         self.client = httpx.AsyncClient(
@@ -96,6 +155,7 @@ class ProviderRuntime:
         if stopped is not None and stopped.is_set():
             raise httpx.RequestError("Client disconnected")
         with self.slot():
+            charge_call()
             if stopped is None:
                 return self._portal.call(send)
             if stopped.is_set():

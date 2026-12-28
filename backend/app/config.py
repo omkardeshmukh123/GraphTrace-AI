@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     ollama_embedding_model: str = "nomic-embed-text"
     openai_embedding_model: str = "text-embedding-3-small"
     provider_concurrency: int = Field(2, ge=1)
+    provider_input_bytes: int | None = Field(None, ge=1)
+    ask_max_provider_calls: int | None = Field(None, ge=0)
+    answer_cache_entries: int = Field(0, ge=0, le=1024)
+    provider_output_tokens: int | None = Field(None, ge=1)
+    planner_output_tokens: int | None = Field(None, ge=1)
     provider_queue_size: int = Field(4, ge=0)
     provider_queue_timeout_seconds: float = Field(3, gt=0)
     provider_connect_timeout_seconds: float = Field(5, gt=0)

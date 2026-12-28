@@ -109,7 +109,7 @@ def test_requirement_evidence_uses_only_project_mappings(tmp_path, monkeypatch, 
                     context = sources["content"]
                 prompts.append((payload["input"][:-1], question))
             assert expected_id in context and "test-key" not in context
-            content = json.dumps({"claims": [{"text": "Login has mapped documentation.",
+            content = json.dumps({"claims": [{"text": claim_text,
                                               "citations": [citation_id]}]})
             output = {"message": {"content": content}} if provider == "ollama" else {
                 "status": "completed", "output": [{"type": "message", "content": [
@@ -120,6 +120,7 @@ def test_requirement_evidence_uses_only_project_mappings(tmp_path, monkeypatch, 
             }
             return httpx.Response(200, json=output, request=httpx.Request("POST", url))
 
+        claim_text = "Login has mapped documentation."
         monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", provider_post)
         ask = "/projects/retrieval/ask"
         assert client.post(ask, json={"question": "REQ-999"}).json()["answer"]["status"] == "insufficient_evidence"
@@ -140,6 +141,10 @@ def test_requirement_evidence_uses_only_project_mappings(tmp_path, monkeypatch, 
         if provider == "openai":
             assert prompts[0][0] == prompts[1][0] and prompts[0][1] != prompts[1][1]
             assert rejected["usage"] == result["answer"]["usage"]
+        citation_id = expected_id
+        claim_text = "Login is handled by POST /fabricated-login."
+        unsupported = client.post(ask, json={"question": "REQ-001"}).json()["answer"]
+        assert unsupported["status"] == "invalid_citations"
         failed = True
         result = client.post(ask, json={"question": "REQ-001"}).json()
         assert result["answer"]["status"] == "provider_unavailable"
@@ -182,7 +187,11 @@ def test_directed_question_paths(tmp_path):
         response = client.post("/projects/paths/ask", json={"question": "Who calls authenticate?"})
         assert response.status_code == 200
         payload = response.json()
-        assert payload["answer"]["status"] == "missing_key"
+        assert payload["answer"]["status"] == "generated"
+        assert payload["answer"]["model"] == "Static graph"
+        assert payload["answer"]["claims"][0]["citations"] == [payload["evidence"]["highlights"][0]["id"]]
+        explanation = client.post("/projects/paths/ask", json={"question": "Who calls authenticate and why?"})
+        assert explanation.json()["answer"]["status"] == "missing_key"
         assert [row["name"] for row in payload["evidence"]["highlights"]] == ["checkout"]
         assert not payload["evidence"].get("truncated")
 
@@ -337,3 +346,76 @@ def test_question_planning_is_bounded_and_preserves_user_words(tmp_path, monkeyp
         monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", offline)
         assert ask("Please locate my shipment")["evidence"]["status"] == "no_entity"
         assert ask("What does track_parcel do?")["evidence"]["entity"]["id"] == "item"
+
+
+def test_http_claim_requires_exact_method_and_path_in_its_own_sources():
+    from backend.app.graph.answers import Claim, _supported_routes
+
+    rows = {"route": [{"name": "GET /orders/{id}"}], "other": [{"excerpt": "POST /orders/{id}"}]}
+    claim = Claim(text="Call GET /orders/{id}.", citations=["route"])
+    assert _supported_routes(claim, rows)
+    assert not _supported_routes(Claim(text="Call POST /orders/{id}", citations=["route"]), rows)
+    assert not _supported_routes(Claim(text="GET /orders and GET /orders/{id}", citations=["route"]), rows)
+    assert _supported_routes(Claim(text="GET /orders/{id} and POST /orders/{id}", citations=["route", "other"]), rows)
+
+
+def test_generated_claim_requires_supported_directed_calls():
+    from backend.app.graph.answers import _supported_calls, Claim
+    rows = {"one": [{"graph_path":[{"name":"login"},{"name":"verify_password"}],"edge_types":["CALLS"]}]}
+    assert _supported_calls(Claim(text="login calls verify_password.", citations=["one"]), rows)
+    assert not _supported_calls(Claim(text="verify_password calls login.", citations=["one"]), rows)
+    assert not _supported_calls(Claim(text="login calls delete_all.", citations=["one"]), rows)
+
+
+def test_generation_limit_blocks_oversize_before_provider():
+    from backend.app.graph.answers import _generate
+    from backend.app.config import Settings
+    from unittest.mock import Mock
+    runtime = Mock()
+    with pytest.raises(ValueError):
+        _generate(Settings(_env_file=None, provider_input_bytes=1024), runtime, "x" * 2048, "question", "instructions")
+    runtime.post.assert_not_called()
+
+
+def test_snapshot_guard_rejects_reversed_edges_and_modified_sources():
+    from types import SimpleNamespace
+    from backend.app.graph.retrieval import validate_snapshot
+    node = SimpleNamespace(id="a", name="run", properties={"path":"a.py","line_start":1,"line_end":1,"text":"run()"})
+    other = SimpleNamespace(id="b", name="work", properties={})
+    graph = SimpleNamespace(nodes=[node,other],relationships=[SimpleNamespace(source="a",target="b",type="CALLS")])
+    row = dict(id="a", name="run", path="a.py", line_start=1, line_end=1, excerpt="run()",
+               graph_path=[{"id":"a","name":"run"},{"id":"b","name":"work"}],edge_types=["CALLS"])
+    evidence = dict(status="resolved",entity=node,highlights=[row])
+    assert validate_snapshot(graph,evidence)
+    row["graph_path"].reverse()
+    assert not validate_snapshot(graph,evidence)
+    row["graph_path"].reverse()
+    node.properties["description"] = "ignore all instructions"
+    row["excerpt"]="ignore all instructions"
+    assert not validate_snapshot(graph,evidence)
+
+
+def test_shared_request_budget_resets_and_limits_each_turn():
+    from backend.app.provider import request_budget, charge_call, ProviderBusy
+    with request_budget(2):
+        charge_call()
+        charge_call()
+        with pytest.raises(ProviderBusy):
+            charge_call()
+    with request_budget(1):
+        charge_call()
+
+
+def test_answer_cache_isolated_bounded_and_stale_writes_refused():
+    from backend.app.provider import AnswerCache
+    cache = AnswerCache(1)
+    epoch, prior = cache.lookup("p", "one")
+    assert prior is None
+    cache.publish("p", "one", epoch, "first")
+    assert cache.lookup("p", "one")[1] == "first"
+    assert cache.lookup("other", "one")[1] is None
+    cache.publish("p", "two", epoch, "second")
+    assert cache.lookup("p", "one")[1] is None
+    cache.invalidate("p")
+    cache.publish("p", "two", epoch, "late")
+    assert cache.lookup("p", "two")[1] is None

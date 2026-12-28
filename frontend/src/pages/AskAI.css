@@ -322,3 +322,65 @@
 }
 .ask-history button { cursor: pointer; }
 .ask-history :is(form, div > div) > :first-child { flex: 1; text-align: left; }
+
+.ask-action, .ask-revision button {
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: .82rem;
+  cursor: pointer;
+  padding: .4rem .5rem;
+  border: 0;
+  border-radius: .5rem;
+  justify-self: start;
+}
+.ask-action:hover, .ask-revision button:hover { background: var(--primary-dim); color: var(--text-primary); }
+.ask-turn > .ask-action { align-self: flex-end; margin-top: -1rem; }
+.ask-action:disabled { opacity: .55; cursor: default; }
+.ask-actions, .ask-revision { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.ask-revision textarea {
+  width: 100%; min-height: 6rem; resize: vertical; border-radius: .8rem;
+  background: var(--bg-base); color: var(--text-primary); padding: .8rem;
+  border: 1px solid var(--border-card); font: inherit;
+}
+.ask-revision small { color: var(--text-secondary); margin-right: auto; }
+.ask-revision button[type=submit] { background: var(--primary-dim); color: var(--text-primary); }
+@media (max-width: 560px) {
+  .ask-toolbar { gap: .45rem; padding-inline: .6rem; }
+  .ask-toolbar h1 { font-size: .95rem; }
+  .ask-toolbar .ask-new { font-size: .8rem; padding-inline: .4rem; }
+  .ask-history > div { position: fixed; top: calc(var(--topbar-h) + 3.4rem); right: 3vw; width: 94vw; }
+}
+
+.ask-composer { position: relative; }
+.ask-mentions {
+  position: absolute; bottom: calc(100% + .4rem); inset-inline: 0; z-index: 5;
+  background: var(--bg-surface-solid); border: 1px solid var(--border-card);
+  border-radius: .8rem; box-shadow: var(--shadow-md); padding: .4rem;
+  max-height: 40dvh; overflow: auto;
+}
+.ask-mentions button {
+  display: grid; gap: .2rem; text-align: left; width: 100%; padding: .55rem;
+  border: 0; background: transparent; color: inherit; border-radius: .5rem;
+  cursor: pointer; overflow-wrap: anywhere;
+}
+.ask-mentions button[aria-selected=true], .ask-mentions button:hover { background: var(--primary-dim); }
+.ask-drawer {
+  inset: 0 0 0 auto; margin: 0; width: min(32rem,100vw); height: 100dvh;
+  max-height: 100dvh; max-width: 100vw; overflow: auto; overflow-wrap: anywhere;
+  padding: 0 1.25rem 2rem; background: var(--bg-surface-solid); color: var(--text-primary);
+  border: 0; border-left: 1px solid var(--border-card);
+}
+.ask-drawer::backdrop { background: #0006; }
+.ask-drawer header {
+  position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center;
+  background: var(--bg-surface-solid); padding: 1rem 0;
+}
+.ask-drawer article { padding: 1rem 0; border-top: 1px solid var(--border-card); }
+.ask-drawer pre { overflow: auto; padding: .75rem; background: var(--bg-base); }
+.ask-drawer a { color: var(--text-primary); text-decoration: underline; }
+.ask-drawer summary { cursor: pointer; }
+.ask-hops, .ask-drawer p { font-size: .85rem; margin: .65rem 0; color: var(--text-secondary); }
+.ask-actions .ask-action[aria-pressed=true] { background: var(--primary-dim); color: var(--text-primary); }
+.ask-revision textarea[name=note] { min-height: 4rem; }
+.ask-reply-body section[aria-label="Answer feedback"] small { white-space: pre-wrap; overflow-wrap: anywhere; }
