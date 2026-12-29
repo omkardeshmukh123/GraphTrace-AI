@@ -1,8 +1,8 @@
 import type { ProjectAnswer, ProjectEvidence } from './api'
 
 export type Reply = { evidence: ProjectEvidence; answer: ProjectAnswer };
-export type Feedback = { rating: 'helpful' | 'correct'; note: string };
-export type Turn = { id: number; question: string; resolvedQuestion?: string; reply?: Reply; error?: string; stopped?: boolean; feedback?: Feedback };
+export type Feedback = { rating: 'helpful' | 'correct'; note: string; category?: string; snapshot?: string };
+export type Turn = { id: number; question: string; resolvedQuestion?: string; reply?: Reply; error?: string; stopped?: boolean; feedback?: Feedback; stale?: boolean };
 
 function restoreTurn(turn: Turn): Turn {
   if (!turn.reply) return { ...turn, feedback: undefined, stopped: !turn.error };
@@ -13,6 +13,8 @@ function restoreTurn(turn: Turn): Turn {
 }
 
 export function contextualQuestion(question: string, history: Turn[]) {
+  const boundary = history.findLastIndex(turn => turn.stale);
+  if (boundary >= 0) history = history.slice(boundary + 1);
   const previous = history.findLast(turn => turn.reply || (!turn.stopped && !turn.error));
   const prior = previous?.reply?.evidence;
   if (prior?.status === 'ambiguous' && previous) {
@@ -28,7 +30,7 @@ export function contextualQuestion(question: string, history: Turn[]) {
     const revised = original.replace(new RegExp('(?<![\\w@])' + subject + '(?!\\w)', 'i'), () => '@' + ref);
     return revised.length <= 2000 && revised !== original ? revised : question;
   }
-  if (prior?.status !== 'resolved') return question;
+  if (!previous || prior?.status !== 'resolved') return question;
   const relative = /^(?:who calls|what does|which functions does) the (former|latter)(?: call)?[?.!]?$/i.exec(question.trim());
   if (relative && prior.scope !== 'project') {
     const subjects = new Map<string, string>();
@@ -47,9 +49,11 @@ export function contextualQuestion(question: string, history: Turn[]) {
     const expanded = question.replace(/the (former|latter)/i, () => '@' + selected);
     return expanded.length <= 2000 ? expanded : question;
   }
-  if (/^(?:please )?compare (?:all three|the three|those three|all 3)[.!?]*$/i.test(question.trim())) {
+  const comparison = /^(?:please )?compare (both|the two|those two|all three|the three|those three|all 3)[.!?]*$/i.exec(question.trim());
+  if (comparison) {
+    const requested = /both|two/i.test(comparison[1]) ? 2 : 3;
     const topics = new Map<string, string>();
-    for (let i = history.length - 1; i >= 0 && topics.size < 3; i--) {
+    for (let i = history.length - 1; i >= 0 && topics.size < requested; i--) {
       const turn = history[i];
       if (turn.stopped || turn.error) continue;
       const item = turn.reply?.evidence;
@@ -59,10 +63,33 @@ export function contextualQuestion(question: string, history: Turn[]) {
       if (!name || !/^[\w.+#-]{1,80}$/.test(name)) break;
       topics.set(name.toLowerCase(), name);
     }
-    return topics.size === 3 ? 'Compare project evidence for ' + [...topics.values()].reverse().join(', ') : question;
+    return topics.size === requested ? 'Compare project evidence for ' + [...topics.values()].reverse().join(', ') : question;
   }
   const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
   if (prior.scope === 'project') {
+    const pairRef = /^(how (?:is|does)|what about|how about|explain) the (former|latter)(?: (?:work|used|implemented)(?: in this project)?)?[.!?]*$/i.exec(follow);
+    if (pairRef) {
+      let source = previous;
+      for (let i = history.lastIndexOf(previous) - 1; i >= 0; i--) {
+        const current = source?.reply?.evidence;
+        if (current?.status !== 'resolved' || current.scope !== 'project' ||
+            current.inventory !== 'technologies' || current.inventory_total !== 1 ||
+            !source?.resolvedQuestion || !/\bthe (former|latter)\b/i.test(source.question)) break;
+        source = history[i];
+      }
+      const evidence = source?.reply?.evidence;
+      if (evidence?.status !== 'resolved' || evidence.scope !== 'project' ||
+          evidence.inventory !== 'technologies' || evidence.highlight_title !== 'Technology comparison'
+          || evidence.inventory_total !== 2 || evidence.highlights?.length !== 2) return question;
+      const answer = source?.reply?.answer;
+      const pair = evidence.highlights;
+      if (answer?.status !== 'generated' || answer.claims.length !== 2 ||
+          !pair.every((item, i) => item.id && answer.claims[i].citations[0] === item.id)) return question;
+      const name = pair[pairRef[2].toLowerCase() === 'former' ? 0 : 1].name;
+      if (!/^[\w.+#-]{1,80}$/.test(name)) return question;
+      if (/about$/i.test(pairRef[1])) return 'How is ' + name + ' used in this project?';
+      return follow.replace(/the (former|latter)/i, () => name);
+    }
     const nextTech = follow.match(/^(?:(?:tell|show)(?: me)? |do )?(?:(?:the )?same (?:for|about)|what about|how about)(?: the)? ([\w+#-]+(?:\.[\w-]+)*|fast api)[.!?]*$/i);
     if (nextTech && prior.inventory === 'technologies' && prior.inventory_total === 1) {
       const previousQuestion = previous?.resolvedQuestion ?? previous?.question ?? '';
@@ -105,17 +132,20 @@ export function contextualQuestion(question: string, history: Turn[]) {
   return question;
 }
 
-export type Chat = { title?: string; turns: Turn[] };
+export type Chat = { title?: string; turns: Turn[]; draft?: string; scroll?: number };
 
 export function restoreChats(raw: string): Chat[] {
   try {
     const saved = JSON.parse(raw);
     if (!Array.isArray(saved)) return [];
     const chats: Chat[] = saved[0]?.question ? [{ turns: saved }] : saved;
-    return chats.filter((chat, index) => Array.isArray(chat?.turns) && (index === 0 || chat.turns.length) &&
+    return chats.filter((chat, index) => Array.isArray(chat?.turns) && (index === 0 || chat.turns.length ||
+      (typeof chat.draft === 'string' && chat.draft.trim())) &&
       chat.turns.every(turn => typeof turn?.question === 'string' && Number.isInteger(turn.id)))
       .map(chat => ({
         title: typeof chat.title === 'string' ? chat.title : undefined,
+        draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 2000) : undefined,
+        scroll: Number.isFinite(chat.scroll) && chat.scroll! >= 0 ? chat.scroll : undefined,
         turns: chat.turns.map(restoreTurn),
       }));
   } catch {

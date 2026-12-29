@@ -441,6 +441,28 @@ def _rank_candidates(graph, question, rank, preferred):
     return [(scores[node.id], node) for node in graph.nodes if node.id in scores], mode
 
 
+def technology_comparison(text):
+    """Keep explicit technology lists intact, including unknown and duplicate names."""
+    normalized = _conversation_text(text)
+    prefix = re.match(r"compare (?:project evidence for )?", normalized)
+    if not prefix:
+        return ()
+    subjects = normalized[prefix.end():]
+    if re.fullmatch(r"both|(?:the|those) (?:two|three)|all (?:three|3)", subjects):
+        return (subjects,)  # The client could not resolve the conversation references.
+    names = re.split(r"\s*,\s*(?:and )?|\s+(?:vs\.?|versus|and|with)\s+", subjects)
+    if len(names) < 2 or not all(re.fullmatch(r"[\w.+#-]+", name) for name in names):
+        return ()
+    return tuple(names)
+
+
+def direct_call_subject(text):
+    """A single code identifier in a call lookup must match exactly."""
+    match = re.fullmatch(r"(?:who calls ([\w.]+)|which functions does ([\w.]+) call)",
+                         _conversation_text(text))
+    return (match[1] or match[2]) if match else None
+
+
 def _conversation_text(text):
     """Normalize conversational framing without autocorrecting code symbols."""
     text = " ".join(text.casefold().replace("\u2019", "'").split())
@@ -822,16 +844,16 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
     if project_kind:
         return _project_overview(graph, None if project_kind == "overview" else project_kind)
     inventory = INVENTORY_QUESTION.fullmatch(question)
-    comparison = re.fullmatch(r"compare (?:project evidence for )?([\w.+#-]+),\s*([\w.+#-]+),?\s+(?:and )?([\w.+#-]+)[?!]*", question)
+    comparison = technology_comparison(original)
     if comparison and not references:
-        subjects = list(dict.fromkeys(comparison.groups()))
+        subjects = list(dict.fromkeys(comparison))
         indexed = {node.name.casefold() for node in graph.nodes if node.type == "TECHNOLOGY"}
-        if len(subjects) != 3 or not indexed.issuperset(subjects):
+        if len(subjects) not in (2, 3) or len(subjects) != len(comparison) or not indexed.issuperset(subjects):
             return {"status": "no_entity", "candidates": []}
         parts = [_project_overview(graph, "technologies", technology=subject) for subject in subjects]
         evidence = parts[0].copy()
         evidence["highlight_title"] = "Technology comparison"
-        evidence["inventory_total"] = sum(part["inventory_total"] for part in parts)
+        evidence["inventory_total"] = len(subjects)
         for group in ("highlights", "implementations", "documents"):
             evidence[group] = [row for part in parts for row in part[group][:1]]
         return evidence
@@ -851,6 +873,11 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
             technology = technologies.pop()
             if usage or re.match(rf"(?:the |our |this )?{re.escape(technology)}\b", question[explanation.end():]):
                 return _project_overview(graph, "technologies", technology=technology)
+    subject = direct_call_subject(original)
+    if subject and not references:
+        exact = [(1, node) for node in graph.nodes if node.type in {"METHOD", "FUNCTION"}
+                 and subject in {node.name.casefold(), str(node.properties.get("reference", "")).casefold().split("::")[-1]}]
+        return _resolve_candidates(graph, exact, question, "exact")
     matches = []
     mode = "exact"
     requirement_matches = []

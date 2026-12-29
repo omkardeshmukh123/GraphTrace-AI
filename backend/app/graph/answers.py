@@ -56,9 +56,27 @@ _EXECUTION_ASSERTION = re.compile(
     r"\b(?:runtime |test |code )?coverage\s+(?:is |was |of |reached )?\d+(?:\.\d+)?%", re.I)
 
 
+_CALL_STATEMENT = re.compile(
+    r"\b([\w.]+)\s+(?:(?:directly )?(?:calls|invokes)|"
+    r"((?:is|was) (?:directly )?(?:called|invoked) by))\s+([\w.]+)", re.I)
+
+
 def _supported_calls(claim, rows):
-    """Check literal positive call claims against adjacent directed hops."""
-    pairs = re.findall(r"\b([\w.]+)\s+calls\s+([\w.]+)", claim.text)
+    """Check explicit call statements against adjacent directed hops."""
+    text = re.sub(r"`|\*\*|\(\)", "", claim.text)
+    pairs = []
+    previous_subject = previous_object = None
+    end = 0
+    for match in _CALL_STATEMENT.finditer(text):
+        left, passive, right = match.groups()
+        right = right.rstrip(".")
+        if left.lower() in {"which", "that", "and", "then"}:
+            if not pairs or text[end - 1] == "." or re.search(r"[.!?]", text[end:match.start()]):
+                return False
+            left = previous_object if left.lower() in {"which", "that"} else previous_subject
+        previous_subject, previous_object = left, right
+        pairs.append((right, left) if passive else (left, right))
+        end = match.end()
     if not pairs:
         return True
     linked = set()
@@ -68,7 +86,7 @@ def _supported_calls(claim, rows):
             for left, edge, right in zip(path, row.get("edge_types") or [], path[1:]):
                 if edge == "CALLS":
                     linked.add((left["name"], right["name"]))
-    return all((caller, callee.rstrip(".")) in linked for caller, callee in pairs)
+    return all(pair in linked for pair in pairs)
 
 
 class Claim(BaseModel):
@@ -353,7 +371,7 @@ def _direct_calls(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
-def _compare_technologies(evidence):
+def _technology_mentions(evidence):
     claims = []
     for subject in evidence["highlights"]:
         name = subject["name"]
@@ -369,7 +387,7 @@ def _compare_technologies(evidence):
             elif group == "implementations":
                 details.append("no matching implementation in the selected excerpts")
         claims.append({"text": f"{name}: " + ", ".join(details) + ".", "citations": citations})
-    if len(claims) != 3:
+    if not claims or len(claims) != evidence["inventory_total"]:
         return {"status": "insufficient_evidence"}
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
@@ -451,12 +469,15 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
             claims.append({"text": f"{item['name']} is indexed at {location}.", "citations": [item["id"]]})
         return {"status": "generated", "model": "Static graph", "claims": claims}
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Technology comparison":
-        return _compare_technologies(evidence)
+        return _technology_mentions(evidence)
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Local project summary":
         return _local_overview(evidence)
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Suggested reading order":
         return _reading_path(evidence)
     inventory = evidence.get("inventory")
+    if (inventory == "technologies" and evidence.get("inventory_total") == 1
+            and re.fullmatch(r"how is [\w.+#-]+ used(?: in this project)?[?.!]*", question.strip(), re.I)):
+        return _technology_mentions(evidence)
     if (inventory == "technologies" and evidence.get("inventory_total") == 1 and evidence["highlights"]
             and re.search(r"\bhow\b", question, re.I)
             and re.search(r"\bwhy (?:did we (?:choose|pick|select)|was .* chosen)\b", question, re.I)):

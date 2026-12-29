@@ -339,6 +339,9 @@ Keep these responsibilities in the existing application. Prefer small Python fun
 
 ### H · Assistant UI and conversation experience
 
+**Implementation ready for review.** See [H and I acceptance](#h-and-i-acceptance)
+for the observed checks. The exit checkboxes below require human acceptance.
+
 - [ ] **H1** Build the responsive layout in [Visual direction](#visual-direction). Support light and dark themes, readable Markdown, lists, tables, accessible code blocks, safe links, restrained transitions and reduced motion.
 - [ ] **H2** Add multiple conversations per project with automatic titles, history search, rename, delete and persistent context. Document where conversations live, retention and deletion behavior. Preserve working session history when introducing storage changes.
 - [ ] **H3** Support stop, retry, regenerate, edit earlier questions, copy an answer, copy individual code blocks, save full replies and suggest relevant follow-ups. Make the effect of editing on later turns clear.
@@ -347,6 +350,8 @@ Keep these responsibilities in the existing application. Prefer small Python fun
 - [ ] **Exit** Keyboard and touch users can create, find, edit, revisit and delete a chat. Test long chats, expanded evidence, focus restoration, scrolling, reload and project isolation against the live backend.
 
 ### I · Interactive evidence, citations, code and graph
+
+**Implementation ready for review.** See [H and I acceptance](#h-and-i-acceptance).
 
 - [ ] **I1** Add keyboard-accessible `@` completion for files, functions, classes and components. Show paths for collisions, resolve a stable ID and recheck it against the selected snapshot.
 - [ ] **I2** Display the active project and revision. Make numbered citations open the exact retained source range when available. Provide an inline code viewer with copy and open-in-editor actions. Explain unavailable source.
@@ -534,7 +539,9 @@ parser coverage and human acceptance remain outstanding.
   revision revalidation and deeper comparisons remain open.
 - F. Ask checks the focused ID, source text and ranges, path names and stored
   directed hops before workflow enrichment. Literal "a calls b" claims must
-  have a cited CALLS hop. Literal matching cannot verify arbitrary explanations.
+  have a cited CALLS hop. Checks include Markdown identifiers, invokes,
+  passive "is called by" and relative clauses such as "which calls".
+  Literal matching cannot verify arbitrary explanations.
   Claim relevance, evidence allocation across subquestions and manual review
   remain open.
 - G. Settings below are optional. A blank setting uses the existing defaults.
@@ -566,6 +573,17 @@ from that count alone. TypeScript contributed 42 symbol-only files and
 19 unassessed files. The report uses aggregate counts only.
 
 ### E–G review evidence · local acceptance
+
+**E · Check comparison recovery.** Ask "Compare FastAPI vs UnknownSDK" on
+the sample. Draft the technology lookup and verify it stays editable until
+sent. Try "Compare FastAPI and Neo4j" and check both citations in order.
+After two individual technology explanations, try "compare both". Missing
+context, duplicate subjects and lists longer than three require clarification.
+
+Immediately after a cited pair, ask "How is the latter used?" and verify
+the context line names the second technology. Reverse the comparison and
+try "What about the former?" The assistant uses the displayed order only
+when both claims cite their respective subjects. A topic switch resets focus.
 
 **E · Try a three-turn comparison.** Ask how FastAPI works, follow with
 "same for Neo4j" and "same for React", then ask "compare all three".
@@ -695,7 +713,7 @@ Chrome audited the six available dark palettes on the local sample at
 390 and 1440 pixels with a populated transcript. An injected timeout
 retained the retrieved evidence. The keyboard check moved focus into the
 last turn and back, then submitted with Enter. The application currently
-lacks a light palette. Manual contrast and readability review are pending.
+offers a separate light reading palette within Ask AI. Manual contrast and readability review are pending.
 
 ### C3, D3 and D4 · Compound impact checks
 
@@ -738,3 +756,78 @@ original line ranges and sink citation. The archive stayed in temporary
 storage. Only static analysis ran. The file write is conditional and does
 not establish a successful database transaction. An independent direct
 ZIP-to-graph persistence example remains open.
+
+### C, E and K · Exact calls and conversation freshness
+
+Run `backend/venv/Scripts/python.exe -m scripts.assistant_matrix` from the root
+with the reviewed Plombery ZIP in place. The command pins the sample Git
+tree, the GraphTrace baseline commit and the archive digest. It creates a
+temporary local store, rejects provider transport and never runs archive code.
+
+| Static Ask replay | Distinct cases | First and repeat |
+| --- | ---: | --- |
+| Sample authentication | 4 | PASS 8/8 |
+| GraphTrace analysis | 4 | PASS 8/8 |
+| Plombery pipeline | 3 | PASS 6/6 |
+
+Each project checks incoming and outgoing calls and a nonexistent identifier.
+The sample and GraphTrace also require clarification for a bare colliding
+name. Positive cases check the selected node, directed edge, source path,
+range bounded by the symbol and the target citation. A long implementation
+can return a prefix. The expected edge is checked against the stored graph.
+This measures static answer consistency only. A repeat does not establish
+a cache hit. Live generation and hybrid comparison on these archives are
+NOT_RUN. No archive was sent to a provider.
+
+After a successful mapping review in this tab, open Ask again. Old answers
+remain visible with an earlier mapping notice. New questions and retries
+exclude retired context. A rejected save keeps the prior context. Revision
+imports have separate project IDs. Changes made by another client or with
+blocked browser storage are outside this session check.
+
+### H and I acceptance
+
+The active project name and Git commit prefix or snapshot ID identify the
+conversation. Ask uses the existing single-response endpoint. Stop waiting
+aborts the browser request. An already dispatched provider request may finish.
+The transcript displays verified replies after receipt. No provisional tokens
+or simulated backend stages are displayed.
+
+| Check | Automated result | Scope |
+| --- | --- | --- |
+| H1 | PASS | Six theme layouts, light reading mode, transcript scrolling and viewport bounds. A synthetic Markdown case exercised code copying, lists, a table and inert HTML and unsafe links. |
+| H2 | PASS | Search, reload, edit branch, deletion, mobile history and keyboard focus. Draft-only history and malformed saved records have unit checks. |
+| H3–H4 | PASS | Stop and retry, regeneration, branch preservation, copied replies and code, editable suggestions, timeout and connection loss. Network faults and formatting were injected in Chrome. |
+| H5 | Local review | Feedback stays with the turn and includes a category and snapshot when available. Review correction notes in History before adopting redacted regression cases. Feedback cannot change stored links. No human failure-frequency assessment has been recorded. |
+| I1 | PASS | Keyboard symbol choice, path qualification and a simulated missing selection before submission. The API resolves explicit references against the current project. |
+| I2 | PASS | Numbered login citation, focused excerpt, Escape return, editor opening and draft recovery. Upload handler link checked against its retained line. |
+| I3 | PASS | The ZIP workflow opened the handler, verified a directed link in the visible graph and selected the analysis function. Browser Back restored the transcript. The trail lives in browser navigation state. A step absent from the current preview is labeled as a saved citation. |
+| I4 | Implemented | Inspect the retained results and excerpts, mapping state, truncation and available usage. Save displayed evidence captures the displayed snapshot. Auto, Simple and Technical affect the wording of the submitted request. |
+
+**Retention.** Per-project chat history, citations, drafts, feedback and
+reading position use sessionStorage in the browser tab. Reloading restores
+them. Closing the session, clearing site data or deleting a project in this
+tab removes the corresponding history. Delete a single chat through History.
+Editing starts a separate branch and keeps the original. Downloaded exports
+remain under the user's control. Storage failures surface an alert.
+
+**Manual exit check.** Review touch and keyboard interaction, contrast and
+long code in light and dark modes. Visit every benchmark citation after
+switching projects. Check revision, file and lines against the selected
+snapshot. Confirm the clipboard and downloaded files and review any recurring
+corrections using sanitized examples. Record a human decision separately.
+
+### H and I desktop visual follow-up
+
+Use an existing answer at desktop width. The project, snapshot and connection
+appear in the header. History and New conversation have icon controls.
+The response row groups copy, positive and corrective feedback, regeneration,
+save and evidence. Suggested questions follow the row. Hover the user message
+or Tab to edit. On a long workflow answer, check the question and the first
+route and execution caveat. The local ZIP trace fits the implementation path
+above the composer at 1663 x 928. Expand the cited calls below it to inspect
+the complete supporting sequences and their numbered sources.
+
+Chrome measured a shared answer and composer width of 864 CSS pixels at
+1663 x 928 and 1917 x 962, and 768 at 1440 x 900. The column centers in the
+project workspace. Human comparison with the supplied reference is pending.

@@ -6,6 +6,7 @@
 import { isDemoMode } from './dataMode.ts';
 import { clearRetainedSource } from './sourceStore.ts';
 import { discardAllDrafts } from './draftStore.ts';
+import { restoreChats } from './conversation.ts';
 import type { StoredImpact, DraftImpactReport } from './impactEngine.ts';
 export { isDemoMode } from './dataMode.ts';
 
@@ -400,16 +401,30 @@ export const api = {
     fetchJson<GitFileSource>(`/projects/${encodeURIComponent(projectId)}/file?${new URLSearchParams({ path })}`, { signal }),
   searchEntities: (projectId: string, search: string, signal?: AbortSignal) =>
     req<{ entities: GraphNode[]; total: number; has_more: boolean }>(
-      `/projects/${projectId}/entities?${new URLSearchParams({ search })}`, { signal }),
+      `/projects/${projectId}/entities?${new URLSearchParams({ search })}`, { method: 'GET', signal }),
   restoreProject: (backup: unknown) => req<ProjectSummary>('/projects/restore', {
     method: 'POST', body: JSON.stringify(backup),
   }),
   mappingReviews: (projectId: string) =>
     req<{ version: number; reviews: { version: number; requirement_id: string; note: string; decision: string }[] }>(
       `/projects/${projectId}/mapping-reviews`),
-  saveMappingReview: (projectId: string, review: {
+  saveMappingReview: async (projectId: string, review: {
     version: number; requirement_id: string; implementation_id: string; decision: 'map' | 'remove'; note: string;
-  }) => req(`/projects/${projectId}/mapping-reviews`, { method: 'POST', body: JSON.stringify(review) }),
+  }) => {
+    const result = await req(`/projects/${projectId}/mapping-reviews`, { method: 'POST', body: JSON.stringify(review) });
+    try {
+      const key = 'graphtrace.ask.v1:' + projectId;
+      const saved = sessionStorage.getItem(key);
+      if (saved) {
+        const chats = restoreChats(saved);
+        for (const chat of chats) for (const turn of chat.turns) turn.stale = true;
+        sessionStorage.setItem(key, JSON.stringify(chats));
+      }
+    } catch {
+      // A blocked session store must not turn a committed mapping into a failed save.
+    }
+    return result;
+  },
   startAnalysis: async (form: FormData, key: string, source: 'zip' | 'git' | 'github' = 'zip') => {
     if (isDemoMode) throw new ApiError(501, 'The demo cannot analyze uploads.');
     const res = await fetch(`${BASE}/analysis-jobs${source === 'zip' ? '' : '/' + source}`, {

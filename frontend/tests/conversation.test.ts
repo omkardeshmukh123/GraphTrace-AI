@@ -44,6 +44,10 @@ test('compare three recent technologies only within a continuous topic', () => {
     inventory:'technologies', inventory_total:1, highlights:[{name}]}}}) as unknown as typeof first
   const turns = [first,technology('Neo4j'),technology('React')]
   assert.equal(contextualQuestion('compare all three', turns),'Compare project evidence for FastAPI, Neo4j, React')
+  assert.equal(contextualQuestion('compare both', turns),'Compare project evidence for Neo4j, React')
+  assert.equal(contextualQuestion('compare the two', [first]),'compare the two')
+  assert.equal(contextualQuestion('compare both', [first,first]),'compare both')
+  assert.equal(contextualQuestion('compare both', [...turns,{reply:{evidence:{status:'no_entity'}}} as unknown as typeof first]),'compare both')
   assert.equal(contextualQuestion('compare all three', [first, {reply:{evidence:{status:'ambiguous'}}} as unknown as typeof first, ...turns.slice(1)]),'compare all three')
   assert.equal(contextualQuestion('compare all three', [first,first,technology('React')]),'compare all three')
 })
@@ -57,4 +61,47 @@ test('former and latter resolve two distinct qualified subjects within a topic',
   assert.equal(contextualQuestion('who calls the former?', [pair[0],first,pair[1]]),'who calls the former?')
   assert.equal(contextualQuestion('who calls the former?', [pair[0],pair[0]]),'who calls the former?')
   assert.equal(contextualQuestion('compare all three',[]),'compare all three')
+})
+test('technology follow-ups use the cited comparison order only', () => {
+  const pair = {question:'Compare Neo4j vs Go', reply:{
+    evidence:{status:'resolved', scope:'project', inventory:'technologies', inventory_total:2,
+      highlight_title:'Technology comparison', highlights:[{name:'Neo4j',id:'db'},{name:'Go',id:'lang'}]},
+    answer:{status:'generated',claims:[{citations:['db']},{citations:['lang']}]}
+  }}
+  const turn = pair as unknown as typeof first
+  const restored = restoreChats(JSON.stringify([{...pair,id:1},{...first,id:2,question:'How is the latter used?',
+    resolvedQuestion:'How is Go used?',reply:{evidence:{status:'resolved',scope:'project',inventory:'technologies',
+      inventory_total:1,highlights:[{id:'lang',name:'Go'}]}}}]))[0].turns
+  assert.equal(contextualQuestion('What about the former?', restored), 'How is Neo4j used in this project?')
+  assert.equal(contextualQuestion('What about the former?', [...restored,first]), 'What about the former?')
+  assert.equal(contextualQuestion('How is the latter used?', [turn]), 'How is Go used?')
+  assert.equal(contextualQuestion('What about the former?', [turn]), 'How is Neo4j used in this project?')
+  assert.equal(contextualQuestion('How is the latter used?', [turn,first]), 'How is the latter used?')
+  pair.reply.evidence.inventory_total = 3
+  assert.equal(contextualQuestion('What about the former?', [turn]), 'What about the former?')
+  pair.reply.evidence.inventory_total = 2
+  pair.reply.answer.claims.reverse()
+  assert.equal(contextualQuestion('How is the latter used?', [turn]), 'How is the latter used?')
+  pair.reply.evidence.highlights.reverse()
+  assert.equal(contextualQuestion('How is the latter used?', [turn]), 'How is Neo4j used?')
+  pair.reply.answer.claims.pop()
+  assert.equal(contextualQuestion('How is the latter used?', [turn]), 'How is the latter used?')
+})
+test('old mapping answers remain readable but never supply conversation focus', () => {
+  const retired = {...first, stale:true}
+  assert.equal(contextualQuestion('Tell me more', [retired]), 'Tell me more')
+  assert.equal(contextualQuestion('Tell me more', [retired,first]), 'Explain FastAPI in more detail with an example')
+})
+test('restore each draft and reading position without accepting malformed storage', () => {
+  const chats = restoreChats(JSON.stringify([{turns:[], draft:'unfinished', scroll:154},
+    {turns:[{id:1,question:'Why?'}], draft:{}, scroll:-1}]))
+  assert.equal(chats[0].draft,'unfinished')
+  assert.equal(chats[0].scroll,154)
+  assert.equal(chats[1].draft,undefined)
+  assert.equal(chats[1].scroll,undefined)
+})
+test('keep unsent drafts in history without creating empty conversations', () => {
+  const restored = restoreChats(JSON.stringify([{turns:[]}, {turns:[],draft:'work in progress'}, {turns:[], draft:' '}]))
+  assert.equal(restored.length,2)
+  assert.equal(restored[1].draft,'work in progress')
 })

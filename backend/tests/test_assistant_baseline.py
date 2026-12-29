@@ -153,3 +153,16 @@ def test_provenance_counts_only_edges_with_local_endpoints_and_preserves_review_
     assert report["provenance"] == {"manual":1,"inferred":1,"candidate":1}
     assert report["dangling_edges"] == 1
     assert report["duplicate_edges"] == 0
+
+
+def test_repository_matrix_rejects_wrong_direction_and_uncited_sources():
+    from scripts.assistant_matrix import valid_call
+    row = {"id":"b", "path":"store.py", "line_start":4, "line_end":6,
+           "graph_path":[{"id":"a","name":"save"},{"id":"b","name":"write"}], "edge_types":["CALLS"]}
+    reply = {"evidence":{"entity":{"id":"a"}, "highlights":[row]},
+             "answer":{"status":"generated","claims":[{"citations":["b"], "text":"Static call: save → write."}]}}
+    assert valid_call(reply, "a", "b", ("a","CALLS","b"), ("store.py",4,6))
+    assert not valid_call(reply, "a", "b", ("b","CALLS","a"), ("store.py",4,6))
+    assert not valid_call(reply, "a", "b", ("a","CALLS","b"), ("store.py",5,6))
+    reply["answer"]["claims"][0]["citations"] = ["a"]
+    assert not valid_call(reply, "a", "b", ("a","CALLS","b"), ("store.py",4,6))

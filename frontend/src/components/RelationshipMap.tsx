@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { api } from '../api';
 import type { GraphNode, GraphView, SourceExcerpt } from '../api';
-import { connections } from '../relationships';
+import { connections, evidenceTrail } from '../relationships';
+import { Link, useLocation } from 'react-router-dom';
 import type { Connection } from '../relationships';
 import { nodeColor } from '../nodeColors';
 import NodeCard from './NodeCard';
@@ -92,6 +93,8 @@ export default function RelationshipMap({ project, data, node, onSelect, overvie
   const [filter, setFilter] = useState('');
   const [inspect, setInspect] = useState(false);
   const rows = connections(data.nodes, data.relationships, node.id);
+  const { state, pathname } = useLocation();
+  const trail = evidenceTrail(state, project, node.id, data.relationships);
   const types = [...new Set(rows.map(r => r.edge.type))].sort();
   const visible = rows.filter(r => !filter || r.edge.type === filter);
   const parent = node.properties.parent_class;
@@ -107,6 +110,16 @@ export default function RelationshipMap({ project, data, node, onSelect, overvie
       <button className="btn btn-secondary btn-sm" onClick={canvas}>Open canvas</button>
     </header>
     <div className="map-scroll">
+      {trail && <nav className="map-evidence-trail" aria-label="Cited graph path">
+        <strong>Assistant path</strong>
+        {trail.map((step, index) => <span key={index}>
+          {index > 0 && <small title={step.verified ? 'Confirmed in this graph view' : 'Only in the saved answer'}>
+            → {step.relation} ({step.verified ? 'verified here' : 'saved citation'}) →
+          </small>}
+          <Link state={state} replace to={{ pathname, search:'?' + new URLSearchParams({nodeId:step.id}) }}
+            aria-current={step.id === node.id ? 'step' : undefined}>{step.name}</Link>
+        </span>)}
+      </nav>}
       <div className="map-board" key={filter}>
         <Branch rows={visible.filter(r => r.side === 'incoming')} side="incoming" onSelect={onSelect} />
         <section className="map-center" style={{ '--accent': nodeColor(node.type) } as CSSProperties}>

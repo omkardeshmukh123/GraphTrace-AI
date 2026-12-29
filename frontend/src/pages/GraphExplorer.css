@@ -1420,3 +1420,11 @@ body.graph-focus-mode .graph-observatory {
     z-index: 60;
   }
 }
+.map-evidence-trail {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  padding: .85rem 0; border-bottom: 1px solid var(--border-subtle);
+  font-size: .875rem; overflow-wrap: anywhere; color: var(--text-primary);
+}
+.map-evidence-trail small { color: var(--text-secondary); margin-right: .5rem; }
+.map-evidence-trail a { display: inline-block; padding: .45rem; text-decoration: underline; }
+.map-evidence-trail a[aria-current] { color: var(--text-primary); background: var(--primary-dim); border-radius: .45rem; }

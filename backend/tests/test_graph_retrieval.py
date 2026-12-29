@@ -369,6 +369,18 @@ def test_generated_claim_requires_supported_directed_calls():
     assert _supported_calls(Claim(text="login calls verify_password.", citations=["one"]), rows)
     assert not _supported_calls(Claim(text="verify_password calls login.", citations=["one"]), rows)
     assert not _supported_calls(Claim(text="login calls delete_all.", citations=["one"]), rows)
+    for verb in ("calls", "invokes", "directly calls"):
+        assert _supported_calls(Claim(text=f"`login()` {verb} **verify_password**.", citations=["one"]), rows)
+        assert not _supported_calls(Claim(text=f"`verify_password()` {verb} **login**.", citations=["one"]), rows)
+    assert _supported_calls(Claim(text="verify_password is called by login.", citations=["one"]), rows)
+    assert not _supported_calls(Claim(text="login is called by verify_password.", citations=["one"]), rows)
+    assert not _supported_calls(Claim(text="login calls verify_password which calls delete_all.", citations=["one"]), rows)
+    assert not _supported_calls(Claim(text="login calls verify_password and calls delete_all.", citations=["one"]), rows)
+    rows["two"] = [{"graph_path":[{"name":"verify_password"},{"name":"decode"}],"edge_types":["CALLS"]}]
+    chain = "login calls verify_password, which invokes decode."
+    assert not _supported_calls(Claim(text=chain, citations=["one"]), rows)
+    assert _supported_calls(Claim(text=chain, citations=["one","two"]), rows)
+    assert not _supported_calls(Claim(text="login calls verify_password. Then calls verify_password.", citations=["one"]), rows)
 
 
 def test_generation_limit_blocks_oversize_before_provider():

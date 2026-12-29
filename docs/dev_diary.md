@@ -1661,3 +1661,136 @@ The focused command above with backend/tests/test_workflow_portability.py
 included passed 102 tests with one dependency warning. git diff --check
 passed. The final upload changes have focused coverage only. Human review
 is deferred to the consolidated A–K check.
+
+### Ask AI comparison recovery
+
+Explicit pairs and triples retain their names through retrieval. Missing,
+duplicate and oversized lists and unresolved follow-ups skip planner rewrites.
+Chrome passed the missing-name, editable lookup and corrected pair workflow
+via `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`.
+The final three backend cases failed before the guard and passed afterward.
+`backend/venv/Scripts/python.exe -m pytest backend/tests/test_retrieval_evaluation.py backend/tests/test_graph_retrieval.py backend/tests/test_workflow_portability.py backend/tests/test_change_impact.py backend/tests/test_assistant_baseline.py -q --tb=short`
+passed 110 tests with one dependency warning. Frontend tests passed 41/41,
+lint and build passed with a bundle size warning. Human review pending.
+
+### Cited technology follow-ups
+
+The first conversation test left "the latter" unresolved. Both references
+now use the immediately preceding pair when the two citations agree with
+the displayed order. Reversed pairs, reordered citations, incomplete
+answers and topic switches have regression checks. Chrome exposed a
+second issue with offline replies. A focused test reproduced four generic
+overview claims for a single usage question. A keyless OpenAI fallback alone
+missed the browser harness using an unavailable local provider. Direct
+"How is X used?" questions now use static citations before provider selection
+and state when the selected excerpts lack a matching implementation.
+
+The same five pytest files passed 110 tests with one dependency warning.
+`npm.cmd --prefix frontend test` passed 42/42. `npm.cmd --prefix frontend run lint`
+and `npm.cmd --prefix frontend run build` passed with a bundle size warning
+during build.
+
+The Chrome self-check command above passed against the temporary backend
+after the fix. It verified the Neo4j context line and answer after the
+corrected FastAPI and Neo4j comparison. Human review remains pending.
+
+### E and F · Conversation continuity and call direction
+
+The new frontend test initially treated "former" as a technology. Chrome
+now follows the latter and then the former back to FastAPI using the
+original comparison. The restored conversation test checks topic changes.
+The directed call test initially accepted a reversed Markdown statement.
+It now checks active and passive wording and requires both cited hops
+for a relative clause. These checks cover explicit English patterns only.
+
+The five pytest files above passed 110 tests with a dependency warning.
+Frontend test passed 42/42, lint passed and the build passed with a chunk
+warning. The Chrome self-check above passed. The first baseline output
+pipe stopped early. A full rerun of
+`backend/venv/Scripts/python.exe -m scripts.assistant_baseline --redacted`
+through ConvertFrom-Json recorded 9/9 retrieval cases, eight with claims,
+zero provider calls. Human review pending.
+
+### Ask AI · Direct call accuracy, mapping reviews and repository replay
+
+The new matrix initially exposed ambiguous login and analyze subjects and a
+missing identifier resolved through keyword fallback. Kept both ambiguity
+checks and used qualified names for the directed checks. The two negative
+API regressions failed before exact lookup. The first matrix unit fixture
+lacked graph names. Adding both names let the test exercise reversed paths,
+incorrect locations and missing citations. The source check allows a bounded
+prefix within the stored symbol range.
+
+- `backend/venv/Scripts/python.exe -m scripts.assistant_matrix` passed all
+  22 static requests against three local snapshots with provider access blocked.
+- `backend/venv/Scripts/python.exe -m pytest backend/tests -q --tb=short`
+  passed 317 tests, skipped 30. The disposable harness
+  `./scripts/run_disposable_neo4j_tests.ps1 -Neo4jDirectory $neoTest.FullName -JavaDirectory (Join-Path $bundle.FullName 'jdk-21.0.13.1+2-jre')`
+  passed 347 with one dependency warning. The test directory was a fresh
+  temporary copy of the local Neo4j 5.26 bin, lib, conf and plugins only.
+- `npm.cmd --prefix frontend test` passed 44/44. The first new test had
+  observed missing invalidation after a successful review. Frontend lint
+  and build passed with the existing bundle warning.
+- Browser checks first hit hidden speaker text and then changed the sample's
+  expected mapping. The revised check inspects the outgoing question and
+  confirms the original mapping. The browser session keeps earlier messages
+  visible but excludes them from resolved follow-ups after saving a review.
+  The final `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`
+  passed the mapping round trip, all ten routes and final requirement exclusions.
+  Human acceptance pending.
+
+## Session 41 - Ask AI desktop redesign and interactive evidence
+
+### H and I acceptance
+
+The project header and draft restoration initially failed in Chrome and
+the conversation tests respectively. Drafts, transcript position and
+feedback now use the existing project-specific session history. The composer
+has starters, mentions and explanation styles. Answers use a restricted
+Markdown renderer. The citation dialog focuses the selected retained range.
+The relationship view compares cited steps to visible directed relationships.
+The direction test failed before adding the trail helper. Reversed links,
+cross-project state and malformed hops have negative checks.
+
+- `npm.cmd --prefix frontend test` passed 47/47.
+- `npm.cmd --prefix frontend run lint` passed. `npm.cmd --prefix frontend run build`
+  passed with a large chunk warning. `git diff --check` passed.
+- `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`
+  passed in Chrome with temporary backend storage. Early runs exposed a nested
+  summary selector and incorrect keyboard test order. The rerun covered
+  citation focus, source and editor navigation, graph step selection and Back,
+  the reading palette, history and edit branches, clipboard, reference
+  revalidation, injected network failure, cancellation and retry. The markup
+  test used a synthetic claim. No hosted generation or streaming was exercised.
+  See the [H and I acceptance notes](AI_INTELLIGENCE_ENHANCEMENT.md#h-and-i-acceptance)
+  for review limits. Human review pending.
+
+### Desktop assistant visual review
+
+The comparison used the live sample and the ZIP route flow. The initial
+desktop check found six different vertical positions for the
+answer controls. The updated acceptance check requires
+six aligned actions in a single row. The composer and transcript share the
+same column. The project header retains the snapshot and connection state.
+Long answers open at the latest question when following new responses.
+The existing reading position takes precedence on browser return.
+
+- npm.cmd --prefix frontend test passed 47 tests. npm.cmd --prefix frontend run
+  lint passed. npm.cmd --prefix frontend run build passed with the existing
+  chunk-size warning.
+- Chrome on the disposable local sample measured the same composer and
+  answer left edge at 1917 x 962, 1663 x 928 and 1440 x 900. The composer
+  was approximately 108 CSS pixels tall. The center offset was zero across
+  the three widths. Smoke checks used the existing --self-check command above.
+  Set GRAPHTRACE_DESKTOP_PREVIEW to a private directory to capture local
+  PNGs during that test. The second image includes GraphTrace workflow
+  metadata. Desktop review is the priority. Human design approval is pending.
+
+The initial local ZIP workflow preview showed every call before the diagram.
+The desktop follow-up keeps the route and execution caveat visible and moves
+repeated static call chains into an expandable list. The first browser check
+matched both the primary and expanded answer containers. Scoping the assertion
+to the AI answer region fixed the selector. The final Chrome self-check passed
+with the entire implementation path above the composer at 1663 x 928,
+expandable cited calls, selected graph steps and browser return. This is a
+presentation change. The evidence and answer generation contract is intact.

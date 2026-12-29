@@ -119,7 +119,8 @@ def ask_project(project_id: Identifier, body: ProjectQuestion, request: Request)
 def _ask_snapshot(project_id, body, request):
     from backend.app.graph.answers import answer_question, plan_search
     from backend.app.graph.retrieval import (FILE_FOCUS, FILE_TOUR, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS,
-                                             bound_evidence, enrich_workflow, planned_evidence, retrieve_evidence)
+                                             bound_evidence, enrich_workflow, planned_evidence, retrieve_evidence,
+                                             direct_call_subject, technology_comparison)
     settings = request.app.state.settings
     index = request.app.state.semantic_documents
 
@@ -136,7 +137,8 @@ def _ask_snapshot(project_id, body, request):
         evidence = retrieve_evidence(graph, body.question, rank=rank)
     usage = {}
     explicit = any(pattern.search(body.question) for pattern in (FILE_FOCUS, FILE_TOUR, REQUIREMENT_REFERENCE, ROUTE_FOCUS, SYMBOL_FOCUS))
-    if evidence["status"] == "no_entity" and not explicit:
+    if (evidence["status"] == "no_entity" and not explicit and not technology_comparison(body.question)
+            and not direct_call_subject(body.question)):
         plan, usage = plan_search(settings, runtime, body.question)
         if plan:
             with index.project_lock(project_id):

@@ -309,11 +309,26 @@ def test_project_architecture_uses_source_over_labels(tmp_path):
     assert [row["name"].lower() for row in comparison["highlights"]] == ["neo4j", "go", "redis"]
     assert comparison["implementations"][0]["path"] == "backend/store.py"
     from backend.app.graph.answers import answer_question
+    for subject, expected in (("Neo4j", "backend/store.py"), ("Go", "no matching implementation")):
+        prompt = f"How is {subject} used?"
+        evidence = retrieve_evidence(graph, prompt)
+        result = answer_question(None, None, prompt, evidence)
+        assert result["status"] == "generated"
+        assert len(result["claims"]) == 1
+        assert expected in result["claims"][0]["text"]
+        assert result["claims"][0]["citations"][0] == evidence["highlights"][0]["id"]
     answer = answer_question(None, None, "Compare project evidence for Neo4j, Go, Redis", comparison)
     assert len(answer["claims"]) == 3
     assert "backend/store.py" in answer["claims"][0]["text"]
     assert "no matching implementation" in answer["claims"][1]["text"]
     assert "backend/store.py" not in answer["claims"][1]["text"]
+    for prompt in ("Compare Go and Neo4j", "Compare Go vs. Neo4j?", "please compare Go, Neo4j"):
+        pair = retrieve_evidence(graph, prompt)
+        assert [node["name"].casefold() for node in pair["highlights"]] == ["go", "neo4j"]
+        claims = answer_question(None, None, prompt, pair)["claims"]
+        assert len(claims) == 2
+        assert [row["citations"][0] for row in claims] == [item["id"] for item in pair["highlights"]]
+    assert retrieve_evidence(graph, "Compare Go, Go, Neo4j")["status"] == "no_entity"
     architecture = retrieve_evidence(graph, "Explain the architecture of this project")
     assert architecture["scope"] == "project"
     assert architecture["documents"][0]["path"] == "architecture.md"
@@ -541,6 +556,16 @@ def test_dependency_order_uses_source_names_before_random_ids():
         assert [row["name"] for row in result["highlights"]] == ["process","validate"]
 
 
+def test_missing_comparison_subject_does_not_trigger_rewrite(project, monkeypatch):
+    client, project_id = project
+    def reject(*args, **kwargs):
+        pytest.fail("An explicit comparison must preserve all three requested technologies")
+    monkeypatch.setattr("backend.app.graph.answers.plan_search", reject)
+    result = client.post(f"/projects/{project_id}/ask", json={
+        "question": "Compare FastAPI, Redis, and MissingFramework?"}).json()
+    assert result["evidence"]["status"] == "no_entity"
+
+
 def test_offline_summary_answers_without_hosted_key(project):
     client, project_id = project
     from backend.app.graph.retrieval import retrieve_evidence
@@ -552,3 +577,32 @@ def test_offline_summary_answers_without_hosted_key(project):
     assert response["status"] == "generated"
     assert response["model"] == "Static graph"
     assert all(item["citations"] for item in response["claims"])
+
+
+@pytest.mark.parametrize("question", [
+    "Compare FastAPI and UnknownSDK", "Compare FastAPI vs UnknownSDK",
+    "Please compare Redis, redis and FastAPI", "Compare FastAPI vs Redis vs Unlisted",
+    "Compare FastAPI, Go, Redis and Neo4j", "Compare both", "Compare all three",
+])
+def test_explicit_comparison_never_rewrites_missing_names(project, monkeypatch, question):
+    client, project_id = project
+    attempts = []
+    def reject(*args, **kwargs):
+        attempts.append(1)
+        return None, {}
+    monkeypatch.setattr("backend.app.graph.answers.plan_search", reject)
+    reply = client.post(f"/projects/{project_id}/ask", json={"question":question}).json()
+    assert not attempts
+    assert reply["evidence"]["status"] == "no_entity"
+    assert reply["answer"]["status"] == "insufficient_evidence"
+
+
+@pytest.mark.parametrize("question", ["Who calls graphtrace_missing_symbol_9f82?",
+                                     "Which functions does unknown_worker_32 call?"])
+def test_missing_call_subject_never_selects_a_similar_name(project, question, monkeypatch):
+    client, project_id = project
+    attempts = []
+    monkeypatch.setattr("backend.app.graph.answers.plan_search", lambda *args: attempts.append(question) or (None, {}))
+    reply = client.post(f"/projects/{project_id}/ask", json={"question": question}).json()
+    assert reply["evidence"]["status"] == "no_entity"
+    assert not attempts

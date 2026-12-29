@@ -25,3 +25,18 @@ export function connections(nodes: GraphNode[], edges: GraphEdge[], focus: strin
   }
   return rows;
 }
+type Trail = {project: string; nodes: {id: string; name: string}[]; types: string[]};
+
+export function evidenceTrail(state: unknown, project: string, focus: string, edges: GraphEdge[]) {
+  const trail = state as Partial<Trail> | null;
+  if (trail?.project !== project || !Array.isArray(trail.nodes) || !Array.isArray(trail.types)) return null;
+  const {nodes, types} = trail;
+  if (nodes.length < 2 || nodes.length > 32 || types.length !== nodes.length - 1 ||
+      !nodes.every(node => typeof node?.id === 'string' && typeof node.name === 'string') ||
+      !types.every(type => typeof type === 'string') || !nodes.some(node => node.id === focus)) return null;
+  return nodes.map((node, i) => ({
+    ...node, relation: types[i - 1],
+    verified: i > 0 && edges.some(edge => edge.source === nodes[i - 1].id &&
+      edge.target === node.id && edge.type === types[i - 1]),
+  }));
+}

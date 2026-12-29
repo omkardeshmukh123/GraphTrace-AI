@@ -74,3 +74,27 @@ test('an aborted read does not cancel another consumer', async (context) => {
   assert.deepEqual((await remaining).sections, []);
   assert.equal(fetch.mock.callCount(), 1);
 });
+test('only a successful mapping review retires the affected conversation context', async context => {
+  const key = 'graphtrace.ask.v1:demo1';
+  const saved = JSON.stringify([{turns:[{id:1,question:'Why?',reply:{answer:{}}}]}]);
+  const store = new Map([[key,saved],['graphtrace.ask.v1:demo2',saved]]);
+  const original = Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+    getItem: (id:string) => store.get(id), setItem: (id:string,value:string) => store.set(id,value)
+  }});
+  context.after(() => {
+    if (original) Object.defineProperty(globalThis,'sessionStorage',original);
+    else Reflect.deleteProperty(globalThis,'sessionStorage');
+  });
+  let status = 409;
+  context.mock.method(globalThis,'fetch',async () => Response.json({}, {status}));
+  const review = {version:0, requirement_id:'r', implementation_id:'f', decision:'map' as const, note:''};
+  await assert.rejects(api.saveMappingReview('demo1',review));
+  assert.equal(store.get(key),saved);
+  status = 200;
+  await api.saveMappingReview('demo1',review);
+  const turn = JSON.parse(store.get(key)!)[0].turns[0];
+  assert.equal(turn.stale,true);
+  assert.equal(turn.question,'Why?');
+  assert.equal(store.get('graphtrace.ask.v1:demo2'),saved);
+});

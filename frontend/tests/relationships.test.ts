@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { connections, incident } from '../src/relationships.ts';
+import { connections, incident, evidenceTrail } from '../src/relationships.ts';
 
 const nodes = ['auth', 'ui', 'req', 'doc'].map(id => ({
   id, name: ['auth', 'ui'].includes(id) ? 'login' : id, type: 'FUNCTION', properties: {},
@@ -31,3 +31,11 @@ test('self edges appear once, parallel facts survive, and missing entities are n
     { ...loop, target: 'missing' }], 'auth');
   assert.deepEqual(rows.map(r => r.edge.type), ['CALLS', 'DOCUMENTED_BY', 'USES']);
 });
+test('graph navigation preserves cited order, rejects another snapshot and verifies edge direction', () => {
+  const trail = {project:'p', nodes:[{id:'req', name:'Req'}, {id:'auth',name:'Login'}], types:['IMPLEMENTED_BY']};
+  assert.equal(evidenceTrail(trail, 'q', 'auth', edges), null);
+  assert.equal(evidenceTrail(trail, 'p', 'unrelated', edges), null);
+  assert.equal(evidenceTrail({...trail,types:[]}, 'p', 'auth', edges), null);
+  assert.equal(evidenceTrail(trail, 'p', 'auth', edges)?.[1].verified, true);
+  assert.equal(evidenceTrail({...trail,nodes:[...trail.nodes].reverse()}, 'p', 'auth', edges)?.[1].verified, false);
+})

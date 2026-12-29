@@ -49,7 +49,7 @@ try {
   for (const [suffix, expected] of [
     ['', summary.name], ['/architecture', 'Architecture'], ['/graph', 'Knowledge graph'],
     ['/traceability', 'REQ-001'], ['/dependencies', 'Dependencies'], ['/tests', 'test_auth_service_successful_login'],
-    ['/documentation', 'Documentation'], ['/ask', 'AI assistant'], ['/editor', 'Analyze Impact'],
+    ['/documentation', 'Documentation'], ['/ask', 'GraphTrace Assistant'], ['/editor', 'Analyze Impact'],
     ['/change-impact', 'Change Impact'],
   ]) {
     await go(projectPath + suffix);
@@ -160,7 +160,12 @@ try {
   await mentionInput.press('Enter');
   assert.match(await mentionInput.inputValue(), /@.*verify_password/);
   assert.equal(await page.locator('.ask-turn').count(),0);
+  await page.route('**/api/projects/*/entities?*', route => route.fulfill({
+    json:{entities:[], total:0, has_more:false},
+  }), {times:1});
   await mentionInput.press('Enter');
+  await page.getByRole('alert').filter({hasText:/no longer matches/}).waitFor({timeout:5000});
+  await page.getByRole('button',{name:'Retry',exact:true}).click();
   const callers = page.locator('.ask-turn').last().locator('.ask-evidence-group').filter({hasText:'Direct callers'});
   await callers.waitFor({state:'attached', timeout:30000});
   if (!(await callers.isVisible())) await page.locator('.ask-turn').last().getByText('Sources and graph details').click();
@@ -170,6 +175,65 @@ try {
   const callAnswer = page.locator('.ask-turn').last().locator('.ask-answer');
   assert.match(await callAnswer.innerText(), /Static call: .*login → .*verify_password/);
   assert.equal(await callAnswer.locator('.ask-citation').count(), 1);
+  await page.getByRole('button',{name:'Show callees',exact:true}).click();
+  assert.match(await mentionInput.inputValue(), /verify_password call\?/i);
+  await mentionInput.fill('');
+  assert.equal(await page.locator('.ask-identity span').innerText(), summary.name);
+  const toolsRow = page.locator('.ask-turn').last().getByRole('group',{name:'Answer actions'});
+  const actionRow = await toolsRow.getByRole('button').evaluateAll(buttons =>
+    buttons.map(button => Math.round(button.getBoundingClientRect().top)));
+  assert.ok(actionRow.length >= 6 && Math.max(...actionRow) - Math.min(...actionRow) < 3, JSON.stringify(actionRow));
+  assert.equal(await page.locator('.ask-send').evaluate(element =>
+    getComputedStyle(element).borderRadius), '50%');
+  const palette = page.getByRole('button',{name:'Light reading mode'});
+  await palette.click();
+  assert.equal(await page.locator('.ask-workspace').evaluate(node => getComputedStyle(node).colorScheme), 'light');
+  for (const [width, height] of [[1917,962],[1663,928],[1440,900],[390,844],[844,390]]) {
+    await page.setViewportSize({width,height});
+    if (width >= 1400) {
+      const metrics = await page.evaluate(() => {
+        const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+        const answer = bounds('.ask-reply-body');
+        const composer = bounds('.ask-composer');
+        const work = bounds('.ask-workspace');
+        return {left:answer.left, width:answer.width, composerLeft:composer.left, composerWidth:composer.width,
+          centerOffset:Math.abs(composer.left + composer.width/2 - work.left - work.width/2),
+          height:composer.height, main:document.querySelector('.ask-transcript').clientHeight};
+      });
+      assert.ok(metrics.centerOffset <= 2 && Math.abs(metrics.width - metrics.composerWidth) < 3 &&
+        metrics.width >= 736 && metrics.width <= 865 && metrics.height < 132 && metrics.main > height*.62, JSON.stringify(metrics));
+      console.log('PASS desktop assistant geometry', width, JSON.stringify(metrics));
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 &&
+      document.documentElement.scrollHeight <= innerHeight + 1 &&
+      document.querySelector('.ask-transcript').clientHeight > 0 &&
+      document.querySelector('.ask-send').getBoundingClientRect().bottom <= innerHeight + 1), String(width));
+  }
+  await page.setViewportSize({width:1440,height:900});
+  await palette.click();
+  if (process.env.GRAPHTRACE_DESKTOP_PREVIEW) {
+    await page.setViewportSize({width:1663,height:928});
+    await page.locator('.ask-source-panel').first().evaluate(panel => {panel.open=false});
+    await page.screenshot({path:join(process.env.GRAPHTRACE_DESKTOP_PREVIEW,'ask-desktop.png')});
+    await page.setViewportSize({width:1440,height:900});
+  }
+  const citation = callAnswer.locator('.ask-citation').first();
+  await citation.click();
+  const citedSource = page.getByRole('dialog',{name:'Project evidence'}).locator('article:focus');
+  await citedSource.waitFor({timeout:3000});
+  assert.match(await citedSource.innerText(), /auth_service\.py:\d+/);
+  assert.match(await citedSource.locator('pre').innerText(), /def login/);
+  await page.keyboard.press('Escape');
+  assert.ok(await citation.evaluate(node => document.activeElement === node));
+  await page.locator('#evidence-question').fill('unsent follow-up');
+  await citation.click();
+  await citedSource.getByRole('link',{name:'Open in editor'}).click();
+  await page.waitForURL(/\/editor\?.*line=\d+/);
+  await page.goBack();
+  await page.locator('.ask-citation').first().waitFor();
+  assert.equal(await page.locator('#evidence-question').inputValue(), 'unsent follow-up');
+  await page.locator('#evidence-question').fill('');
+  console.log('PASS reading palette, citation focus, retained source and draft return');
   const inspect = page.locator('.ask-turn').last().getByRole('button',{name:'Explore evidence'});
   await inspect.click();
   const drawer = page.getByRole('dialog',{name:'Project evidence'});
@@ -211,7 +275,7 @@ try {
   console.log('PASS project modules, technologies and scoped architecture follow-up');
 
   const firstPanel = page.locator('.ask-source-panel').first();
-  if (!(await firstPanel.evaluate(panel => panel.open))) await firstPanel.locator('summary').click();
+  if (!(await firstPanel.evaluate(panel => panel.open))) await firstPanel.locator(':scope > summary').click();
   await firstPanel.getByText('View excerpt').first().click();
   for (const [width, height] of [[1917, 962], [1440, 900], [390, 844], [844, 390]]) {
     await page.setViewportSize({width, height});
@@ -252,6 +316,9 @@ try {
   await page.keyboard.press('Enter');
   const failure = page.locator('.ask-turn').last();
   await failure.getByText(/timed out/i).waitFor({timeout:15000});
+  await page.keyboard.press('Tab');
+  assert.ok(await page.evaluate(() => document.activeElement.closest('.ask-tools') !== null));
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
   assert.ok(await page.evaluate(() => document.activeElement.closest('.ask-turn') !== null));
   await page.keyboard.press('Tab');
@@ -271,6 +338,57 @@ try {
   await page.keyboard.press('Enter');
   await failure.locator('.ask-answer').waitFor();
   console.log('PASS six theme layouts and keyboard recovery after injected provider timeout');
+  await page.route(apiPattern, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const text = ['**Example**','', '- First', '- Second', '', '```py', 'print(1)', '```',
+      '', '|File|Line|','|---|---|','|auth.py|7|','','[Unsafe](javascript:alert(1))',
+      '<img src="https://invalid.example/no-load" onerror="alert(1)">'].join('\n');
+    await route.fulfill({response, json:{...body,answer:{...body.answer,claims:[{...body.answer.claims[0],text}]}}});
+  }, {times:1});
+  await mentionInput.fill(prompt);
+  await mentionInput.press('Enter');
+  const formatted = page.locator('.ask-turn').last().locator('.ask-answer');
+  await formatted.locator('pre').waitFor({timeout:15000});
+  assert.equal(await formatted.locator('li').count(),2);
+  assert.equal(await formatted.locator('td').count(),2);
+  assert.equal(await formatted.locator('img,a').count(),0);
+  assert.equal(await formatted.locator('strong').innerText(),'Example');
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(base).origin});
+  await formatted.getByRole('button',{name:'Copy code'}).click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()),'print(1)');
+  console.log('PASS injected Markdown fixture, clipboard and inert unsafe content');
+  await page.route(apiPattern, route => route.abort('failed'), {times:1});
+  await mentionInput.fill(prompt);
+  await mentionInput.press('Enter');
+  const broken = page.locator('.ask-turn').last();
+  await broken.getByRole('alert').waitFor({timeout:6000});
+  await broken.getByRole('button',{name:'Retry',exact:true}).click();
+  await broken.locator('.ask-answer').waitFor();
+  console.log('PASS network failure and retry against the current snapshot');
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const pending = page.waitForRequest(request => request.method() === 'POST' &&
+    new URL(request.url()).pathname.endsWith(projectPath + '/ask'));
+  await page.route(apiPattern, async route => {
+    await held;
+    await route.abort('aborted').catch(() => {});
+  }, {times:1});
+  await mentionInput.fill(prompt);
+  await mentionInput.press('Enter');
+  const request = await pending;
+  try {
+    await page.getByRole('button',{name:'Stop waiting'}).click();
+    await broken.getByText(/Stopped waiting/).waitFor({timeout:5000});
+    assert.equal(await broken.locator('.ask-answer').count(), 0);
+    const retry = page.waitForRequest(next => next.url() === request.url() && next.method() === 'POST');
+    await broken.getByRole('button',{name:'Retry',exact:true}).click();
+    assert.deepEqual((await retry).postDataJSON(), request.postDataJSON());
+  } finally {
+    release();
+  }
+  await broken.locator('.ask-answer').waitFor({timeout:15000});
+  console.log('PASS stopped pending request, no provisional answer and same-question retry');
 
   const routeZip = new JSZip();
   routeZip.file('http/backend/main.py', 'from fastapi import FastAPI\nfrom .routes import users\napp = FastAPI()\napp.include_router(users, prefix="/api/v1")\n');
@@ -771,11 +889,54 @@ try {
       await neo.locator('.ask-answer').waitFor({timeout:15000});
       assert.match(await neo.locator('.ask-answer').innerText(), /FastAPI:.*Neo4j:.*React:/is);
       console.log('PASS scoped comparison of three technologies');
+      const composer = page.locator('#evidence-question');
+      await composer.fill('Compare FastAPI vs UnknownSDK');
+      await composer.press('Enter');
+      await neo.getByRole('button',{name:'Draft technology lookup'}).click({timeout:10000});
+      assert.equal(await composer.inputValue(), 'List the technologies in this project');
+      assert.equal(await neo.locator('.ask-answer').count(), 0);
+      await composer.fill('Compare FastAPI and Neo4j');
+      await composer.press('Enter');
+      await neo.locator('.ask-answer').waitFor();
+      assert.match(await neo.locator('.ask-answer').innerText(), /FastAPI:.*Neo4j:/is);
+      assert.doesNotMatch(await neo.locator('.ask-answer').innerText(), /React:/i);
+      console.log('PASS missing subject, editable lookup and corrected pair');
+      await composer.fill('How is the latter used?');
+      await composer.press('Enter');
+      await neo.getByText(/^Using context: How is Neo4j used\?$/i).waitFor({timeout:20000});
+      await neo.locator('.ask-answer').waitFor();
+      assert.match(await neo.locator('.ask-answer').innerText(), /Neo4j/i);
+      console.log('PASS cited pair follow-up resolves the latter to Neo4j');
+      await composer.fill('What about the former?');
+      await composer.press('Enter');
+      await neo.getByText(/^Using context: How is FastAPI used in this project\?$/i).waitFor({timeout:20000});
+      await neo.locator('.ask-answer').waitFor();
+      assert.match(await neo.locator('.ask-answer').innerText(), /FastAPI/i);
+      console.log('PASS second follow-up returns to FastAPI');
       await page.locator('#evidence-question').fill('4. Trace a ZIP upload from the API route to graph storage. Show me the code.');
       await page.getByRole('button', {name:'Send question'}).click();
       const trace = page.locator('.ask-turn').filter({hasText:'4. Trace a ZIP upload'});
       const preview = trace.getByRole('region', {name:'Implementation path'});
       await preview.waitFor({timeout:30000});
+      await page.waitForFunction(() => {
+        const pane = document.querySelector('.ask-transcript');
+        const last = pane.querySelector('.ask-turn:last-child');
+        const offset = last.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+        return offset >= -1 && offset < pane.clientHeight;
+      }, undefined, {timeout:4000});
+      const extraCalls = trace.locator('.ask-call-details');
+      assert.equal(await extraCalls.count(), 1);
+      assert.equal(await extraCalls.evaluate(panel => panel.open),false);
+      assert.match(await trace.getByRole('region',{name:'AI answer'}).innerText(), /cannot establish|unverified/i);
+      await page.setViewportSize({width:1663, height:928});
+      await preview.waitFor();
+      assert.ok(await preview.evaluate(card => card.getBoundingClientRect().bottom <=
+        document.querySelector('.ask-composer').getBoundingClientRect().top));
+      if (process.env.GRAPHTRACE_DESKTOP_PREVIEW) await page.screenshot({path:join(process.env.GRAPHTRACE_DESKTOP_PREVIEW,'ask-trace.png')});
+      await extraCalls.locator('summary').click();
+      assert.ok(await extraCalls.locator('.ask-citation').count() > 0);
+      await extraCalls.locator('summary').click();
+      await page.setViewportSize({width:1440,height:900});
       assert.match(await preview.innerText(), /POST \/projects\/analyze[\s\S]*analyze_project[\s\S]*publish_with_source/);
       assert.doesNotMatch(await preview.innerText(), /POST \/analysis-jobs/);
       const sourceLink = preview.getByRole('link', {name:'analyze_project', exact:true})
@@ -786,6 +947,16 @@ try {
       assert.equal(handlerURL.searchParams.get('line'), location.split(':').at(-1));
       assert.match(handlerURL.pathname, /\/editor$/);
       assert.equal(await preview.getByRole('link', {name:'Explore graph path'}).count(), 1);
+      await preview.getByRole('link', {name:'Explore graph path'}).click();
+      const trail = page.getByRole('navigation', {name:'Cited graph path'});
+      await trail.waitFor({timeout:15000});
+      assert.match(await trail.innerText(), /verified here/);
+      assert.equal(await trail.locator('[aria-current=step]').innerText(), 'analyze_project');
+      await trail.getByRole('link',{name:'analyze',exact:true}).click();
+      await trail.locator('[aria-current=step]').filter({hasText:/^analyze$/}).waitFor({timeout:15000});
+      await page.goBack();
+      await preview.waitFor({timeout:15000});
+      console.log('PASS directed cited steps, graph selection and browser return');
       const workflow = trace.getByRole('heading', {name:'Upload route and static calls', includeHidden:true});
       await workflow.waitFor({state:'attached', timeout:30000});
       if (!(await workflow.isVisible())) await trace.getByText('Sources and graph details').click();
@@ -858,7 +1029,7 @@ try {
       await page.locator('.ask-turn').first().getByRole('button',{name:'Edit question'}).click();
       await page.getByLabel('Revised question').fill('Summarize this project.');
       await page.getByRole('button',{name:'Send revision'}).click();
-      await page.locator('.ask-turn').last().getByText('Save response').waitFor();
+      await page.locator('.ask-turn').last().getByRole('button',{name:'Save response'}).waitFor();
       assert.equal(await page.locator('.ask-turn').count(), 1);
       await history.locator('summary').click();
       await history.getByRole('button',{name:'Handler review',exact:true}).click();
@@ -894,6 +1065,27 @@ try {
       assert.ok((await page.request.delete(base + 'api/projects/' + self.id)).ok());
     }
   }
+  await go(projectPath + '/ask');
+  await page.locator('#evidence-question').fill('Who calls verify_password?');
+  await page.getByRole('button', {name:'Send question'}).click();
+  await page.locator('.ask-turn').last().locator('.ask-answer').waitFor();
+  await go(projectPath + '/traceability?reqId=' + encodeURIComponent(requirement));
+  await page.getByText('Review implementation mapping', {exact:true}).click();
+  await page.getByLabel('Find code').fill('login');
+  await page.getByRole('button', {name:'Search',exact:true}).last().click();
+  await page.getByLabel('Code entity').selectOption(login.id);
+  await page.getByLabel('Review note').fill('Static authentication review in disposable sample');
+  await page.getByRole('button',{name:'Save review'}).click();
+  await page.getByText('Mapping review saved.').waitFor();
+  await go(projectPath + '/ask');
+  await page.locator('.ask-turn').last().getByText(/Earlier mapping version/).waitFor();
+  await page.locator('#evidence-question').fill('Tell me more');
+  const afterReview = page.waitForRequest(request => request.method() === 'POST' &&
+    new URL(request.url()).pathname.endsWith(projectPath + '/ask'));
+  await page.getByRole('button', {name:'Send question'}).click();
+  assert.equal((await afterReview).postDataJSON().question, 'Tell me more');
+  await page.locator('.ask-turn').last().locator('.ask-question').filter({hasText:'Tell me more'}).waitFor();
+  console.log('PASS reviewed mapping retains history and retires old conversation focus');
   const disposable = 'm4-review-delete';
   const imported = await page.request.post(base + 'api/projects/import', {data: {
     project_id: disposable, nodes: [{id: disposable, type: 'PROJECT', name: 'M4 deletion fixture'}], relationships: [],
