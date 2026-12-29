@@ -661,3 +661,80 @@ calls for deterministic cases and zero stale excerpts on a fresh snapshot.
 Quality and cost thresholds require owner agreement. The current graph audit
 checks CALLS and IMPLEMENTED_BY directions. Missing symbols cannot establish
 absence of runtime behavior. Human acceptance remains pending.
+
+### A–C · Offline replay after compound-question routing
+
+Run the local no-key benchmark with
+`backend/venv/Scripts/python.exe -m scripts.assistant_baseline --redacted`.
+The earlier run retrieved nine intended outcomes with four claim responses.
+After scoped fallback and framework decision routing, all nine retrieval
+checks passed again. Eight responses contained claims. The unqualified upload
+question returned a clarification. No provider calls occurred. Claim count
+does not score explanation quality. Single observations ranged from 151.64
+to 558.18 ms with a median of 228.75 ms. Replay output differentiates total
+time and nested stage times. Time differences across individual runs have no
+acceptance threshold yet.
+
+The file audit found 947 complete matches and 266 retained prefixes confirmed
+against SHA-256 of the archived bytes. It found zero unavailable ranges,
+mismatches, stale sources and unknown revisions for those indexed symbols.
+Duplicate names occurred in 166 name groups. A name collision is distinct
+from a duplicate ID. A separate malformed fixture checks orphaned edges.
+The snapshot diagnostics count directions for CALLS and IMPLEMENTED_BY.
+Manual acceptance will be consolidated after Stage K per the owner decision.
+
+Ask "How does the FastAPI backend work, and why did we choose FastAPI?"
+to see the route registration and supporting implementation. A registered
+handler verifies the relation. An explicit matching decision sentence can
+supply the documentation citation. If absent, the response identifies the
+gap in the selected excerpts. For change review, both "What is the impact
+of verify_password and which tests should I run?" and the tests-first
+wording use one target with directed links and no execution claims.
+
+Chrome audited the six available dark palettes on the local sample at
+390 and 1440 pixels with a populated transcript. An injected timeout
+retained the retrieved evidence. The keyboard check moved focus into the
+last turn and back, then submitted with Enter. The application currently
+lacks a light palette. Manual contrast and readability review are pending.
+
+### C3, D3 and D4 · Compound impact checks
+
+The sample change-impact question now handles "What is the impact of
+verify_password and which tests should I run?" and the reverse order.
+The API regression blocks provider requests, checks the login caller
+and indirect test and requires an explicit execution caveat.
+
+The review label uses the final TESTED_BY relationship on the selected
+path. A manually verified test mapping indicates review of that link only.
+An inferred link retains inferred status even if its properties also carry
+a review flag. A test that mentions a route is a candidate. No execution
+result follows from a static link.
+
+Overlapping complete lines merge before the item limit when the symbol,
+source path, node sequence and edge types agree. Conflicting text and
+different graph paths stay separate. This preserves a second distinct
+citation in a two-item budget. Full independent ZIP persistence review
+and broader comparison evaluation are still open.
+
+### D2–D3 · Independent threadpool ZIP replay
+
+CatalogueCanvas at 0b66703dd1ac4d5cad1e38d9921bf3b600cd6c53 provides a complete independent ZIP-to-file
+example. It passes an imported ingestion function to a threadpool. The route
+registration, callback text and subsequent static hops have separate checks.
+The original direct storage verifier failed. Its directed-edge condition still
+applies when --callback is omitted. In callback mode the source excerpt must
+identify the reviewed symbol and the answer must disclose execution uncertainty.
+No synthetic call edge is inserted into the graph.
+
+Use the checked archive path in $archive with the following command.
+
+~~~powershell
+backend/venv/Scripts/python.exe -m scripts.verify_upload_workflow --archive $archive --sha256 012afd4726755dd0e73d36e1b2ceb059923748b91c34838867083127df0dcb01 --route "POST /api/items/upload" --handler "server/src/cataloguecanvas/routers/items.py::upload_item" --callback "server/src/cataloguecanvas/ingest.py::ingest_zip_bytes" --sink "server/src/cataloguecanvas/ingest.py::_write_other_file" --test test_upload_zip_creates_item --test test_upload_zip_dedups_on_reupload --test test_upload_rejects_non_zip --test test_upload_oversize_zip_rejected
+~~~
+
+The offline run passed all 14 checks with zero provider calls, including
+the four listed route tests, exact impacted endpoint, scoped handler,
+original line ranges and sink citation. The archive stayed in temporary
+storage. Only static analysis ran. The file write is conditional and does
+not establish a successful database transaction. An independent direct
+ZIP-to-graph persistence example remains open.

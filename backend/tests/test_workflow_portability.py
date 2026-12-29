@@ -245,3 +245,51 @@ def test_replay_resolves_only_single_archive_root():
     assert archive_paths(["repo/", "repo/api.py"])["api.py"] == "repo/api.py"
     assert "api.py" not in archive_paths(["repo/api.py", "other/api.py"])
     assert "api.py" not in archive_paths(["repo/api.py", "repo/api.py"])
+
+
+def test_threadpool_handoff_has_separate_root_and_real_static_edges(tmp_path):
+    files = {
+        "app.py": ("from fastapi import FastAPI, UploadFile\nfrom fastapi.concurrency import run_in_threadpool\n"
+                   "from storage import import_bundle\napp = FastAPI()\n@app.post('/load')\n"
+                   "async def upload(file: UploadFile):\n    if not file.filename.endswith('.zip'): return None\n"
+                   "    return await run_in_threadpool(\n        import_bundle, await file.read())\n"),
+        "storage.py": ("def import_bundle(data): return decode(data)\n"
+                       "def decode(data): return record(data)\n"
+                       "def record(data): return store.save(data)\n"),
+    }
+    settings = Settings(_env_file=None, store="local", data_dir=tmp_path, parser=PARSER,
+                        ai_provider="openai", openai_api_key="")
+    with TestClient(create_app(settings)) as client:
+        response = client.post("/projects/analyze",files=archive(files))
+        response.raise_for_status()
+        project_id = response.json()["id"]
+        result = client.post(f"/projects/{project_id}/ask",json={"question":"Trace a ZIP upload from route to storage."}).json()
+        assert result["evidence"]["entity"]["name"] == "upload"
+        rows = result["evidence"]["highlights"]
+        sink = next(row for row in rows if row["name"]=="record")
+        assert [node["name"] for node in sink["graph_path"]] == ["import_bundle","decode","record"]
+        assert sink["edge_types"] == ["CALLS","CALLS"]
+        assert any(sink["id"] in claim["citations"] for claim in result["answer"]["claims"])
+        assert any("callback" in claim["text"] and "unverified" in claim["text"] for claim in result["answer"]["claims"])
+        from scripts.verify_upload_workflow import check_workflow
+        review = client.post(f"/projects/{project_id}/ask", json={
+            "question":"If I change app.py::upload, what could break and which tests should I run?"}).json()
+        graph = client.app.state.store.get(project_id)
+        labels = dict(route="POST /load", handler="app.py::upload", sink="storage.py::record", tests=[])
+        assert not check_workflow(graph, result, review, files, **labels)["passed"]
+        assert check_workflow(graph, result, review, files, callback="storage.py::import_bundle", **labels)["passed"]
+        assert not check_workflow(graph, result, review, files, callback="storage.py::decode", **labels)["passed"]
+
+
+def test_threadpool_resolution_rejects_shadowing_and_unrelated_modules():
+    from backend.app.graph.retrieval import _imported_callback
+    from types import SimpleNamespace
+    helper = SimpleNamespace(type="FUNCTION", name="save", properties={"path":"src/vault.py"})
+    source = ["from starlette.concurrency import run_in_threadpool","from .vault import save",
+              "async def handler(file):", "    return await run_in_threadpool(save, file)"]
+    assert _imported_callback({"a":helper},"src/router.py",source,3,4)
+    for line in ("async def handler(file, save):","async def handler(file, run_in_threadpool):",
+                 "async def handler(file): save = fake"):
+        assert _imported_callback({"a":helper},"src/router.py",source[:2]+[line,source[3]],3,4) is None
+    assert _imported_callback({"a":helper},"src/router.py",source[:2]+["def save(): pass",*source[2:]],4,5) is None
+    assert _imported_callback({"a":helper},"src/router.py",[source[0],"from .unrelated import save",*source[2:]],3,4) is None

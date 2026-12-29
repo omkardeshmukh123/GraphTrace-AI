@@ -140,3 +140,16 @@ def test_truncated_source_requires_valid_end_and_snapshot_digest():
     assert result["stale"] == 1
     node.properties["source_excerpt"].update(content_sha256="new",line_end=3)
     assert audit_sources([node],{"code.py":["one","two","three"]},{"code.py":"new"})["mismatched"] == 1
+
+
+def test_provenance_counts_only_edges_with_local_endpoints_and_preserves_review_state():
+    from scripts.assistant_baseline import audit_integrity
+    from backend.app.models import Node, Relationship
+    nodes = [Node(id=key, name=key, type="FUNCTION") for key in ("a","b","c","d")]
+    edges = [Relationship(source="a",type="CALLS",target=key,properties=props)
+             for key,props in (("b",{"manually_verified":True}),("c",{"inferred":True}),
+                               ("d",{}),("foreign",{}))]
+    report = audit_integrity(nodes,edges)
+    assert report["provenance"] == {"manual":1,"inferred":1,"candidate":1}
+    assert report["dangling_edges"] == 1
+    assert report["duplicate_edges"] == 0

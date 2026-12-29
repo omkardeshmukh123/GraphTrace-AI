@@ -227,7 +227,7 @@ def plan_search(settings, runtime, question):
 
 def _workflow_answer(evidence):
     """Render observed registrations and calls without depending on a provider."""
-    from backend.app.graph.retrieval import HANDOFF, workflow_code
+    from backend.app.graph.retrieval import HANDOFF, THREAD_DISPATCH, workflow_code
 
     rows = evidence["highlights"]
     handler = evidence["entity"]
@@ -240,15 +240,22 @@ def _workflow_answer(evidence):
             break
     if not claims:
         return {"status": "insufficient_evidence"}
+    handler_row = next((row for row in rows if row["id"] == handler.id), None)
+    if handler_row and (dispatch := THREAD_DISPATCH.search(workflow_code(handler_row["excerpt"]))):
+        claims.append({"text": f"{handler.name} passes {dispatch[1]} as a threadpool callback. "
+                               "Execution is unverified. The callback path starts separately.",
+                       "citations": [handler.id]})
     for row in rows:
         path = row["graph_path"]
         if row.get("edge_types", [])[-1:] != ["CALLS"]:
             continue
         source = workflow_code(row["excerpt"])
         callback = HANDOFF.search(source)
-        writes = re.search(r"\b([\w.]+\.(?:save|persist|commit))\(", source)
+        writes = re.search(r"\b([\w.]+\.(?:save|persist|commit|write_bytes))\(", source)
         relevant = re.search(r"(?:parse|extract|publish|persist|summarize|save)", row["name"], re.I)
         if len(path) > 3 and not (callback or writes or relevant):
+            continue
+        if path[0]["id"] != rows[0]["id"] and not writes and not relevant:
             continue
         text = " → ".join(item["name"] for item in path[1:]) + "."
         if callback:
@@ -263,7 +270,25 @@ def _workflow_answer(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
-def _handler_review(evidence):
+def _review_tests(rows, graph):
+    from backend.app.graph.change_impact import edge_status
+    mappings = {(edge.source, edge.target): edge for edge in graph.relationships
+                if edge.type == "TESTED_BY"} if graph else {}
+    for item in rows:
+        path = item["graph_path"]
+        link = mappings.get((path[-2]["id"], item["id"])) if len(path) >= 2 else None
+        label = "Unverified"
+        if link:
+            status = edge_status(link)
+            if status == "verified" and link.properties.get("manually_verified") is True:
+                label = "Manually verified"
+            else:
+                label = status.capitalize()
+        yield {"text": f"{label} test mapping to review: {item['name']}. Execution is unverified.",
+               "citations": [item["id"]]}
+
+
+def _handler_review(evidence, graph=None):
     """Keep graph mappings separate from literal request matches and execution."""
     claims = []
     for row in evidence["highlights"]:
@@ -275,8 +300,7 @@ def _handler_review(evidence):
     for row in evidence["highlights"]:
         if row.get("edge_types") == ["CALLS"]:
             claims.append({"text": f"Direct caller to review: {row['name']}.", "citations": [row["id"]]})
-    for test in evidence["tests"][:3]:
-        claims.append({"text": f"Mapped test to run: {test['name']}.", "citations": [test["id"]]})
+    claims.extend(_review_tests(evidence["tests"][:3], graph))
     if not evidence["tests"]:
         note = ("Test mapping was not evaluated." if evidence["test_status"] == "not_evaluated"
                 else "No mapped tests appear in the retrieved evidence.")
@@ -289,7 +313,7 @@ def _handler_review(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
-def _change_review(evidence):
+def _change_review(evidence, graph=None):
     claims = []
     for row in evidence["highlights"]:
         path = row["graph_path"]
@@ -301,8 +325,7 @@ def _change_review(evidence):
         distance = "Direct" if len(edges) == 1 else "Indirect"
         chain = path[0]["name"] + "".join(f" -[{kind}]→ {step['name']}" for kind, step in zip(edges, path[1:]))
         claims.append({"text": f"{distance} review candidate: {chain}.", "citations": [row["id"]]})
-    for test in evidence["tests"]:
-        claims.append({"text": f"Linked test to review: {test['name']}.", "citations": [test["id"]]})
+    claims.extend(_review_tests(evidence["tests"], graph))
     if not claims:
         return {"status": "insufficient_evidence"}
     note = "Static dependencies only. Runtime effects and test execution are unverified."
@@ -351,6 +374,35 @@ def _compare_technologies(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
+def _framework_decision(evidence):
+    """Separate the static registration from any explicit choice recorded in prose."""
+    subject = evidence["highlights"][0]
+    name = subject["name"]
+    claims = []
+    for item in evidence["implementations"]:
+        path = item["graph_path"]
+        if (len(path) == 2 and path[-1]["id"] == item["id"] and item.get("path") and item.get("excerpt")
+                and any(row["id"] == path[0]["id"] and row.get("type") == "API_ENDPOINT"
+                        for row in evidence["implementations"])):
+            claims.append({"text": f"The indexed route {path[0]['name']} maps to {item['name']} in {item['path']}.",
+                           "citations": [path[0]["id"], item["id"]]})
+            break
+    if not claims:
+        return None
+    tech = re.escape(name)
+    choice = re.compile(rf"\b(?:(?:we|the team) (?:chose|picked|selected) {tech}|"
+                        rf"{tech} was (?:chosen|picked|selected)) (?:because|to|for) [^.!?\n]{{3,350}}(?:[.!?]|$)", re.I)
+    for document in evidence["documents"]:
+        match = choice.search(document["excerpt"])
+        if match:
+            claims.append({"text": "Documented rationale: " + match[0], "citations": [document["id"]]})
+            break
+    else:
+        claims.append({"text": f"An explicit rationale for choosing {name} was not recorded in a recognized form in the selected excerpts.",
+                       "citations": [subject["id"]]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
 def _local_overview(evidence):
     overview = evidence["overview"]
     claims = [{"text": f"This snapshot contains {overview['node_count']} entities and "
@@ -385,7 +437,7 @@ def _reading_path(evidence):
 
 
 def answer_question(settings: Settings, runtime: ProviderRuntime, question: str, evidence: dict,
-                    *, project_id=None, snapshot=None, read_epoch=None) -> dict:
+                    *, project_id=None, snapshot=None, read_epoch=None, graph=None) -> dict:
     if evidence["status"] != "resolved":
         return {"status": "insufficient_evidence"}
     if (evidence.get("highlight_title") in {"Direct callers", "Direct callees"}
@@ -405,6 +457,12 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Suggested reading order":
         return _reading_path(evidence)
     inventory = evidence.get("inventory")
+    if (inventory == "technologies" and evidence.get("inventory_total") == 1 and evidence["highlights"]
+            and re.search(r"\bhow\b", question, re.I)
+            and re.search(r"\bwhy (?:did we (?:choose|pick|select)|was .* chosen)\b", question, re.I)):
+        decision = _framework_decision(evidence)
+        if decision:
+            return decision
     if (evidence.get("scope") == "project" and inventory and "inventory_total" in evidence
             and re.fullmatch(r"(?:please )?how many " + re.escape(inventory)
                              + r"(?: are there| are| exist)?(?: in (?:this|the|our) (?:project|repository|repo|codebase))?[?.!]*",
@@ -416,11 +474,12 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
     if evidence.get("highlight_title") == "Upload route and static calls":
         return _workflow_answer(evidence)
     if evidence.get("highlight_title") == "Dependents" and re.search(r"\btests?\b", question, re.I):
-        review = _handler_review(evidence)
+        review = _handler_review(evidence, graph)
         if review:
             return review
-        if re.search(r"\b(?:change|edit|modify|remove|changing)\b", question, re.I):
-            return _change_review(evidence)
+        from backend.app.graph.retrieval import asks_for_test_impact
+        if asks_for_test_impact(question):
+            return _change_review(evidence, graph)
     context = {
         group: sorted(evidence[group], key=lambda item: item["id"])
         for group in ("implementations", "tests", "documents")
@@ -480,6 +539,14 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
         for row in rows:
             cited_rows.setdefault(row["id"], []).append(row)
     if settings.ai_provider == "openai" and not settings.openai_api_key.get_secret_value().strip():
+        if evidence.get("scope") == "project":
+            return _local_overview(evidence)
+        if entity.type == "TECHNOLOGY":
+            return {"status": "generated", "model": "Static graph", "claims": [{
+                "text": f"{entity.name} is indexed as a technology. The retrieved record alone cannot confirm "
+                        "its runtime configuration or the reason for choosing it.",
+                "citations": [entity.id],
+            }]}
         return {"status": "missing_key"}
 
     metadata = {}

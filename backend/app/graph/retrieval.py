@@ -48,6 +48,25 @@ INVENTORY_QUESTION = re.compile(
 )
 
 
+def _join_ranges(first, second):
+    """Combine only overlapping ranges whose retained lines agree."""
+    if not first.get("path") or first["path"] != second.get("path"):
+        return None
+    for item in (first, second):
+        start, end = item.get("line_start"), item.get("line_end")
+        if not isinstance(start, int) or not isinstance(end, int) or end - start != item["excerpt"].count("\n"):
+            return None
+    if first["line_start"] > second["line_start"]:
+        first, second = second, first
+    offset = second["line_start"] - first["line_start"]
+    left, right = first["excerpt"].split("\n"), second["excerpt"].split("\n")
+    overlap = min(len(left) - offset, len(right))
+    if overlap <= 0 or left[offset:offset + overlap] != right[:overlap]:
+        return None
+    return {**first, "line_end": max(first["line_end"], second["line_end"]),
+            "excerpt": "\n".join(left + right[overlap:])}
+
+
 def bound_evidence(evidence, max_items, max_excerpt):
     truncated = bool(evidence.get("truncated"))
     if evidence["status"] == "resolved":
@@ -55,13 +74,20 @@ def bound_evidence(evidence, max_items, max_excerpt):
             if group not in evidence:
                 continue
             items = []
-            seen = set()
+            seen = {}
             for row in evidence[group]:
                 key = (row["id"], tuple(step["id"] for step in row.get("graph_path", [])),
-                       tuple(row.get("edge_types") or ()), row.get("line_start"), row.get("line_end"), row["excerpt"])
-                if key not in seen:
-                    seen.add(key)
-                    items.append(row)
+                       tuple(row.get("edge_types") or ()), row.get("path"))
+                if key in seen:
+                    position = seen[key]
+                    if items[position] == row:
+                        continue
+                    merged = _join_ranges(items[position], row)
+                    if merged:
+                        items[position] = merged
+                        continue
+                seen[key] = len(items)
+                items.append(row)
             evidence[group] = items[:max_items]
             truncated |= len(items) > len(evidence[group])
             for item in evidence[group]:
@@ -217,7 +243,7 @@ def _framework_example(graph, nodes, technology):
     if not candidates:
         return []
     _, route, source = min(candidates, key=lambda item: item[0])
-    return [_cite(nodes, route, [route.id]), source]
+    return [{**_cite(nodes, route, [route.id]), "type": route.type}, source]
 
 
 def _project_overview(graph, inventory=None, *, technology=None):
@@ -276,6 +302,12 @@ def _project_overview(graph, inventory=None, *, technology=None):
     return evidence
 
 
+def asks_for_test_impact(question):
+    return bool(re.search(r"\btests?\b", question, re.I) and re.search(
+        r"\b(?:if (?:i|we|you) (?:change|edit|remove|modify)|changing|impact|affected|impacted|breaks?)\b",
+        question, re.I))
+
+
 def _dependency_highlights(graph, nodes, entity, question):
     """Walk from the focus, then present each path in stored edge order."""
     subject = re.escape(entity.name.casefold().rsplit(".", 1)[-1])
@@ -286,8 +318,7 @@ def _dependency_highlights(graph, nodes, entity, question):
     exposed = routes and entity.type in {"COMPONENT", "SERVICE"}
     passive = bool(re.search(r"\b(?:called|invoked) (?:from|in)\b|\bgets? called\b", question))
     uses = bool(re.search(rf"\b(?:where|who|what)\b.*(?<!\w){subject}\s+used\b", question))
-    test_review = bool(re.search(r"\btests?\b", intent) and re.search(
-        r"\b(?:if (?:i|we|you) (?:change|edit|remove|modify)|changing)\b", intent))
+    test_review = asks_for_test_impact(intent)
     impact = test_review or bool(re.search(r"\b(?:breaks?|affected|impacted|impact|affect)\b|"
                             r"\bwhat (?:would |will )?happen[s]? if (?:i|we|you) "
                             r"(?:change[ds]?|edit(?:ed)?|remove[ds]?|modify|modified)\b", question))
@@ -467,6 +498,45 @@ def workflow_code(source):
     return "\n".join(lines)
 
 
+THREAD_DISPATCH = re.compile(r"\bawait\s+run_in_threadpool\s*\(\s*([A-Za-z_]\w*)\s*,")
+
+
+def _imported_callback(nodes, path, lines, first, last):
+    """Find an explicitly imported callback. A matching name alone is insufficient."""
+    snippet = workflow_code("\n".join(lines[first - 1:last]))
+    matches = list(THREAD_DISPATCH.finditer(snippet))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    name = match[1]
+    header = workflow_code("\n".join(lines[:first - 1]))
+    if not re.search(r"^from (?:fastapi|starlette)\.concurrency import run_in_threadpool\s*$", header, re.M):
+        return None
+    imports = re.findall(rf"^from ([.\w]+) import {re.escape(name)}[ \t]*$", header, re.M)
+    if len(imports) != 1:
+        return None
+    for symbol in (name, "run_in_threadpool"):
+        if (len(re.findall(rf"\b{re.escape(symbol)}\b", snippet)) != 1 or
+                re.search(rf"\b(?:def|class|as)\s+{re.escape(symbol)}\b|"
+                          rf"\b{re.escape(symbol)}\s*(?::|=(?!=))", header, re.M)):
+            return None
+        if len(re.findall(rf"^from [\w.]+ import {re.escape(symbol)}[ \t]*$", header, re.M)) != 1:
+            return None
+    module = imports[0]
+    level = len(module) - len(module.lstrip("."))
+    segments = path.split("/")
+    if level >= len(segments):
+        return None
+    prefix = "/".join(segments[:-level]) + "/" if level else ""
+    suffix = prefix + module.lstrip(".").replace(".", "/") + ".py"
+    candidates = [node for node in nodes.values() if node.type == "FUNCTION" and node.name == name
+                  and (node.properties.get("path") == suffix or
+                       (not level and str(node.properties.get("path")).endswith("/" + suffix)))]
+    if len(candidates) != 1:
+        return None
+    return candidates[0], first - 1 + snippet[:match.end()].count("\n")
+
+
 def enrich_workflow(graph, evidence, settings):
     """Show bounded snapshot lines for indirect transfers without fabricating CALLS."""
     if evidence.get("highlight_title") != UPLOAD_TITLE:
@@ -502,6 +572,27 @@ def enrich_workflow(graph, evidence, settings):
         if last > len(lines):
             continue
         code = workflow_code("\n".join(lines[first - 1:last])).splitlines()
+        if node.id == evidence["entity"].id and (transfer := _imported_callback(nodes, path, lines, first, last)):
+            worker, index = transfer
+            start = max(first - 1, index - 5)
+            end = next((k + 1 for k in range(index, min(last, index + 16)) if lines[k].strip() == ")"), index + 1)
+            row.update(line_start=start + 1, line_end=end, excerpt="\n".join(lines[start:end]))
+            distances, parents, limited = traverse(worker.id, calls, 3)
+            for target in sorted(distances, key=lambda key: (distances[key], nodes[key].name, key)):
+                if len(rows) >= limit + 8:
+                    evidence["truncated"] = True
+                    break
+                if target in seen:
+                    continue
+                chain = [target]
+                while chain[-1] != worker.id:
+                    chain.append(parents[chain[-1]][0])
+                seen.add(target)
+                rows.append({**_cite(nodes, nodes[target], reversed(chain)), "type": nodes[target].type,
+                             "edge_types": ["CALLS"] * distances[target]})
+            if limited:
+                evidence["truncated"] = True
+            continue
         matches = [offset for offset, line in enumerate(code) if BOUNDARY.search(line)
                    and not line.lstrip().startswith(("def ", "async def "))]
         # Prefer the final store operation over incidental writes to a temporary archive.
@@ -604,7 +695,9 @@ def _upload_evidence(graph, question, endpoints, symbols):
         terms = _tokens(route.name + " " + handler.name + " " + code)
         # Neutral argument names are common. Require a reachable archive reader
         # before treating an otherwise unrelated file endpoint as a ZIP upload.
-        if not terms & {"zip", "archive", "repository"}:
+        zip_check = re.search(r"""\.endswith\(\s*['"]\.zip['"]\s*\)""", _source(handler)["excerpt"], re.I)
+        if not terms & {"zip", "archive", "repository"} and not (
+                zip_check and code[zip_check.start():].startswith(".endswith(")):
             if archive_checks >= 16:
                 continue
             archive_checks += 1

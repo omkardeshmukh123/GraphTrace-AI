@@ -480,3 +480,19 @@ def test_adaptive_context_preserves_distinct_sources_and_complete_lines():
     assert original == rows
     with pytest.raises(ValueError):
         compact_context(rows, 2)
+
+
+def test_test_review_provenance_uses_final_mapping_edge_only():
+    from backend.app.graph.answers import _review_tests
+    def review_test(row, graph):
+        return next(_review_tests([row], graph))
+    from types import SimpleNamespace
+    row = {"id": "test", "name": "test_login", "graph_path":[{"id":"req"},{"id":"login"},{"id":"test"}]}
+    edge = SimpleNamespace(source="login",type="TESTED_BY",target="test",properties={"manually_verified":True})
+    graph = SimpleNamespace(relationships=[edge])
+    assert "Manually verified" in review_test(row,graph)["text"]
+    edge.properties["inferred"] = True
+    assert "Inferred" in review_test(row,graph)["text"]
+    edge.source = "test"
+    assert "Unverified" in review_test(row,graph)["text"]
+    assert review_test(row,graph)["citations"] == ["test"]

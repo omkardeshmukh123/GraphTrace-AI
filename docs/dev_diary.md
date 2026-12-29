@@ -1604,3 +1604,60 @@ The connected self-check in Chrome passed the sample, revision exercises,
 six theme layouts, keyboard recovery and self-import. The timeout used
 an injected failure response over real retrieved evidence. Owner review
 of the quality thresholds and the observed output remains pending.
+
+## Session 40 - Offline evidence and compound questions
+
+The handler review regression failed on two of three wordings because
+the model was invoked. A shared intent predicate now routes tests-first
+and impact-first requests through the same static lookup. The framework
+question initially returned missing_key. The new answer cites the registered
+handler and searches scoped documents for a recorded decision. The no-key
+overview can also render stored project facts.
+
+The failing redaction and digest checks now pass. The five focused suites
+passed 98 tests using backend/venv/Scripts/python.exe -m pytest -q -x --tb=short
+with test_assistant_baseline.py, test_graph_retrieval.py, test_retrieval_evaluation.py,
+test_workflow_portability.py and test_change_impact.py under backend/tests.
+scripts.assistant_baseline --redacted reported 9/9 retrieval, eight claim-bearing
+responses and zero provider calls. See the tracker for scope and observations.
+
+### Verification addendum
+
+The final connected Chrome self-check passed all six palette layouts,
+keyboard recovery, offline file citations, FastAPI storage follow-ups and
+the three-technology comparison. scripts/run_disposable_neo4j_tests.ps1 passed
+332 tests with one dependency warning. The subsequent provenance regression
+failed first on the absent counter. All 12 assistant baseline tests then
+passed. On the pinned snapshot 5,602 stored relationships were classified
+as candidates by the existing impact-review rules. No manual verification
+can be assumed from the presence of a stored relationship. The final
+redacted replay retained nine successful retrieval cases and eight claim
+responses. The local benchmark made zero provider calls.
+
+### Directed test evidence and excerpt limits
+
+The missing mapping label failed the regression before implementation.
+The API now supplies the existing snapshot to the static impact renderer.
+The change uses the impact engine's review classification. Literal route
+matches and actual test execution remain distinct from a mapped test.
+The overlapping evidence regression reproduced two copies of a symbol
+taking both positions before the fix.
+
+backend/venv/Scripts/python.exe -m pytest -q --tb=short backend/tests/test_retrieval_evaluation.py backend/tests/test_graph_retrieval.py backend/tests/test_workflow_portability.py backend/tests/test_change_impact.py backend/tests/test_assistant_baseline.py
+passed 100 focused cases with one dependency warning. The earlier 332-test
+database run preceded the mapping and overlap changes.
+
+### Independent ZIP and storage acceptance
+
+The full CatalogueCanvas ZIP initially failed to resolve the handler.
+The handler uses a filename extension check and a multiline threadpool
+callback. After retrieval located the worker, clipping its registration at
+the first argument caused the callback citation to fail. Keeping the closing
+parenthesis fixed that regression. Rebinding and unrelated imports now
+have focused negative checks. The tracker records the digest and reviewed
+labels. The final offline replay passed 14 checks, with zero provider calls.
+
+The focused command above with backend/tests/test_workflow_portability.py
+included passed 102 tests with one dependency warning. git diff --check
+passed. The final upload changes have focused coverage only. Human review
+is deferred to the consolidated A–K check.

@@ -50,10 +50,12 @@ def initial_gap(row):
 
 
 def audit_integrity(nodes, edges):
+    from backend.app.graph.change_impact import edge_status
     from backend.app.models import CODE_TYPES
     by_id = {node.id: node for node in nodes}
     counts = Counter(duplicate_ids=len(nodes) - len(by_id), dangling_edges=0, illegal_directions=0,
                      duplicate_edges=0, ambiguous=0, unresolved=0)
+    provenance = Counter()
     seen = set()
     for node in nodes:
         resolution = node.properties.get("resolution")
@@ -67,11 +69,19 @@ def audit_integrity(nodes, edges):
         left, right = by_id.get(edge.source), by_id.get(edge.target)
         if not left or not right:
             counts["dangling_edges"] += 1
-        elif edge.type == "IMPLEMENTED_BY" and (left.type != "REQUIREMENT" or right.type not in CODE_TYPES):
+            continue
+        props = getattr(edge, "properties", {})
+        if props.get("manually_verified") is True:
+            provenance["manual"] += 1
+        elif props:
+            provenance[edge_status(edge)] += 1
+        else:
+            provenance["candidate"] += 1
+        if edge.type == "IMPLEMENTED_BY" and (left.type != "REQUIREMENT" or right.type not in CODE_TYPES):
             counts["illegal_directions"] += 1
         elif edge.type == "CALLS" and (left.type not in CODE_TYPES or right.type not in CODE_TYPES):
             counts["illegal_directions"] += 1
-    return dict(counts)
+    return {**counts, "provenance": dict(provenance)}
 
 
 def score_replay(rows):

@@ -261,6 +261,17 @@ def test_framework_explanation_uses_registered_handler_and_scoped_docs(tmp_path)
         assert [step["id"] for step in handler["graph_path"]] == [route["id"], handler["id"]]
         assert all(item["path"] == "main.py" for item in result["implementations"])
     assert retrieve_evidence(graph, "who calls users in FastAPI?").get("inventory") is None
+    from backend.app.graph.answers import answer_question
+    answer = answer_question(Settings(_env_file=None, ai_provider="openai", openai_api_key=""), None, question, result)
+    assert answer["model"] == "Static graph"
+    assert "GET /users" in answer["claims"][0]["text"]
+    assert "main.py" in answer["claims"][0]["text"]
+    assert "rationale" in answer["claims"][-1]["text"]
+    assert "not recorded" in answer["claims"][-1]["text"]
+    result["documents"][0]["excerpt"] = "Redis was selected because it supports expiry. We chose FastAPI because it provides validation."
+    cited = answer_question(None, None, question, result)["claims"][-1]
+    assert "provides validation" in cited["text"] and "Redis" not in cited["text"]
+    assert cited["citations"] == [result["documents"][0]["id"]]
 
 
 def test_project_architecture_uses_source_over_labels(tmp_path):
@@ -415,6 +426,15 @@ def test_duplicate_citations_do_not_displace_distinct_paths():
     other = dict(row, id="b", excerpt="two", graph_path=[{"id":"b"}])
     result = bound_evidence({"status":"resolved", "highlights":[row,row.copy(),other]}, 2, 100)
     assert [item["id"] for item in result["highlights"]] == ["a","b"]
+    top = dict(row, path="code.py", line_start=5, line_end=6, excerpt="start\nshared")
+    bottom = dict(row, path="code.py", line_start=6, line_end=7, excerpt="shared\nend")
+    clipped = bound_evidence({"status":"resolved","highlights":[top,bottom,other]}, 2, 100)
+    assert [item["id"] for item in clipped["highlights"]] == ["a","b"]
+    assert clipped["highlights"][0]["excerpt"] == "start\nshared\nend"
+    assert clipped["highlights"][0]["line_end"] == 7
+    conflict = dict(bottom, excerpt="changed\nend")
+    distinct = bound_evidence({"status":"resolved","highlights":[top,conflict]}, 2, 100)
+    assert len(distinct["highlights"]) == 2
 
 
 def test_local_project_summary_cites_only_snapshot_entities(project, monkeypatch):
@@ -484,7 +504,12 @@ def test_file_walkthrough_is_local_scoped_and_cited(project, monkeypatch):
     assert missing["evidence"]["status"] == "no_entity"
 
 
-def test_change_with_tests_distinguishes_indirect_review_from_execution(project, monkeypatch):
+@pytest.mark.parametrize("prompt", [
+    "If I change verify_password, what could break and which tests should I run?",
+    "What is the impact of verify_password and which tests should I run?",
+    "Which tests should I run and who is affected by verify_password?",
+])
+def test_change_with_tests_distinguishes_indirect_review_from_execution(project, monkeypatch, prompt):
     client, project_id = project
     calls = []
     def unexpected(*args, **kwargs):
@@ -492,7 +517,7 @@ def test_change_with_tests_distinguishes_indirect_review_from_execution(project,
         raise ValueError("unexpected generation")
     monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", unexpected)
     result = client.post(f"/projects/{project_id}/ask", json={
-        "question":"If I change verify_password, what could break and which tests should I run?"}).json()
+        "question": prompt}).json()
     assert not calls
     assert result["answer"]["model"] == "Static graph"
     report = " ".join(row["text"] for row in result["answer"]["claims"])
@@ -514,3 +539,16 @@ def test_dependency_order_uses_source_names_before_random_ids():
             links.append(Relationship(source=identifier,target=focus.id,type="CALLS"))
         result = _dependency_highlights(SimpleNamespace(relationships=links),nodes,focus,"who calls verify_password?")
         assert [row["name"] for row in result["highlights"]] == ["process","validate"]
+
+
+def test_offline_summary_answers_without_hosted_key(project):
+    client, project_id = project
+    from backend.app.graph.retrieval import retrieve_evidence
+    from backend.app.graph.answers import answer_question
+    graph = client.app.state.store.get(project_id)
+    config = Settings(_env_file=None, ai_provider="openai",openai_api_key="")
+    question = "Explain how this project works in simple terms."
+    response = answer_question(config, None, question, retrieve_evidence(graph,question))
+    assert response["status"] == "generated"
+    assert response["model"] == "Static graph"
+    assert all(item["citations"] for item in response["claims"])

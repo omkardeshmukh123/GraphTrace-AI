@@ -152,7 +152,7 @@ def _ask_snapshot(project_id, body, request):
     if settings.answer_cache_entries:
         from hashlib import sha256
         snapshot = sha256(graph.model_dump_json().encode()).hexdigest()
-    answer = answer_question(settings, runtime, body.question, evidence, project_id=project_id,
+    answer = answer_question(settings, runtime, body.question, evidence, project_id=project_id, graph=graph,
                              snapshot=snapshot, read_epoch=read_epoch)
     if usage:
         totals = answer.setdefault("usage", {})
