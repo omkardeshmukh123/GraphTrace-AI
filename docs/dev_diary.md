@@ -1794,3 +1794,78 @@ to the AI answer region fixed the selector. The final Chrome self-check passed
 with the entire implementation path above the composer at 1663 x 928,
 expandable cited calls, selected graph steps and browser return. This is a
 presentation change. The evidence and answer generation contract is intact.
+
+## Session 42 - Ask AI evidence navigation and Stage J contributor workflows
+
+The desktop changes let contributors inspect a source while keeping their
+question in view. The Stage J walkthrough starts with a project topic and
+keeps the selected implementation in context for debugging and change review.
+Human review is deferred to the combined A–K review.
+
+### Desktop focus and evidence review
+
+Focus mode hides the workspace navigation at 1100px and above and remembers
+the choice for the tab. At 1280px and above, citations and Explore evidence
+open beside the thread. Escape closes the panel and returns to its trigger.
+Narrower windows use the modal source viewer.
+
+The Chrome self-check above initially failed on the missing Focus mode button.
+The desktop checks passed after implementation, including reload, composing
+beside evidence, Escape, the 1024px modal and draft recovery after editor
+navigation. One earlier run timed out in the editor before reaching Ask AI.
+`npm.cmd --prefix frontend test` passed 47 tests. The same prefix with
+`run lint` and `run build` passed with a bundle size warning during build.
+
+### Jump to latest
+
+The Chrome check first timed out waiting for the missing button. After the
+change, scrolling to the top and jumping to the bottom passed at 1917, 1440,
+390 and 844 pixels wide. The transcript owns the scroll and the composer stays
+in view. The control hides within 32px of the bottom. The same frontend checks
+passed with 47 tests and the existing build size warning.
+
+### Evidence navigation
+
+Added a sticky source filter, numbered highlights and Back to answer. The
+Chrome self-check above failed at the new filter step before implementation
+and passed the full run afterward. The build caught nullable evidence paths.
+Entries without paths now match by name alone.
+
+### Stage J — local debugging and onboarding
+
+Before implementation the provider guard caught generation on the login
+question. The three reading-path cases also failed before the wording and
+routing change. Four focused cases passed after the fixes. The sample was
+analyzed statically through the local API with a temporary store.
+
+`backend/venv/Scripts/python.exe -m pytest backend/tests/test_retrieval_evaluation.py backend/tests/test_graph_retrieval.py backend/tests/test_assistant_baseline.py backend/tests/test_api_endpoints.py -rs -q --tb=short -p no:cacheprovider`
+reported 106 passed and one skipped (disposable Neo4j unavailable), with a
+Starlette deprecation warning.
+
+### Stage J — contributor walkthrough and independent replay
+
+Exercised all six J strategies on the sample project. The initial lesson
+failed the offline model assertion. Follow-up checks caught missing assignment
+and error evidence, unresolved module inputs, a wrong fallback for an unknown
+qualified change subject, and missing conversation focus. Added focused local
+API cases and a contributor sequence in the checked-in Chrome self-check.
+The independent replay initially treated the starting source as an edge.
+It now checks the starting path and excerpt directly and verifies each
+multi-node path against the stored directed relationships.
+
+- `backend/venv/Scripts/python.exe -m scripts.replay_plombery plombery-main.zip`
+  passed seven cases. The parser read the digest-checked ZIP as data.
+- `backend/venv/Scripts/python.exe -m scripts.assistant_matrix` passed 22
+  offline requests across the sample, GraphTrace and Plombery.
+- `npm.cmd --prefix frontend test` passed 49 tests. `npm.cmd --prefix frontend run lint`
+  and `npm.cmd --prefix frontend run build` passed with a large chunk warning.
+- `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`
+  passed in Chrome against the local backend. This includes review of the
+  selected file, learning, onboarding, authentication, inputs, failure and
+  change review, plus ZIP upload and the isolated GraphTrace snapshot.
+- `backend/venv/Scripts/python.exe -m pytest backend/tests -q -rs --tb=short -p no:cacheprovider`
+  passed 322 tests, skipped 30 Neo4j checks and reported one dependency warning.
+  No disposable Neo4j installation was found locally. `git diff --check` passed.
+
+Stage J is READY_FOR_REVIEW. Human acceptance is deferred until the combined
+review. The automated walkthrough and its limits are in the AI tracker.

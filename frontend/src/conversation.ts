@@ -67,6 +67,16 @@ export function contextualQuestion(question: string, history: Turn[]) {
   }
   const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
   if (prior.scope === 'project') {
+    if (['File walkthrough', 'Module inputs'].includes(prior.highlight_title ?? '') &&
+        /^how does (?:this|that) (?:module|file) (?:process|handle) (?:input|requests?|data)[.!?]*$/i.test(follow)) {
+      const paths = new Set(prior.implementations.map(item => item.path))
+      const path = [...paths][0]
+      if (paths.size === 1 && path && /^[\w./-]+\.(?:py|jsx?|tsx?)$/.test(path) && !path.startsWith('/') &&
+          !path.split('/').includes('..') && path.length < 1900) {
+        return follow.replace(/(?:this|that) (?:module|file)/i, () => path)
+      }
+      return question
+    }
     const pairRef = /^(how (?:is|does)|what about|how about|explain) the (former|latter)(?: (?:work|used|implemented)(?: in this project)?)?[.!?]*$/i.exec(follow);
     if (pairRef) {
       let source = previous;
@@ -116,6 +126,15 @@ export function contextualQuestion(question: string, history: Turn[]) {
     ? (prior.inventory === 'technologies' && prior.inventory_total === 1 ? prior.highlights?.[0]?.name : undefined)
     : prior.entity.properties.reference || prior.entity.name;
   if (typeof focus !== 'string' || !focus.trim() || /[\r\n]/.test(focus)) return question;
+  if (/^[\w./-]+::[\w.]+$/.test(focus) && focus.length < 1900 &&
+      /^why (?:might|did|does|could) (?:this|that) request fail[.!?]*$/i.test(follow)) {
+    return 'Why might @' + focus + ' fail?'
+  }
+  if (/^[\w./-]+::[\w.]+$/.test(focus) &&
+      /^(?:why (?:might|did|does|could)|how does|what should (?:i|we) review if (?:i|we) change|trace|debug) (?:it|this|that)(?: (?:method|function))?(?= (?:fail|crash|process|handle)|[.!?]*$)/i.test(follow)) {
+    const scoped = follow.replace(/\b(?:it|this|that)(?: (?:method|function))?\b/i, () => '@' + focus);
+    if (scoped.length <= 2000) return scoped;
+  }
   if (prior.highlight_title === 'Upload route and static calls' && /\b(?:impact|break|change|affected|tests?)\b/i.test(follow)) {
     const scoped = follow.replace(/\b(?:the |this |that )?(?:zip )?upload handler\b/i, () => focus);
     if (scoped !== follow && scoped.length <= 2000) return scoped;

@@ -346,7 +346,8 @@ def _change_review(evidence, graph=None):
     claims.extend(_review_tests(evidence["tests"], graph))
     if not claims:
         return {"status": "insufficient_evidence"}
-    note = "Static dependencies only. Runtime effects and test execution are unverified."
+    note = ("Check each direct caller's inputs and use of the return value, then exercise the affected paths. "
+            "Static dependencies only. Runtime effects and test execution are unverified.")
     if not evidence["tests"]:
         note += " No explicit test mapping was retrieved. Treat test callers as suggestions."
     claims.append({"text": note, "citations": [evidence["entity"].id]})
@@ -444,8 +445,12 @@ def _reading_path(evidence):
             if not path or path in seen or not item.get("excerpt"):
                 continue
             seen.add(path)
-            action = "Read the section" if group == "documents" else "Inspect the implementation of"
-            claims.append({"text": f"{len(claims) + 1}. {action} {item['name']} in {path}.",
+            if group == "documents":
+                goal = ("Look for the project's purpose and setup requirements." if len(seen) == 1
+                        else "Look for how the documented components fit together.")
+            else:
+                goal = "Look for inputs, calls and return values in the implementation."
+            claims.append({"text": f"{len(claims) + 1}. {path} — {item['name']}. {goal}",
                            "citations": [item["id"]]})
             if len(claims) >= limit:
                 break
@@ -454,14 +459,185 @@ def _reading_path(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
+def _project_lesson(evidence, question):
+    simple = re.search(r"\b(?:in simple terms|in plain english|beginner)\b", question, re.I)
+    technical = re.search(r"\b(?:in detail|advanced|technical)\b", question, re.I)
+    claims = []
+    for doc in evidence["documents"]:
+        lines = [line.strip() for line in doc["excerpt"].splitlines() if line.strip() and not line.startswith("#")]
+        if not lines:
+            continue
+        heading = doc["name"]
+        if not claims:
+            claims.append({"text": f"The project describes itself this way in {doc['path']}: {lines[0][:350]}",
+                           "citations": [doc["id"]]})
+        if re.search(r"technologies|prerequisites|requirements for installation|getting started|installation", heading, re.I):
+            claims.append({"text": f"{heading}: {lines[0][:240]}. Check the setup guide for required versions.",
+                           "citations": [doc["id"]]})
+        if not simple and re.search(r"architecture|data flow|components", heading, re.I):
+            claims.append({"text": heading + ": " + "\n".join(lines[:5])[:750], "citations": [doc["id"]]})
+    if not claims:
+        return _local_overview(evidence)
+    if not any("prerequisites" in c["text"].lower() for c in claims):
+        claims.append({"text": "The retrieved sections do not establish installation prerequisites.",
+                       "citations": [claims[0]["citations"][0]]})
+    implementations = evidence["implementations"]
+    if not simple and len(implementations) >= 2 and implementations[1].get("edge_types") == ["CALLS"]:
+        caller, callee = implementations[:2]
+        claims.append({"text": f"One indexed example: {caller['name']} in {caller['path']} calls "
+                               f"{callee['name']} in {callee['path']}.",
+                       "citations": [caller["id"], callee["id"]]})
+        if technical:
+            claims.append({"text": f"Review the trade-off at {callee['name']}: keeping the implementation in one place "
+                                   f"lets callers reuse it, but changing its return contract requires checking {caller['name']}. "
+                                   "This is a review suggestion. The authors' rationale is unverified.",
+                           "citations": [caller["id"], callee["id"]]})
+    elif technical and implementations:
+        item = implementations[0]
+        claims.append({"text": f"Start at {item['name']} in {item['path']}. "
+                               "The retained evidence lacks a cross-file call to evaluate design trade-offs.",
+                       "citations": [item["id"]]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def _input_names(code):
+    signature = re.match(r"\s*(?:export )?(?:async )?(?:(?:def|function|const|let) )?\w+\s*(?:=\s*)?\(([^)\n]*)\)", code)
+    if not signature:
+        return []
+    inputs = [arg.split(":")[0].split("=")[0].strip().lstrip("*") for arg in signature[1].split(",")]
+    return [name for name in inputs if name.isidentifier() and name not in {"self", "cls"}]
+
+
+def _retained_code(row):
+    from backend.app.graph.retrieval import workflow_code
+    path = row["path"] or ""
+    if path.endswith(".py"):
+        return workflow_code(row["excerpt"])
+    if path.endswith((".js", ".ts", ".jsx", ".tsx")):
+        # Only describe literal lines in the excerpt. Graph edges are checked separately.
+        return row["excerpt"]
+    return ""
+
+
+def _module_inputs(evidence):
+    claims = []
+    for item in evidence["implementations"]:
+        code = _retained_code(item)
+        names = _input_names(code)
+        if not names or item["name"].startswith("_"):
+            continue
+        output = re.search(r"^[ \t]*return\s+([\w.]+)\(", code, re.M)
+        detail = f" The excerpt returns the result of `{output[1]}`." if output else ""
+        claims.append({"text": f"{item['path']}:{item['line_start']} — {item['name']} takes "
+                               f"{', '.join(names)}.{detail}", "citations": [item["id"]]})
+    if not claims:
+        return {"status": "insufficient_evidence"}
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def _implementation_trace(evidence):
+    rows = evidence["highlights"]
+    if not rows or rows[0]["id"] != evidence["entity"].id:
+        return {"status": "insufficient_evidence"}
+    source = rows[0]
+    claims = [{"text": f"Start at {source['name']} in {source['path'] or 'the indexed snapshot'}. "
+                       "These are static paths. The entry above this function and runtime order are unverified.",
+               "citations": [source["id"]]}]
+    direct = set()
+    for row in rows[1:]:
+        path = row["graph_path"]
+        if (len(path) < 2 or path[0]["id"] != source["id"] or path[-1]["id"] != row["id"]
+                or row.get("edge_types") != ["CALLS"] * (len(path) - 1)):
+            continue
+        if len(path) == 2:
+            direct.add(row["name"].split(".")[-1])
+        claims.append({"text": "Static path: " + " → ".join(step["name"] for step in path) + ".",
+                       "citations": [row["id"]]})
+    code = _retained_code(source)
+    if code:
+        names = _input_names(code)
+        if names:
+            claims.insert(1, {"text": "Named inputs: " + ", ".join(names) + ".", "citations": [source["id"]]})
+        for line in code.splitlines():
+            assignment = re.fullmatch(r"\s*(\w+)\s*=\s*([\w.]+)\(([\w, ]*)\)\s*", line)
+            if assignment:
+                claims.append({"text": f"The source stores the result of `{assignment[2]}({assignment[3]})` "
+                                       f"in `{assignment[1]}`.", "citations": [source["id"]]})
+            awaited = re.match(r"\s*(?:const|let|var) (\w+)\s*=\s*await ([\w.]+)\(", line)
+            if awaited:
+                claims.append({"text": f"The excerpt shows `{awaited[1]} = await {awaited[2]}(...)`. "
+                                       "The remote response is unverified.", "citations": [source["id"]]})
+            literal = re.fullmatch(r"\s*return\s+(true|false|True|False|null|None);?\s*", line)
+            if literal:
+                claims.append({"text": f"The excerpt contains `return {literal[1]}`.", "citations": [source["id"]]})
+            output = re.match(r"\s*return\s+([\w.]+)\s*\(", line)
+            if output:
+                boundary = (" That call is unresolved in the retained paths." if output[1].split(".")[-1] not in direct else "")
+                claims.append({"text": f"The excerpt contains `return {output[1]}(...)`." + boundary,
+                               "citations": [source["id"]]})
+                break
+    if evidence.get("truncated"):
+        claims.append({"text": "This trace is partial. More paths or source lines may exist outside the retained evidence.",
+                       "citations": [source["id"]]})
+    claims.append({"text": "Storage and delivery beyond the shown paths are unverified.", "citations": [source["id"]]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
+def _debugging_checklist(evidence, graph, question):
+    from backend.app.graph.retrieval import TRACE_FRAME, workflow_code
+    rows = evidence["highlights"]
+    if not rows or rows[0]["id"] != evidence["entity"].id:
+        return {"status": "insufficient_evidence"}
+    source = rows[0]
+    claims = [{"text": f"Start with {source['name']} in {source['path'] or 'the indexed snapshot'}. "
+                       "Compare the traceback and failing input with this source. Static evidence cannot confirm the runtime cause.",
+               "citations": [source["id"]]}]
+    code = workflow_code(source["excerpt"]) if (source["path"] or "").endswith(".py") else ""
+    exceptions = list(dict.fromkeys(re.findall(r"^\s*raise\s+([\w.]+)", code, re.M)))
+    frames = list(TRACE_FRAME.finditer(question))
+    if frames:
+        number = int(frames[-1][2])
+        retained = (source.get("line_start") or 0) <= number <= (source.get("line_end") or 0)
+        detail = "Compare that line with the cited excerpt." if retained else "That line is outside the retained excerpt."
+        claims.append({"text": f"The supplied frame names line {number} within this indexed function. "
+                               f"{detail} The running revision is unverified.", "citations": [source["id"]]})
+        reported = re.search(r"^([\w.]+(?:Error|Exception)):", question[frames[-1].end():], re.M)
+    else:
+        reported = re.search(r"\bwith ([\w.]+)\b", question, re.I)
+    if reported and reported[1].casefold() not in {name.casefold() for name in exceptions}:
+        claims.append({"text": "The reported exception was not found as an explicit raise in this excerpt. "
+                               "Check the innermost traceback frame for a propagated error.",
+                       "citations": [source["id"]]})
+    for name in exceptions[:3]:
+        guard = re.search(r"^[ \t]*(if [\w. ()\[\],!=<>]+):[ \t]*\n[ \t]+raise[ \t]+"
+                          + re.escape(name) + r"\b", code, re.M)
+        check = (f"Compare the failing input with the guard `{guard[1]}`."
+                 if guard else "Check whether the input reaches this statement.")
+        claims.append({"text": f"Possible failure point: the excerpt contains `raise {name}`. {check}",
+                       "citations": [source["id"]]})
+    calls = _direct_calls({**evidence, "highlights": rows[1:]})
+    if calls["status"] == "generated":
+        claims.extend(calls["claims"])
+    claims.extend(_review_tests(evidence["tests"], graph))
+    return {"status": "generated", "model": "Static graph", "claims": claims}
+
+
 def answer_question(settings: Settings, runtime: ProviderRuntime, question: str, evidence: dict,
                     *, project_id=None, snapshot=None, read_epoch=None, graph=None) -> dict:
     if evidence["status"] != "resolved":
         return {"status": "insufficient_evidence"}
+    if evidence.get("highlight_title") == "Project lesson":
+        return _project_lesson(evidence, question)
+    if evidence.get("highlight_title") in {"Workflow trace", "Input walkthrough"}:
+        return _implementation_trace(evidence)
+    if evidence.get("highlight_title") == "Debugging checklist":
+        return _debugging_checklist(evidence, graph, question)
     if (evidence.get("highlight_title") in {"Direct callers", "Direct callees"}
             and re.fullmatch(r"(?:(?:who|what) calls [\w./:@-]+|(?:which functions|what(?: functions)?) does "
                              r"[\w./:@-]+ call)[?!.]?", " ".join(question.split()), re.I)):
         return _direct_calls(evidence)
+    if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Module inputs":
+        return _module_inputs(evidence)
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "File walkthrough":
         claims = []
         for item in evidence["implementations"]:
@@ -494,6 +670,8 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
         }]}
     if evidence.get("highlight_title") == "Upload route and static calls":
         return _workflow_answer(evidence)
+    if evidence.get("highlight_title") == "Change review":
+        return _change_review(evidence, graph)
     if evidence.get("highlight_title") == "Dependents" and re.search(r"\btests?\b", question, re.I):
         review = _handler_review(evidence, graph)
         if review:

@@ -35,6 +35,10 @@ def verify(graph, ask):
     focus = functions["run_pipeline_now"]
     for question, expected in (
         ("Who calls run_pipeline_now?", "run_pipeline"),
+        ("Trace run_pipeline_now through the project.", "create_pipeline_run"),
+        ("How does run_pipeline_now process input?", "create_pipeline_run"),
+        ("Why might run_pipeline_now fail?", "create_pipeline_run"),
+        ("What should I review if I change run_pipeline_now?", "run_pipeline"),
         ("Which functions does run_pipeline_now call?", "create_pipeline_run"),
         ("If I change run_pipeline_now, what could break and which tests should I run?", "run_pipeline"),
     ):
@@ -48,9 +52,17 @@ def verify(graph, ask):
         if not cited <= allowed or functions[expected] not in cited:
             raise ValueError("Missing required symbol or unexpected citation")
         for row in rows:
+            if row["id"] == focus:
+                # Starting source is a citation, never count it as a verified hop.
+                if (row["graph_path"] != [{"id": focus, "name": nodes[focus].name}]
+                        or row.get("edge_types") or row["path"] != LOCATIONS["run_pipeline_now"][0]
+                        or row["excerpt"] != nodes[focus].properties["source_excerpt"]["text"][:len(row["excerpt"])]
+                        or not row["excerpt"]):
+                    raise ValueError("Unexpected starting source")
+                continue
             if not verify_path(row, nodes, edges):
                 raise ValueError("Unverified relationship")
-        if question.startswith("If"):
+        if question.startswith(("If", "What should")):
             if not any(item["name"].startswith("test_") and item["id"] in cited
                        and (item["id"], "CALLS", focus) in edges for item in rows):
                 raise ValueError("No cited direct test caller")

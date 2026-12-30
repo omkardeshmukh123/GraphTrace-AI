@@ -361,6 +361,49 @@ for the observed checks. The exit checkboxes below require human acceptance.
 
 ### J · Project tutor and developer workflows
 
+**READY_FOR_REVIEW — all six local strategies.** Human acceptance is deferred
+to the combined A–K review. This status covers the indexed snapshot and
+the supported questions below.
+
+#### Contributor walkthrough
+
+Import the checked-in sample with the normal parser. In one fresh conversation,
+try the following in order. Each answer should link back to this snapshot.
+
+1. **Learn.** Ask “Teach me how this repository works.” Try Simple, Auto and
+   Technical. Compare the README description, setup information and architecture.
+   Technical mode includes an indexed call example where available. The trade-off
+   is a review question, not a recorded decision.
+2. **Onboard.** Ask “Where should I start reading?” Open the numbered files and
+   check the stated purpose of each stop against the excerpt.
+3. **Explore.** Ask “Trace authentication through the project.” Inspect the
+   selected login function, user lookup and password check. The graph supports
+   a nested lookup path. The token-producing return appears in the source.
+   The trace stops when the next call lacks a retained edge. Unqualified
+   “Trace login” should request clarification between client and service.
+4. **Inspect.** Ask “How does this function process input?” Compare the inputs,
+   assignment, directed calls and return with the cited code. To see a module,
+   ask “How does src/auth_service.py process input?” After a file walkthrough,
+   the shorter “How does this module process input?” works with one known file.
+5. **Diagnose.** Ask “Why did it fail with ValueError?” Review the guard,
+   explicit raise, direct dependencies and mapped test candidates. A supplied
+   Python traceback can identify the last frame by exact snapshot-relative
+   file, line range and symbol. No file is opened from a supplied path.
+   Static analysis cannot determine the running revision or actual cause.
+6. **Review.** Ask “What should I review if I change this?” Check stored
+   callers and candidate tests. For an indirect example, ask “What should
+   I review if I change AuthService.verify_password?” Inspect the test to
+   login to password-check path. Test execution remains unverified.
+
+**Boundaries.** Static call paths are bounded to three hops and the configured
+evidence budget. A topic lookup can select a traceable login or registration
+example. Equal candidates require a choice. Python and JS/TS input notes rely
+on recognizable retained signatures and source lines. Dynamic calls, omitted
+source, external stores and runtime outcomes require independent evidence.
+The existing ZIP route walkthrough covers a registered endpoint and explicitly
+identifies unresolved handoffs. Diagnostics use supplied text, without live log
+collection. Use redacted traces since Ask history lives in the browser session.
+
 Use one conversation surface with Auto mode and optional depth controls. Keep the supporting evidence consistent across explanation styles.
 
 | Strategy | Example | Acceptance check |
@@ -372,7 +415,16 @@ Use one conversation surface with Auto mode and optional depth controls. Keep th
 | Debugging | “Why might this request fail?” | Relate available logs, errors, handlers, dependencies and tests. Label hypotheses and missing runtime information. |
 | Change impact | “What should I review if I change this?” | Show direct and indirect consumers, related tests and review suggestions with evidence. |
 
-- [ ] **Exit** A new contributor can explain one unfamiliar workflow, locate the relevant implementation and identify what to review without prior knowledge of symbol names.
+- [x] **Automated exit rehearsal.** Chrome followed the sample from a topic
+  without symbol names to an indexed implementation, failure candidates,
+  affected consumers and test suggestions. The human exit decision is deferred.
+- [ ] **Human exit** A new contributor can explain one unfamiliar workflow, locate the relevant implementation and identify what to review without prior knowledge of symbol names.
+
+| Stage / case | Revision and environment | Command or human task | Observed result | Evidence / gaps | Reviewer and decision |
+| --- | --- | --- | --- | --- | --- |
+| J, six strategies | 2916194 plus local edits, Windows, temporary storage | Sample Ask API and Chrome walkthrough | PASS | Cited paths, depth, input/output, mapped tests and scoped follow-ups. Static evidence only. | Deferred |
+| J, separate snapshot | Digest-pinned local Plombery ZIP | `backend/venv/Scripts/python.exe -m scripts.replay_plombery plombery-main.zip` | PASS, 7/7 | Verified source anchor separately from graph hops. Provider transport blocked. | Deferred |
+| J, retrieval regression | Three local archive snapshots | `backend/venv/Scripts/python.exe -m scripts.assistant_matrix` | PASS, 22 requests | Checks static retrieval and unresolved symbols only. | Deferred |
 
 ### K · Comprehensive evaluation
 
@@ -786,6 +838,13 @@ imports have separate project IDs. Changes made by another client or with
 blocked browser storage are outside this session check.
 
 ### H and I acceptance
+
+Desktop evidence review (I2–I4) — READY_FOR_REVIEW. Open a numbered citation
+to highlight its source. Filter by symbol or path, clear the filter or select
+another citation to reveal its source. Back to answer closes the viewer and
+returns to the opening control. Search applies to this reply's retained
+sources only. Exports keep the full evidence. Chrome exercised the sample
+login path, an empty match, uppercase file lookup and keyboard focus return.
 
 The active project name and Git commit prefix or snapshot ID identify the
 conversation. Ask uses the existing single-response endpoint. Stop waiting

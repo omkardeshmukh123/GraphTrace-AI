@@ -318,12 +318,15 @@ def _dependency_highlights(graph, nodes, entity, question):
     exposed = routes and entity.type in {"COMPONENT", "SERVICE"}
     passive = bool(re.search(r"\b(?:called|invoked) (?:from|in)\b|\bgets? called\b", question))
     uses = bool(re.search(rf"\b(?:where|who|what)\b.*(?<!\w){subject}\s+used\b", question))
-    test_review = asks_for_test_impact(intent)
+    test_review = asks_for_test_impact(intent) or bool(REVIEW_CHANGE.fullmatch(question))
     impact = test_review or bool(re.search(r"\b(?:breaks?|affected|impacted|impact|affect)\b|"
                             r"\bwhat (?:would |will )?happen[s]? if (?:i|we|you) "
                             r"(?:change[ds]?|edit(?:ed)?|remove[ds]?|modify|modified)\b", question))
     calls = passive or uses or bool(re.search(r"\b(?:callers?|calls?|calling|invokes?|invoking|called by)\b", question))
-    if test_review and entity.type in CODE_TYPES:
+    tutor = tutor_request(question)
+    if tutor or debugging_subject(question):
+        upstream, calls, routes = False, True, False
+    elif test_review and entity.type in CODE_TYPES:
         upstream = True
         calls = False
     elif handler or exposed:
@@ -343,7 +346,7 @@ def _dependency_highlights(graph, nodes, entity, question):
     else:
         return None
 
-    direct = calls or bool(re.search(r"\b(?:direct|directly)\b", question))
+    direct = not tutor and (calls or bool(re.search(r"\b(?:direct|directly)\b", question)))
     types = {"CALLS"} if calls else DEPENDENCY_TYPES
     title = ("Direct callers" if upstream else "Direct callees") if calls else (
         "Dependents" if upstream else "Dependencies")
@@ -359,7 +362,8 @@ def _dependency_highlights(graph, nodes, entity, question):
         return (path, node.properties.get("line_start") or 0, node.name, key)
 
     edges = sorted(graph.relationships, key=lambda edge: (source_order(edge.source), source_order(edge.target), edge.type))
-    distances, parents, limited = traverse(entity.id, adjacency(edges, types, reverse=upstream), 1 if direct else 3)
+    depth = 1 if direct else 3
+    distances, parents, limited = traverse(entity.id, adjacency(edges, types, reverse=upstream), depth)
     rows = []
     for target in sorted(parents, key=lambda key: (distances[key], source_order(key))):
         if routes and (upstream or exposed) and nodes[target].type != "API_ENDPOINT":
@@ -456,11 +460,40 @@ def technology_comparison(text):
     return tuple(names)
 
 
-def direct_call_subject(text):
-    """A single code identifier in a call lookup must match exactly."""
-    match = re.fullmatch(r"(?:who calls ([\w.]+)|which functions does ([\w.]+) call)",
-                         _conversation_text(text))
+def tutor_request(question):
+    """Only use an exact topic or a qualified name as the starting point."""
+    match = re.fullmatch(r"(?:trace|walk me through|follow) (?:the )?([@\w./:-]+)(?:\(\))?"
+                         r"(?: workflow| flow)?(?: through (?:the|this) (?:project|repository|repo))?", question)
+    if match:
+        return "Workflow trace", match[1]
+    match = re.fullmatch(r"how does (?:the )?(?:module )?([@\w./:-]+)(?:\(\))? (?:process|handle) (?:the )?(?:input|data|requests?)", question)
+    if match:
+        return "Input walkthrough", match[1]
+    return None
+
+
+TRACE_FRAME = re.compile(r'^[ \t]*File "([^"\r\n]+)", line (\d{1,9}), in (\w+)[ \t\r]*$', re.M)
+REVIEW_CHANGE = re.compile(r"what should (?:i|we) review if (?:i|we) (?:change|modify|remove|edit) ([@\w./:-]+)(?:\(\))?")
+
+
+def debugging_subject(question):
+    match = re.fullmatch(
+        r"(?:why (?:might|does|did|would|could|can) ([@\w./:-]+)(?:\(\))? (?:fail|crash|throw|raise an error)"
+        r"|(?:help me )?(?:debug|troubleshoot) ([@\w./:-]+)(?:\(\))?)(?: with [\w.]+)?", question)
     return (match[1] or match[2]) if match else None
+
+
+def exact_function_subject(text):
+    """Call lookups and debugging must not silently substitute a similar symbol."""
+    question = _conversation_text(text)
+    match = re.fullmatch(r"(?:who calls ([\w.]+)|which functions does ([\w.]+) call)", question)
+    tutor = tutor_request(question)
+    if match:
+        return match[1] or match[2]
+    review = REVIEW_CHANGE.fullmatch(question)
+    if review:
+        return review[1]
+    return tutor[1] if tutor else debugging_subject(question)
 
 
 def _conversation_text(text):
@@ -790,12 +823,54 @@ def _upload_evidence(graph, question, endpoints, symbols):
             "truncated": limited}
 
 
+def _project_lesson_evidence(graph):
+    evidence = _project_overview(graph)
+    evidence["highlight_title"] = "Project lesson"
+    # Use the same verified example at every depth. Prefer a cross-file call.
+    nodes = {node.id: node for node in graph.nodes}
+
+    def production(node):
+        path = node.properties.get("path") or ""
+        return (node.type in {"METHOD", "FUNCTION"} and path and _source(node)["excerpt"]
+                and not re.search(r"(?:^|/)(?:tests?/|test_|fixtures?/|examples?/)", path, re.I))
+
+    candidates = ((nodes[edge.source], nodes[edge.target]) for edge in graph.relationships
+                  if edge.type == "CALLS" and edge.source in nodes and edge.target in nodes)
+    def example_order(pair):
+        caller, callee = pair
+        return (caller.properties["path"] == callee.properties["path"],
+                caller.properties["path"], caller.properties.get("line_start") or 0, caller.name,
+                callee.properties["path"], callee.properties.get("line_start") or 0, callee.name)
+
+    pair = min(((a, b) for a, b in candidates if a.id != b.id and production(a) and production(b)),
+               key=example_order, default=None)
+    if pair:
+        caller, callee = pair
+        evidence["implementations"] = [_cite(nodes, caller, [caller.id]),
+            {**_cite(nodes, callee, [caller.id, callee.id]), "edge_types": ["CALLS"]}]
+    return evidence
+
+
 def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
     # Preserve case-sensitive route paths before normalizing conversational words.
     endpoints = {method.upper() + " " + path.rstrip(".!") for method, path in ROUTE_FOCUS.findall(question)}
     symbols = {name.rstrip(".") for name in SYMBOL_FOCUS.findall(question)}
     original = question
     question = _conversation_text(question)
+    frames = list(TRACE_FRAME.finditer(original))
+    if frames:
+        # Keep diagnostic text local. Never read the path from the host filesystem.
+        path, number, name = frames[-1].groups()
+        matches = [(1, node) for node in graph.nodes if node.type in {"METHOD", "FUNCTION"}
+                   and node.properties.get("path") == path.replace("\\", "/")
+                   and node.name == name
+                   and (node.properties.get("line_start") or 0) <= int(number) <= (node.properties.get("line_end") or 0)]
+        return _resolve_candidates(graph, matches, "debug " + name.casefold(), "exact")
+    if question.startswith("traceback (most recent call last):"):
+        return {"status": "no_entity", "candidates": []}
+    if re.fullmatch(r"(?:teach me|explain|show me) how (?:this|the|our) (?:project|repo|repository|codebase) works"
+                    r"(?: for (?:a )?(?:beginner|intermediate|advanced)(?: developer)?)?", question):
+        return _project_lesson_evidence(graph)
     if re.fullmatch(r"(?:give me (?:an? )?|show )?(?:offline|local) project summary[?.!]*", question):
         evidence = _project_overview(graph)
         evidence["highlight_title"] = "Local project summary"
@@ -810,8 +885,10 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
             named = [(len(node.name), node) for node in scoped
                      if re.search(rf"(?<!\w){re.escape(node.name)}(?!\w)", subject, re.I)]
             return _resolve_candidates(graph, named, question, "exact")
-    if re.fullmatch(r"(?:(?:i'm|i am) new here[,! ]+)?(?:where should i start(?: reading)?|"
-                    r"which files should i read first|give me a reading order)(?: in this project)?[?.!]*", question):
+    if re.fullmatch(r"(?:(?:(?:i'm|i am) new here|i just joined the team)[,! ]+)?"
+                    r"(?:where should i start(?: reading)?|which files should i read first|"
+                    r"walk me through the files i should read first|give me a reading order)"
+                    r"(?:(?: in)? this (?:project|repository|repo))?[?.!]*", question):
         evidence = _project_overview(graph)
         evidence["highlight_title"] = "Suggested reading order"
         return evidence
@@ -826,9 +903,12 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
                    (item.name in symbols or item.properties.get("reference") in symbols)]
         return _resolve_candidates(graph, matches, question, "exact")
     walkthrough = FILE_TOUR.fullmatch(original.strip())
-    if walkthrough and not references:
-        path = walkthrough[1]
-        symbols = sorted((node for node in graph.nodes if node.type in {"CLASS", "FUNCTION", "METHOD"}
+    module = re.fullmatch(r"how does (?:the )?(?:module )?([\w./-]+\.(?:py|tsx?|jsx?)) (?:process|handle) (?:input|data|requests?)[?.!]*",
+                          original.strip(), re.I)
+    if (walkthrough or module) and not references:
+        path = (walkthrough or module)[1]
+        kinds = {"FUNCTION", "METHOD"} if module else {"CLASS", "FUNCTION", "METHOD"}
+        symbols = sorted((node for node in graph.nodes if node.type in kinds
                           and node.properties.get("path") == path),
                          key=lambda node: (node.properties.get("line_start") or 0, node.id))
         if not symbols:
@@ -837,7 +917,7 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
         return {"status":"resolved", "scope":"project", "entity":nodes[graph.project_id],
                 "overview":{"node_count":len(nodes), "relationship_count":len(graph.relationships),
                             "counts":dict(Counter(node.type for node in graph.nodes))},
-                "highlights":[], "documents":[], "tests":[], "highlight_title":"File walkthrough",
+                "highlights":[], "documents":[], "tests":[], "highlight_title":"Module inputs" if module else "File walkthrough",
                 "implementations":[_cite(nodes, node, [node.id]) for node in symbols],
                 "test_status":None, "documentation_status":None}
     project_kind = _project_intent(question) if not references else None
@@ -873,10 +953,22 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
             technology = technologies.pop()
             if usage or re.match(rf"(?:the |our |this )?{re.escape(technology)}\b", question[explanation.end():]):
                 return _project_overview(graph, "technologies", technology=technology)
-    subject = direct_call_subject(original)
+    subject = exact_function_subject(original)
     if subject and not references:
-        exact = [(1, node) for node in graph.nodes if node.type in {"METHOD", "FUNCTION"}
+        eligible = CODE_TYPES if REVIEW_CHANGE.fullmatch(question) else {"METHOD", "FUNCTION"}
+        exact = [(1, node) for node in graph.nodes if node.type in eligible
                  and subject in {node.name.casefold(), str(node.properties.get("reference", "")).casefold().split("::")[-1]}]
+        if not exact and tutor_request(question):
+            # Topic aliases select candidates only. The graph must still prove every hop.
+            aliases = {"authentication": {"login", "authenticate", "sign_in", "signin"},
+                       "registration": {"register", "sign_up", "signup"}}
+            entries = aliases.get(subject, set())
+            if entries:
+                # A topic asks for a traceable example. Ties stay ambiguous.
+                starts = {edge.source for edge in graph.relationships if edge.type == "CALLS"}
+                definitions = [(1 + int(node.id in starts), node) for node in graph.nodes if node.type in {"METHOD", "FUNCTION"}
+                               and node.name.casefold() in entries]
+                return _resolve_candidates(graph, definitions, question, "keyword")
         return _resolve_candidates(graph, exact, question, "exact")
     matches = []
     mode = "exact"
@@ -929,6 +1021,10 @@ def _entity_evidence(graph, entity, question, mode):
     paths = None
     if entity.type in CODE_TYPES | {"API_ENDPOINT", "SERVICE", "COMPONENT"}:
         paths = _dependency_highlights(graph, nodes, entity, question)
+        tutor = tutor_request(question)
+        if paths and entity.type in {"FUNCTION", "METHOD"} and (debugging_subject(question) or tutor):
+            paths["highlight_title"] = tutor[0] if tutor else "Debugging checklist"
+            paths["highlights"].insert(0, {**_cite(nodes, entity, [entity.id]), "type": entity.type})
     if paths is None:
         paths = {"highlights": [{**_cite(nodes, entity, [entity.id]), "type": entity.type}]}
     test_report = related_tests(graph, entity.id)
@@ -951,8 +1047,12 @@ def _entity_evidence(graph, entity, question, mode):
         "documents": related(docs_report["sections"], docs_report),
         "test_status": test_report["status"], "documentation_status": docs_report["status"],
     }
-    if paths.get("highlight_title") == "Dependents" and re.search(r"\btests?\b", question):
-        _route_test_suggestions(graph, nodes, evidence)
+    if paths.get("highlight_title") == "Dependents":
+        review = REVIEW_CHANGE.fullmatch(question)
+        if review:
+            evidence["highlight_title"] = "Change review"
+        if review or re.search(r"\btests?\b", question):
+            _route_test_suggestions(graph, nodes, evidence)
     return evidence
 
 

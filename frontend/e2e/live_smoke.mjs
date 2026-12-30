@@ -218,15 +218,31 @@ try {
     await page.setViewportSize({width:1440,height:900});
   }
   const citation = callAnswer.locator('.ask-citation').first();
+  const focusMode = page.getByRole('button',{name:'Focus mode',exact:true});
+  await focusMode.click({timeout:3000});
+  assert.equal(await page.locator('.rail').isVisible(), false);
+  assert.equal(await page.locator('.topbar').isVisible(), false);
+  await page.reload();
+  await page.locator('.ask-workspace[data-focus=true]').waitFor({timeout:5000});
+  await focusMode.click();
+  assert.ok(await page.locator('.rail').isVisible());
   await citation.click();
   const citedSource = page.getByRole('dialog',{name:'Project evidence'}).locator('article:focus');
   await citedSource.waitFor({timeout:3000});
   assert.match(await citedSource.innerText(), /auth_service\.py:\d+/);
   assert.match(await citedSource.locator('pre').innerText(), /def login/);
+  const pane = await page.locator('.ask-drawer[open]').boundingBox();
+  const thread = await page.locator('.ask-transcript').boundingBox();
+  assert.ok(thread.x + thread.width <= pane.x + 1);
+  await page.locator('#evidence-question').fill('draft alongside evidence',{timeout:3000});
   await page.keyboard.press('Escape');
+  await page.locator('.ask-drawer[open]').waitFor({state:'detached',timeout:3000});
   assert.ok(await citation.evaluate(node => document.activeElement === node));
   await page.locator('#evidence-question').fill('unsent follow-up');
+  await page.setViewportSize({width:1024,height:768});
   await citation.click();
+  assert.ok(await page.locator('.ask-drawer:modal').count());
+  await page.setViewportSize({width:1440,height:900});
   await citedSource.getByRole('link',{name:'Open in editor'}).click();
   await page.waitForURL(/\/editor\?.*line=\d+/);
   await page.goBack();
@@ -238,6 +254,16 @@ try {
   await inspect.click();
   const drawer = page.getByRole('dialog',{name:'Project evidence'});
   assert.match(await drawer.innerText(), /login.*CALLS.*verify_password/s);
+  const filter = drawer.getByRole('searchbox',{name:'Filter evidence'});
+  await filter.fill('missing-file-93487',{timeout:3000});
+  assert.equal(await drawer.locator('article:visible').count(),0);
+  await drawer.getByText('No matching sources').waitFor({timeout:3000});
+  await filter.fill('AUTH_SERVICE.PY');
+  assert.ok(await drawer.locator('article:visible').count());
+  await drawer.getByRole('button',{name:'Clear filter'}).click();
+  await drawer.getByRole('button',{name:'Back to answer'}).click();
+  assert.ok(await inspect.evaluate(node => document.activeElement === node));
+  await inspect.click();
   await drawer.getByText('Inspect source').first().click();
   assert.match(await drawer.locator('pre').first().innerText(), /login|verify_password/);
   assert.match(await drawer.getByRole('link',{name:'Open in editor'}).first().getAttribute('href'), /editor\?nodeId=.*line=/);
@@ -292,6 +318,11 @@ try {
     assert.equal(layout.shell, 0, JSON.stringify(layout));
     assert.ok(layout.composer <= height + 0.5);
     assert.ok(layout.transcript > 0);
+    const jump = page.getByRole('button',{name:'Jump to latest'});
+    await jump.click({timeout:3000});
+    await jump.waitFor({state:'hidden',timeout:3000});
+    assert.ok(await page.locator('.ask-transcript').evaluate(pane =>
+      pane.scrollHeight - pane.scrollTop - pane.clientHeight < 2));
   }
   await page.setViewportSize({width:1440,height:900});
   console.log('PASS Ask AI keeps scrolling inside the transcript on desktop and mobile');
@@ -302,6 +333,23 @@ try {
   assert.match(await tour.innerText(), /verify_password.*src\/auth_service\.py:\d+/);
   assert.ok(await tour.locator('.ask-citation').count() > 0);
   console.log('PASS offline reading order for an explicit file with line citations');
+  for (const [question, expected] of [
+    ['How does this module process input?', /username.*password/s],
+    ['Teach me how this repository works in simple terms', /e-commerce/i],
+    ['Where should I start reading?', /README\.md/i],
+    ['Trace authentication through the project.', /login.*verify_password.*unresolved/is],
+    ['How does this function process input?', /find_by_username\(username\)/],
+    ['Why did it fail with ValueError?', /ValueError.*test_auth_service_invalid_credentials/s],
+    ['What should I review if I change this?', /Direct.*unverified/s],
+  ]) {
+    await mentionInput.fill(question);
+    await page.getByRole('button',{name:'Send question'}).click();
+    const result = page.locator('.ask-turn').last().locator('.ask-answer');
+    await result.waitFor({timeout:10000});
+    assert.match(await result.innerText(), expected);
+    assert.ok(await result.locator('.ask-citation').count());
+  }
+  console.log('PASS contributor walkthrough, scoped developer, diagnostic and change follow-ups');
   const defaultTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   const prompt = 'Who calls verify_password?';
   const apiPattern = '**/api/projects/*/ask';

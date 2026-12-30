@@ -52,6 +52,28 @@ test('compare three recent technologies only within a continuous topic', () => {
   assert.equal(contextualQuestion('compare all three', [first,first,technology('React')]),'compare all three')
 })
 
+test('a module input follow-up needs one project-local file', () => {
+  const moduleTurn = (paths:string[]) => ({reply:{evidence:{status:'resolved',scope:'project',
+    highlight_title:'File walkthrough', implementations:paths.map(path => ({path}))}}}) as unknown as typeof first
+  const prompt = 'How does this module process input?'
+  assert.equal(contextualQuestion(prompt,[moduleTurn(['src/auth.py','src/auth.py'])]), 'How does src/auth.py process input?')
+  for (const paths of [[], ['src/a.py','src/b.py'], ['../other.py']]) {
+    assert.equal(contextualQuestion(prompt,[moduleTurn(paths)]), prompt)
+  }
+})
+
+test('a workflow keeps its qualified starting point for diagnosis and review', () => {
+  const reference = 'src/auth_service.py::AuthService.login'
+  const trace = {reply:{evidence:{status:'resolved',scope:'symbol',highlight_title:'Workflow trace',
+    entity:{name:'login',properties:{reference}}}}} as unknown as typeof first
+  for (const question of ['Why did it fail with ValueError?', 'Why might this request fail?', 'What should I review if I change this?',
+    'How does this function process input?']) {
+    assert.ok(contextualQuestion(question,[trace]).includes('@' + reference))
+    assert.equal(contextualQuestion(question,[{...trace,stale:true}]),question)
+  }
+  assert.equal(contextualQuestion('How does this project work?', [trace]), 'How does this project work?')
+})
+
 test('former and latter resolve two distinct qualified subjects within a topic', () => {
   const symbol = (reference: string) => ({reply:{ evidence:{status:'resolved', scope:'symbol',
     entity:{name:'login',id:reference,properties:{reference}}}}}) as unknown as typeof first

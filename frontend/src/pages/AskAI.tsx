@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Download, Ellipsis, FileSearch, GitFork, Pencil, RefreshCw, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { ArrowDown, Copy, Download, Ellipsis, FileSearch, GitFork, Maximize2, Minimize2, Pencil, RefreshCw, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { lexer, type Token } from 'marked';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, isDemoMode } from '../api';
@@ -29,11 +30,28 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
   });
   const [input, setInput] = useState(initialQuestion || saved[0]?.draft || '');
   const [style, setStyle] = useState('');
+  const [focusMode, setFocusMode] = useState(() => {
+    try { return sessionStorage.getItem('graphtrace.ask.focus') === 'true'; }
+    catch { return false; }
+  });
   const [paper, setPaper] = useState(() => {
     try { return sessionStorage.getItem('graphtrace.ask.light') === 'true'; }
     catch { return false; }
   });
   const [project, setProject] = useState<Awaited<ReturnType<typeof api.getProject>>>();
+  useEffect(() => {
+    const closeEvidence = () => document.querySelector<HTMLDialogElement>('.ask-drawer[open]:not(:modal)')?.close();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) closeEvidence();
+    };
+    const wide = window.matchMedia('(min-width: 1280px)');
+    wide.addEventListener('change', closeEvidence);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      wide.removeEventListener('change', closeEvidence);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     api.getProject(projectId, controller.signal).then(setProject).catch(() => setProject(undefined));
@@ -67,6 +85,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
   const [chatVersion, setChatVersion] = useState(0);
   const [revision, setRevision] = useState<{ index: number; question: string }>();
   const transcript = useRef<HTMLDivElement>(null);
+  const [showJump, setShowJump] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [mention, setMention] = useState<{ start: number; end: number; term: string }>();
   const [options, setOptions] = useState<GraphNode[]>([]);
@@ -206,11 +225,21 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
       restorePosition.current = undefined;
       followLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 100;
     }
-    pane?.addEventListener('scroll', trackScroll);
-    return () => pane?.removeEventListener('scroll', trackScroll);
+    if (!pane) return;
+    const updateJump = () => setShowJump(turns.length > 0 && pane.scrollHeight - pane.scrollTop - pane.clientHeight > 32);
+    const resize = new ResizeObserver(updateJump);
+    resize.observe(pane);
+    if (pane.firstElementChild) resize.observe(pane.firstElementChild);
+    pane.addEventListener('scroll', trackScroll);
+    pane.addEventListener('scroll', updateJump);
+    return () => {
+      resize.disconnect();
+      pane.removeEventListener('scroll', trackScroll);
+      pane.removeEventListener('scroll', updateJump);
+    };
   }, [turns]);
 
-  return <section className="ask-workspace" data-paper={paper} aria-labelledby="ask-title" onClickCapture={event => {
+  return <section className="ask-workspace" data-focus={focusMode} data-paper={paper} aria-labelledby="ask-title" onClickCapture={event => {
     if (!(event.target instanceof Element) || !event.target.closest('a[href]')) return;
     try {
       const chats = restoreChats(sessionStorage.getItem(storageKey) ?? '[]');
@@ -229,6 +258,14 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
         </small>
       </div>
       {project && <small className="ask-connection">{isDemoMode ? 'Demo' : 'Project connected'}</small>}
+      <button className="ask-new ask-focus" type="button" aria-label="Focus mode" aria-pressed={focusMode}
+        title={focusMode ? 'Restore navigation' : 'Focus mode'} onClick={() => {
+          setFocusMode(!focusMode);
+          try { sessionStorage.setItem('graphtrace.ask.focus', String(!focusMode)); }
+          catch { setStorageError(true); }
+        }}>
+        {focusMode ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+      </button>
       <button className="ask-new ask-palette" type="button" aria-pressed={paper} aria-label="Light reading mode"
         title={paper ? 'Use project theme' : 'Light reading mode'} onClick={() => {
           setPaper(!paper);
@@ -342,6 +379,12 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
       </ol>}
     </div>
     <footer className="ask-footer">
+      {showJump && <button type="button" className="ask-jump" aria-label="Jump to latest" title="Jump to latest"
+        onClick={() => {
+          const pane = transcript.current;
+          if (pane) pane.scrollTo({top:pane.scrollHeight});
+          editor.current?.focus({preventScroll:true});
+        }}><ArrowDown size={17} /></button>}
       <form className="ask-composer" onSubmit={event => {
         event.preventDefault();
         void ask(input);
@@ -504,10 +547,32 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
       })}
     </div>;
 
+  const opener = useRef<HTMLElement | null>(null);
+  const [filter, setFilter] = useState('');
+  const [selectedSource, setSelectedSource] = useState<string>();
+  const query = filter.trim().toLowerCase();
+  const matches = (name: string, path = '') => !query || (name + ' ' + path).toLowerCase().includes(query);
+  const matchingRows = rows.filter(item => matches(item.name, item.path ?? ''));
+  function openEvidence() {
+    const panel = drawer.current;
+    if (!panel) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (panel.open) return;
+    panel.closest('.ask-workspace')?.querySelector<HTMLDialogElement>('.ask-drawer[open]')?.close();
+    if (window.matchMedia('(min-width: 1280px)').matches) panel.show();
+    else panel.showModal();
+    panel.scrollTo({top:0});
+  }
+
   function inspectCitation(id: string) {
     const panel = drawer.current;
     if (!panel) return;
-    panel.showModal();
+    openEvidence();
+    // Reveal the cited row before moving keyboard focus, even after a search.
+    flushSync(() => {
+      setFilter('');
+      setSelectedSource(id);
+    });
     const article = Array.from(panel.querySelectorAll('article')).find(item => item.dataset.source === id);
     if (!article) return;
     const details = article.querySelector('details');
@@ -519,6 +584,10 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
     [...new Set(answer?.status === 'generated' ? answer.claims.flatMap(claim => claim.citations) : [])]
       .map((id, index) => [id, index + 1]),
   );
+  const entityOnly = result?.status === 'resolved' && citationNumbers.has(result.entity.id)
+    && !rows.some(row => row.id === result.entity.id);
+  const showEntity = entityOnly && matches(result.entity.name);
+  const matchCount = matchingRows.length + Number(showEntity);
   const download = (content: string, name: string, type: string) => {
     const url = URL.createObjectURL(new Blob([content], { type }));
     const link = document.createElement('a');
@@ -639,8 +708,28 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
           {claims.map((claim, index) => supporting.has(index) ? renderClaim(claim, index) : null)}
         </div>
       </details>}
-      <dialog ref={drawer} className="ask-drawer" aria-label="Project evidence">
-        <header><strong>Project evidence</strong><button className="ask-new" onClick={() => drawer.current?.close()}>Close</button></header>
+      <dialog ref={drawer} className="ask-drawer" aria-label="Project evidence" onClose={() => {
+        setFilter('');
+        setSelectedSource(undefined);
+        if (!document.querySelector('.ask-drawer[open]')) opener.current?.focus({preventScroll:true});
+      }}>
+        <header>
+          <strong>Project evidence</strong>
+          <button className="ask-action" onClick={() => {
+            drawer.current?.close();
+            opener.current?.closest('.ask-turn')?.scrollIntoView({block:'start'});
+          }}>Back to answer</button>
+          <button className="ask-new" onClick={() => drawer.current?.close()}>Close</button>
+          <div className="ask-filter">
+            <FileSearch size={16} aria-hidden="true" />
+            <input type="search" aria-label="Filter evidence" placeholder="Find a file or symbol" value={filter}
+              onChange={event => {
+                setFilter(event.target.value);
+                drawer.current?.scrollTo({top:0});
+              }} />
+            {filter && <button className="ask-action" onClick={() => setFilter('')}>Clear filter</button>}
+          </div>
+        </header>
         <p>{submitted}</p>
         <Link to={graphLink(result.entity.id)}>Explore {result.entity.name} in the graph</Link>
         <p>{rows.length} retained results · {result.retrieval_mode ?? 'Graph lookup'}</p>
@@ -655,13 +744,16 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
           onClick={() => download(JSON.stringify(result, null, 2),'graphtrace-snapshot.json','application/json')}>
           Save displayed evidence
         </button>
-        {citationNumbers.has(result.entity.id) && !rows.some(row => row.id === result.entity.id) &&
-          <article tabIndex={-1} data-source={result.entity.id}>
+        {query && <p role="status">{matchCount ? `${matchCount} of ${rows.length + Number(entityOnly)} sources` : 'No matching sources'}</p>}
+        {showEntity &&
+          <article tabIndex={-1} data-source={result.entity.id} data-selected={selectedSource === result.entity.id}>
+            <small className="ask-source-number">[{citationNumbers.get(result.entity.id)}] </small>
             <strong>{result.entity.name}</strong>
             <p>This citation identifies a graph entity. No retained excerpt accompanies it.</p>
           </article>}
-        {rows.map(item =>
-          <article key={item.id} tabIndex={-1} data-source={item.id}>
+        {matchingRows.map(item =>
+          <article key={item.id} tabIndex={-1} data-source={item.id} data-selected={selectedSource === item.id}>
+            {citationNumbers.has(item.id) && <small className="ask-source-number">[{citationNumbers.get(item.id)}] </small>}
             <Link to={graphLink(item.id)}>{item.name}</Link>
             {item.graph_path.length > 1 && item.edge_types?.length === item.graph_path.length - 1 &&
               <div className="ask-hops"><small>Stored graph direction · {item.type ?? 'Entity'}</small>
@@ -735,7 +827,7 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
       <button type="button" className="ask-action ask-save" aria-label="Save response" title="Save response" onClick={() =>
         download(responseMarkdown(), 'graphtrace-response.md', 'text/markdown;charset=utf-8')}><Download /></button>
       {result?.status === 'resolved' && <button type="button" className="ask-action ask-explore" aria-label="Explore evidence"
-        onClick={() => drawer.current?.showModal()}><FileSearch />Evidence</button>}
+        onClick={openEvidence}><FileSearch />Evidence</button>}
     </div>
     {result?.status === 'resolved' && onClarify && ['FUNCTION','METHOD'].includes(result.entity.type) &&
       typeof result.entity.properties.reference === 'string' && /^[\w./-]+::[\w.]+$/.test(result.entity.properties.reference) &&

@@ -372,11 +372,14 @@ def test_conversation_direction(project, question, direction, names):
     assert {item["name"] for item in data["highlights"]} == names
 
 
-def test_first_reading_path_uses_available_sources_only(project, monkeypatch):
+@pytest.mark.parametrize("question", ["I'm new here, where should I start reading?",
+                                      "I just joined the team, where should I start reading this repo?",
+                                      "Walk me through the files I should read first."])
+def test_first_reading_path_uses_available_sources_only(project, monkeypatch, question):
     client, project_id = project
     monkeypatch.setattr("backend.app.provider.ProviderRuntime.post",
                         lambda *args, **kwargs: pytest.fail("Reading path should be local"))
-    body = client.post(f"/projects/{project_id}/ask", json={"question": "I'm new here, where should I start reading?"}).json()
+    body = client.post(f"/projects/{project_id}/ask", json={"question": question}).json()
     assert body["answer"]["model"] == "Static graph"
     sources = {item["id"]: item for key in ("documents", "implementations") for item in body["evidence"][key]}
     claims = body["answer"]["claims"]
@@ -385,6 +388,7 @@ def test_first_reading_path_uses_available_sources_only(project, monkeypatch):
     for claim in claims:
         row = sources[claim["citations"][0]]
         assert row["path"] in claim["text"] and row["excerpt"]
+        assert "Look for" in claim["text"] and row["name"] in claim["text"]
         assert row["path"] not in paths
         paths.add(row["path"])
 
@@ -414,6 +418,118 @@ def test_direct_calls_are_local_and_directional(project, monkeypatch, question, 
         assert (caller, callee) in pairs
         assert claim["text"].index(caller) < claim["text"].index(callee)
         assert row["edge_types"] == ["CALLS"]
+
+
+def test_debugging_uses_source_and_static_calls_without_inference(project, monkeypatch):
+    client, project_id = project
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Static debugging should not contact a provider")
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", unexpected)
+    for question in ("Why might AuthService.login fail?", "Help me debug AuthService.login"):
+        reply = client.post(f"/projects/{project_id}/ask", json={"question": question}).json()
+        answer = reply["answer"]
+        assert answer["status"] == "generated"
+        assert answer["model"] == "Static graph"
+        rows = {row["id"]: row for row in reply["evidence"]["highlights"]}
+        claims = answer["claims"]
+        clue = next(c for c in claims if "ValueError" in c["text"])
+        source = rows[clue["citations"][0]]
+        assert source["path"] == "src/auth_service.py" and "raise ValueError" in source["excerpt"]
+        assert "verify_password" in " ".join(c["text"] for c in claims)
+        assert "traceback" in claims[0]["text"].lower()
+        assert all(c["citations"] for c in claims)
+
+    clean = client.post(f"/projects/{project_id}/ask", json={"question": "Why does AuthService.verify_password() fail?"}).json()
+    assert clean["answer"]["model"] == "Static graph"
+    assert all("ValueError" not in c["text"] for c in clean["answer"]["claims"])
+    for name, status in [("login", "ambiguous"), ("missing.login", "no_entity")]:
+        reply = client.post(f"/projects/{project_id}/ask", json={"question": f"Why does {name} fail?"}).json()
+        assert reply["evidence"]["status"] == status
+        assert reply["answer"]["status"] == "insufficient_evidence"
+
+
+def test_contributor_walkthrough(project, monkeypatch):
+    client, project_id = project
+    def reject(*args, **kwargs):
+        raise AssertionError("Unexpected inference")
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", reject)
+
+    def ask(question):
+        response = client.post(f"/projects/{project_id}/ask", json={"question": question})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["answer"].get("model") == "Static graph", data["answer"]
+        evidence = data["evidence"]
+        sources = {evidence["entity"]["id"]}
+        sources.update(row["id"] for key in ("highlights", "tests", "documents", "implementations")
+                       for row in evidence[key])
+        for claim in data["answer"]["claims"]:
+            assert claim["citations"] and set(claim["citations"]) <= sources
+        return evidence, "\n".join(c["text"] for c in data["answer"]["claims"])
+
+    styles = [ask("Teach me how this repository works" + suffix)
+              for suffix in (" in simple terms", "", " in detail")]
+    assert len({body for _, body in styles}) == 3
+    assert "e-commerce" in styles[0][1].lower() and "prerequisite" in styles[0][1].lower()
+    assert "Architecture" in styles[1][1] and "trade-off" in styles[2][1].lower()
+    assert "calls" in styles[2][1] and "src/" in styles[2][1]
+    assert all(data["documents"][0]["id"] == styles[0][0]["documents"][0]["id"] for data, _ in styles)
+    trace, body = ask("Trace authentication through the project.")
+    assert trace["entity"]["properties"]["reference"] == "src/auth_service.py::AuthService.login"
+    assert "find_by_username" in body and "verify_password" in body
+    assert "generate_token" in body and "unresolved" in body.lower()
+    assert any(row["edge_types"] == ["CALLS", "CALLS"] for row in trace["highlights"][1:])
+    assert all(row["graph_path"][0]["id"] == trace["entity"]["id"] for row in trace["highlights"])
+    _, developer = ask("How does AuthService.login process input?")
+    assert "username" in developer and "password" in developer and "return" in developer.lower()
+    assert "find_by_username(username)" in developer
+    _, debug = ask("Why did @src/auth_service.py::AuthService.login fail with ValueError?")
+    assert "ValueError" in debug and "test_auth_service_invalid_credentials" in debug
+    assert "runtime" in debug and "unverified" in debug.lower()
+    assert "if not user" in debug and "verify_password" in debug
+    _, mismatch = ask("Why did AuthService.login fail with TimeoutError?")
+    assert "not found" in mismatch and "ValueError" in mismatch
+    _, impact = ask("What should I review if I change @src/auth_service.py::AuthService.verify_password?")
+    assert "Direct" in impact and "Indirect" in impact and "login" in impact
+    assert "review" in impact.lower() and "unverified" in impact.lower()
+    assert "return" in impact.lower() and "login" in impact
+
+
+def test_tutor_boundaries(project, monkeypatch):
+    client, project_id = project
+    def offline(*args, **kwargs):
+        raise AssertionError("No provider should receive diagnostic text")
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", offline)
+    def ask(question):
+        result = client.post(f"/projects/{project_id}/ask", json={"question": question}).json()
+        return result["evidence"]["status"], " ".join(c["text"] for c in result["answer"].get("claims", []))
+
+    assert ask("Trace login.") == ("ambiguous", "")
+    assert ask("Trace the login workflow.") == ("ambiguous", "")
+    assert ask("Trace purchase_not_here.") == ("no_entity", "")
+    assert ask("Trace authentication through the project.")[0] == "resolved"
+    assert ask("Trace this.") == ("no_entity", "")
+    assert ask("What should I review if I change missing.login?") == ("no_entity", "")
+    assert ask("Why might login fail?") == ("ambiguous", "")
+    assert ask("Traceback (most recent call last):\nValueError: PRIVATE_TEXT") == ("no_entity", "")
+    status, text = ask("How does src/auth_service.py process input?")
+    assert status == "resolved" and "username" in text and "verify_password" in text
+    assert "src/controllers.py" not in text and "src/auth_service.py" in text
+    assert ask("How does missing/billing.py process input?") == ("no_entity", "")
+    _, js = ask("How does AuthContext.login process input?")
+    assert "username" in js and "password" in js and "apiClient.post" in js
+    assert "return true" in js and "return false" in js
+    _, module = ask("How does frontend/auth_context.js process input?")
+    assert "username" in module and "login" in module
+    assert "src/auth_service.py" not in module
+    status, text = ask('Traceback (most recent call last):\n  File "src/auth_service.py", line 20, in login\n'
+                       'ValueError: PRIVATE_TEXT')
+    assert status == "resolved" and "ValueError" in text and "PRIVATE_TEXT" not in text
+    assert "line 20" in text and "unverified" in text.lower()
+    assert ask('File "missing.py", line 20, in login\nValueError: PRIVATE_TEXT') == ("no_entity", "")
+    assert ask('File "src/auth_service.py", line 999, in login\nValueError: PRIVATE_TEXT') == ("no_entity", "")
 
 
 def test_exact_path_and_fixture_disambiguation(project):
