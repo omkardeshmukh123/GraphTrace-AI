@@ -1,6 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { contextualQuestion } from '../src/conversation.ts'
+import { citedEntity, contextualQuestion, restoreChats } from '../src/conversation.ts'
+
+test('a cited focus can carry its own retained code even when it has no related rows', () => {
+  const source = {status:'available',path:'src/handler.py',line_start:54,line_end:100,
+    text:'def upload():\n    save()\n    par',truncated:true}
+  const node = {id:'target',name:'upload',type:'FUNCTION',properties:{source_excerpt:source}}
+  const citation = citedEntity(node)
+  assert.equal(citation?.line_start,54)
+  assert.equal(citation?.line_end,55)
+  assert.equal(citation?.excerpt,'def upload():\n    save()')
+  assert.deepEqual(citation?.graph_path,[{id:'target',name:'upload'}])
+  assert.equal(citedEntity({...node,properties:{}}),undefined)
+  assert.equal(citedEntity({...node,properties:{source_excerpt:{...source,status:'unavailable'}}}),undefined)
+  assert.equal(citedEntity({...node,properties:{source_excerpt:{...source,line_start:-3}}}),undefined)
+})
 
 const first = { question: 'How does FastAPI work and why did we choose it?', reply: { evidence: {
   status: 'resolved', scope: 'project', inventory: 'technologies', inventory_total: 1, highlights: [{name:'FastAPI'}]
@@ -15,7 +29,6 @@ test('an ambiguous answer clears focus', () => {
   assert.equal(contextualQuestion('tell me more', [first, ambiguous]), 'tell me more')
 })
 
-import { restoreChats } from '../src/conversation.ts'
 test('restore legacy chat and recover interrupted requests independently', () => {
   const old = restoreChats('[{"id":1,"question":"hello"}]')
   assert.equal(old[0].turns[0].stopped, true)
@@ -122,7 +135,18 @@ test('restore each draft and reading position without accepting malformed storag
   assert.equal(chats[1].draft,undefined)
   assert.equal(chats[1].scroll,undefined)
 })
+test('citation return is isolated to the live turn in each conversation', () => {
+  const citation = {turn:1,source:'source-1'}
+  const turns = [{id:1,question:'Where?'}]
+  const chats = restoreChats(JSON.stringify([{turns,citation}, {turns:[{...turns[0],stale:true}],citation},
+    {turns,citation:{...citation,turn:2}}, {turns,citation:{turn:1,source:[]}}]))
+  assert.deepEqual(chats.map(c => c.citation),[citation,undefined,undefined,undefined])
+})
+
 test('keep unsent drafts in history without creating empty conversations', () => {
+  const reading = restoreChats(JSON.stringify([{turns:[],expanded:[0,2,-1,1.5,'bad',2]}, {turns:[],draft:'draft',expanded:{}}]))
+  assert.deepEqual(reading[0].expanded,[0,2])
+  assert.equal(reading[1].expanded,undefined)
   const restored = restoreChats(JSON.stringify([{turns:[]}, {turns:[],draft:'work in progress'}, {turns:[], draft:' '}]))
   assert.equal(restored.length,2)
   assert.equal(restored[1].draft,'work in progress')

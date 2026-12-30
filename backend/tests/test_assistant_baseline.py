@@ -131,6 +131,18 @@ def test_shareable_baseline_uses_allowlist_for_redaction():
     assert result[0]["provider_calls"] == 0
 
 
+def test_ranking_diagnostics_keep_ties_and_selected_rank_without_identifiers():
+    from scripts.assistant_baseline import ranking_diagnostics
+    from types import SimpleNamespace
+
+    candidates = [(1, SimpleNamespace(id="private")), (3, SimpleNamespace(id="winner")),
+                  (1, SimpleNamespace(id="other"))]
+    assert ranking_diagnostics(candidates, "other") == {
+        "candidate_count": 3, "top_ties": 1, "selected_rank": 2}
+    assert ranking_diagnostics(candidates, None)["selected_rank"] is None
+    assert ranking_diagnostics([], "private")["top_ties"] == 0
+
+
 def test_truncated_source_requires_valid_end_and_snapshot_digest():
     from scripts.assistant_baseline import audit_sources
     node = SimpleNamespace(name="a",type="FUNCTION",properties={
@@ -153,6 +165,38 @@ def test_provenance_counts_only_edges_with_local_endpoints_and_preserves_review_
     assert report["provenance"] == {"manual":1,"inferred":1,"candidate":1}
     assert report["dangling_edges"] == 1
     assert report["duplicate_edges"] == 0
+
+
+def test_matrix_result_excludes_untrusted_question_and_provider_fields():
+    from scripts.assistant_matrix import public_result
+    reply = {"answer": {"status": "generated", "claims": [{"text": "private"}]},
+             "evidence": {"entity": {"name": "private"}}}
+    assert public_result("sample", 1, "first", 12, reply) == {
+        "project": "sample", "case": 1, "run": "first", "ms": 12, "status": "generated"}
+
+
+def test_matrix_checks_the_actual_cited_slice_even_for_prefixed_zip_members():
+    from scripts.assistant_matrix import matches_archive
+
+    files = {"repo/src/api.py": ["# heading", "def run():", "    save()"]}
+    row = {"path": "src/api.py", "line_start": 2, "line_end": 3, "excerpt": "def run():\n    save()"}
+    assert matches_archive(row, files)
+    assert not matches_archive({**row, "excerpt": "def run():\n    drop()"}, files)
+    assert not matches_archive({**row, "line_end": 4}, files)
+    assert not matches_archive(row, {**files, "other/src/api.py": ["# unrelated"]})
+
+
+def test_ranking_comparison_keeps_ties_and_checks_fallback():
+    from types import SimpleNamespace
+    from backend.app.models import Node
+    from scripts.assistant_matrix import compare_ranking
+    graph = SimpleNamespace(nodes=[Node(id=key, type="FUNCTION", name="save_order") for key in ("a", "b")])
+    report = compare_ranking(graph, graph.nodes[0])
+    assert report["keyword"]["top_ties"] == 2
+    assert report["controlled_hybrid"]["top_ties"] == 1
+    assert report["controlled_hybrid"]["selected_rank"] == 1
+    assert report["outage"] == report["keyword"]
+    assert "save_order" not in str(report)
 
 
 def test_repository_matrix_rejects_wrong_direction_and_uncited_sources():

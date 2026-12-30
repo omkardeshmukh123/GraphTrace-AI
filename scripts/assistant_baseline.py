@@ -265,11 +265,22 @@ def audit_coverage(nodes, members, excluded=None):
             "exclusion_reasons": Counter((excluded or {}).values())}
 
 
+def ranking_diagnostics(matches, selected):
+    """Report competition rank, counting a symbol once at its best score."""
+    best = {}
+    for score, node in matches:
+        best[node.id] = max(score, best.get(node.id, score))
+    top = max(best.values(), default=None)
+    return {"candidate_count": len(best), "top_ties": sum(value == top for value in best.values()),
+            "selected_rank": 1 + sum(value > best[selected] for value in best.values()) if selected in best else None}
+
+
 def shareable_results(rows):
     """Export benchmark outcomes without questions, symbols, file names or code."""
     output = []
     fields = ("case", "ms", "status", "mode", "first_gap", "invalid_paths", "invalid_citations",
-              "truncated", "claim_count", "provider_calls", "answer", "omitted_by_group")
+              "truncated", "claim_count", "provider_calls", "answer", "omitted_by_group",
+              "candidate_count", "top_ties", "selected_rank")
     for row in rows:
         public = {key: row[key] for key in fields if key in row}
         usage = row.get("usage")
@@ -330,6 +341,14 @@ def main():
                 from contextlib import ExitStack
                 from backend.app.graph import retrieval, answers
                 timings = Counter()
+                rankings = []
+                resolve = retrieval._resolve_candidates
+
+                def record_candidates(graph, matches, question, mode):
+                    matches = list(matches)
+                    result = resolve(graph, matches, question, mode)
+                    rankings.append(ranking_diagnostics(matches, getattr(result.get("entity"), "id", None)))
+                    return result
 
                 def timed(stage, operation):
                     def wrapped(*args, **kwargs):
@@ -343,6 +362,7 @@ def main():
                 previous_calls = post.call_count
                 start = perf_counter()
                 with ExitStack() as trace:
+                    trace.enter_context(patch.object(retrieval, "_resolve_candidates", record_candidates))
                     for module, name, stage in (
                         (retrieval, "_conversation_text", "normalize"),
                         (retrieval, "retrieve_evidence", "retrieve"),
@@ -367,6 +387,7 @@ def main():
                 claims = body["answer"].get("claims", [])
                 results.append({"case": case, "question": question, "ms": round(elapsed * 1000, 2),
                                 "retrieval_mode": evidence.get("retrieval_mode"),
+                                **(rankings[-1] if rankings else {}),
                                 "candidate_ids": [node["id"] for node in evidence.get("candidates", [])],
                                 "provider_calls": post.call_count - previous_calls,
                                 "timings_ms": dict(timings),

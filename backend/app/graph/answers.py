@@ -37,6 +37,27 @@ def _routes_in(text):
     return {(method, path.rstrip(".,;:!?")) for method, path in _HTTP_ROUTE.findall(text)}
 
 
+_SOURCE_LOCATION = re.compile(
+    r"(?<![\w./\\-])([\w./-]+\.(?:py|tsx?|jsx?|md|rst|java|go|rs|vue|css|html))"
+    r"(?::L?|#L)([0-9]+)(?:[-–]L?([0-9]+))?(?![\w–-])", re.I)
+
+
+def _supported_locations(claim, rows):
+    """Check explicit file:line and GitHub anchors against this claim's visible ranges."""
+    for path, first, last in _SOURCE_LOCATION.findall(claim.text):
+        if max(len(first), len(last)) > 10:
+            return False
+        start, end = int(first), int(last or first)
+        if not any(
+            (row.get("path") == path or ("/" not in path and (row.get("path") or "").endswith("/" + path)))
+            and (row.get("line_start") or 1) <= start <= end <= (row.get("line_end") or 0)
+            and row.get("line_start")
+            for key in claim.citations for row in rows[key]
+        ):
+            return False
+    return True
+
+
 def _supported_routes(claim, rows):
     routes = _routes_in(claim.text)
     if not routes:
@@ -632,17 +653,25 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
         return _implementation_trace(evidence)
     if evidence.get("highlight_title") == "Debugging checklist":
         return _debugging_checklist(evidence, graph, question)
-    if (evidence.get("highlight_title") in {"Direct callers", "Direct callees"}
-            and re.fullmatch(r"(?:(?:who|what) calls [\w./:@-]+|(?:which functions|what(?: functions)?) does "
-                             r"[\w./:@-]+ call)[?!.]?", " ".join(question.split()), re.I)):
+    from backend.app.graph.retrieval import call_lookup
+    if evidence.get("highlight_title") in {"Direct callers", "Direct callees"} and call_lookup(question):
         return _direct_calls(evidence)
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Module inputs":
         return _module_inputs(evidence)
-    if evidence.get("scope") == "project" and evidence.get("highlight_title") == "File walkthrough":
+    if evidence.get("scope") == "project" and evidence.get("highlight_title") in {"File walkthrough", "Module summary"}:
         claims = []
+        visible = {item["id"] for item in evidence["implementations"]}
         for item in evidence["implementations"]:
             location = item["path"] + (f":{item['line_start']}" if item.get("line_start") else "")
             claims.append({"text": f"{item['name']} is indexed at {location}.", "citations": [item["id"]]})
+        for row in evidence["highlights"]:
+            caller, callee = row["graph_path"]
+            if caller["id"] in visible:
+                claims.append({"text": f"Static call: {caller['name']} → {callee['name']}.",
+                               "citations": [row["id"]]})
+        if evidence["highlight_title"] == "Module summary" and len(claims) == len(visible) and claims:
+            claims.append({"text": "No direct calls are shown for these symbols in the retrieved evidence.",
+                           "citations": [evidence["implementations"][0]["id"]]})
         return {"status": "generated", "model": "Static graph", "claims": claims}
     if evidence.get("scope") == "project" and evidence.get("highlight_title") == "Technology comparison":
         return _technology_mentions(evidence)
@@ -755,7 +784,8 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
         reuse = project_id and settings.answer_cache_entries
         if reuse:
             signature = [snapshot, settings.ai_provider, settings.openai_model, settings.ollama_model,
-                         settings.openai_reasoning_effort, instructions, Answer.model_json_schema(),
+                         settings.openai_reasoning_effort, settings.provider_output_tokens,
+                         instructions, Answer.model_json_schema(),
                          request_text, sources]
             digest = sha256(json.dumps(signature, sort_keys=True).encode()).digest()
             epoch, content = runtime.answers.lookup(project_id, digest)
@@ -782,6 +812,7 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
     if not answer.claims:
         return {"status": "insufficient_evidence", **metadata}
     if any(not claim.text.strip() or not claim.citations or set(claim.citations) - cited_rows.keys()
+           or not _supported_locations(claim, cited_rows)
            or not _supported_routes(claim, cited_rows) or not _supported_calls(claim, cited_rows)
            for claim in answer.claims):
         return {"status": "invalid_citations", **metadata}

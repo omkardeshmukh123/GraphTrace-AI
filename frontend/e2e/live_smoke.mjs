@@ -5,6 +5,73 @@ import { chromium } from '@playwright/test';
 import JSZip from 'jszip';
 
 const [base, executable, directory] = process.argv.slice(2);
+
+async function verifyCitations(page, project, turn, label) {
+  const numbered = turn.locator('.ask-citation');
+  const ids = await numbered.evaluateAll(buttons => buttons.map(button => button.dataset.citation));
+  const selected = turn.locator('.ask-drawer[open] article[data-selected=true]');
+  const distinct = new Set(ids);
+  assert.ok(distinct.size, label);
+  let retained = 0;
+  for (const id of distinct) {
+    await numbered.nth(ids.indexOf(id)).press('Enter');
+    await selected.waitFor({timeout:3000});
+    assert.equal(await selected.getAttribute('data-source'),id);
+    if (await verifySource(page, project, selected, id)) retained++;
+    await page.keyboard.press('Escape');
+    await selected.waitFor({state:'hidden'});
+  }
+  console.log('PASS ' + label + ': ' + distinct.size + ' distinct citations, ' + retained + ' source ranges');
+  return retained;
+}
+
+async function verifySource(page, project, selected, id) {
+    const path = '/projects/' + project;
+    const snapshot = await page.request.get(base + 'api' + path + '/source/' + encodeURIComponent(id));
+    assert.ok(snapshot.ok(), await snapshot.text());
+    const stored = await snapshot.json();
+    const editor = selected.getByRole('link',{name:'Open in editor'});
+    if (stored.status === 'available') {
+      assert.equal(await editor.count(),1);
+      const link = new URL(await editor.getAttribute('href'),base);
+      assert.equal(link.pathname,path + '/editor');
+      assert.equal(link.searchParams.get('nodeId'),id);
+      const first = Number(link.searchParams.get('line'));
+      assert.ok(Number.isInteger(first) && first >= stored.line_start,id);
+      // A handoff may occur beyond the short prefix retained on the graph node.
+      const file = await (await page.request.get(base + 'api' + path + '/file',
+        {params:{path:stored.path}})).json();
+      assert.equal(file.status,'available',stored.path);
+      const excerpt = await selected.locator('pre').textContent();
+      const lines = file.text.split(/\r?\n/);
+      const last = first + excerpt.split('\n').length - 1;
+      assert.ok(excerpt.length && last <= lines.length && lines.slice(first-1,last).join('\n').startsWith(excerpt),
+        stored.path + ':' + first + '-' + last);
+      const range = stored.path + ':' + first + (last > first ? '\u2013' + last : '');
+      assert.equal(await selected.locator(':scope > p').first().innerText(),range);
+    } else {
+      assert.equal(await editor.count(),0);
+      assert.match(await selected.innerText(),/no .*excerpt|no source/i);
+    }
+    return stored.status === 'available';
+}
+async function checkPath(page, project, preview, trail) {
+  const steps = preview.locator('li a[href*="/graph?"]');
+  const stepsName = await steps.allInnerTexts();
+  const ids = await steps.evaluateAll(links => links.map(link => new URL(link.href).searchParams.get('nodeId')));
+  assert.ok(ids.length >= 3);
+  for (const [index,id] of ids.entries()) {
+    await steps.nth(index).click();
+    await trail.waitFor({timeout:15000});
+    assert.equal(new URL(page.url()).pathname,'/projects/' + project + '/graph');
+    assert.equal(new URL(page.url()).searchParams.get('nodeId'),id);
+    assert.equal(await trail.locator('[aria-current=step]').innerText(),stepsName[index]);
+    await page.goBack();
+    await preview.waitFor({timeout:15000});
+  }
+  console.log('PASS graph navigation for all ' + ids.length + ' steps');
+}
+
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/$/);
 const browser = await chromium.launch({ headless: true, executablePath: executable });
 try {
@@ -245,8 +312,15 @@ try {
   await page.setViewportSize({width:1440,height:900});
   await citedSource.getByRole('link',{name:'Open in editor'}).click();
   await page.waitForURL(/\/editor\?.*line=\d+/);
+  const editorTarget = new URL(page.url());
+  assert.equal(editorTarget.pathname, projectPath + '/editor');
+  await page.locator('.ide-tab.active').getByText('auth_service.py').waitFor({timeout:30000});
   await page.goBack();
   await page.locator('.ask-citation').first().waitFor();
+  await citedSource.waitFor({timeout:3500});
+  assert.equal(await citedSource.getAttribute('data-source'), editorTarget.searchParams.get('nodeId'));
+  assert.match(await citedSource.innerText(), new RegExp('auth_service.py:' + editorTarget.searchParams.get('line') + '\\b'));
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('#evidence-question').inputValue(), 'unsent follow-up');
   await page.locator('#evidence-question').fill('');
   console.log('PASS reading palette, citation focus, retained source and draft return');
@@ -303,6 +377,50 @@ try {
   const firstPanel = page.locator('.ask-source-panel').first();
   if (!(await firstPanel.evaluate(panel => panel.open))) await firstPanel.locator(':scope > summary').click();
   await firstPanel.getByText('View excerpt').first().click();
+  const reading = page.locator('.ask-transcript');
+  const firstExcerpt = firstPanel.locator('.ask-excerpt').first();
+  const beforeReload = await reading.evaluate(pane => {
+    pane.scrollTop = 125;
+    return pane.scrollTop;
+  });
+  assert.ok(beforeReload > 0);
+  await page.reload();
+  await firstExcerpt.waitFor({state:'attached',timeout:6000});
+  assert.ok(await firstExcerpt.evaluate(el => el.open), 'Reload lost the expanded source');
+  assert.ok(Math.abs(await reading.evaluate(el => el.scrollTop) - beforeReload) <= 2);
+  console.log('PASS expanded excerpt and scroll survive transcript reload');
+  const mobile = await browser.newPage({hasTouch:true,viewport:{width:390,height:844}});
+  mobile.setDefaultTimeout(5000);
+  try {
+    await mobile.goto(new URL(projectPath + '/ask',base).href);
+    const compose = mobile.locator('#evidence-question');
+    const menu = mobile.locator('.ask-history');
+    await compose.tap();
+    await compose.fill('Who calls verify_password?');
+    await mobile.getByRole('button',{name:'Send question'}).tap();
+    await mobile.locator('.ask-answer .ask-citation').first().waitFor({timeout:15000});
+    await mobile.getByRole('button',{name:'New conversation'}).tap();
+    await menu.locator('summary').tap();
+    await menu.getByRole('searchbox').fill('verify_password');
+    await menu.getByRole('button',{name:'Who calls verify_password?',exact:true}).tap();
+    await mobile.getByRole('button',{name:'Edit question'}).tap();
+    await mobile.getByLabel('Revised question').fill('Which functions does AuthService.login call?');
+    await mobile.getByRole('button',{name:'Send revision'}).tap();
+    await mobile.locator('.ask-answer .ask-citation').nth(1).waitFor({timeout:15000});
+    await menu.locator('summary').press('Enter');
+    await menu.getByRole('searchbox').fill('verify_password');
+    await menu.getByRole('button',{name:'Who calls verify_password?',exact:true}).press('Enter');
+    await menu.locator('summary').tap();
+    mobile.once('dialog', dialog => dialog.accept());
+    await menu.getByRole('button',{name:/^Delete Revision .*Which functions/}).tap();
+    await mobile.reload();
+    await menu.locator('summary').press('Enter');
+    assert.equal(await menu.getByRole('button',{name:/^Delete Revision .*Which functions/}).count(),0);
+    assert.equal(await mobile.locator('.ask-turn').count(),1);
+    console.log('PASS touch and keyboard create, find, edit, resume and delete');
+  } finally {
+    await mobile.close();
+  }
   for (const [width, height] of [[1917, 962], [1440, 900], [390, 844], [844, 390]]) {
     await page.setViewportSize({width, height});
     const layout = await page.locator('.ask-transcript').evaluate(pane => {
@@ -350,6 +468,23 @@ try {
     assert.ok(await result.locator('.ask-citation').count());
   }
   console.log('PASS contributor walkthrough, scoped developer, diagnostic and change follow-ups');
+  const longThread = await page.locator('.ask-turn').count();
+  assert.ok(longThread >= 10);
+  await reading.evaluate(pane => { pane.scrollTop = 140; });
+  const jumpLatest = page.getByRole('button',{name:'Jump to latest'});
+  await jumpLatest.waitFor({timeout:4000});
+  await page.getByRole('button',{name:'New conversation'}).press('Enter');
+  const keyboardMenu = page.locator('.ask-history');
+  await keyboardMenu.locator('summary').press('Enter');
+  await keyboardMenu.getByRole('searchbox').fill('Trace authentication');
+  await keyboardMenu.locator('div > div button:first-child').first().press('Enter');
+  assert.equal(await page.locator('.ask-turn').count(),longThread);
+  assert.ok(await firstExcerpt.evaluate(el => el.open));
+  assert.ok(Math.abs(await reading.evaluate(pane => pane.scrollTop) - 140) < 3);
+  await jumpLatest.press('Enter');
+  await page.locator('.ask-jump').waitFor({state:'detached',timeout:4000});
+  assert.ok(await mentionInput.evaluate(el => document.activeElement === el));
+  console.log('PASS keyboard recovery of a long thread with ' + longThread + ' turns');
   const defaultTheme = await page.evaluate(() => document.documentElement.dataset.theme);
   const prompt = 'Who calls verify_password?';
   const apiPattern = '**/api/projects/*/ask';
@@ -899,6 +1034,9 @@ try {
       assert.equal(evidence.status, 'resolved');
       assert.ok(evidence.highlights.some(item => /backend|frontend/i.test(item.name)));
       await go('/projects/' + self.id + '/ask');
+      await page.locator('#evidence-question').waitFor();
+      assert.equal(await page.locator('.ask-turn').count(),0);
+      assert.equal(await page.locator('#evidence-question').inputValue(),'');
       await page.locator('#evidence-question').fill(question);
       await page.getByRole('button', {name:'Send question'}).click();
       const inventoryTitle = page.getByRole('heading', {name:/Project modules \(/, includeHidden:true});
@@ -907,6 +1045,10 @@ try {
       await inventoryTitle.waitFor();
       assert.equal(await page.getByText('Multiple matching entities', {exact:true}).count(), 0);
       console.log('PASS GraphTrace itself: AI Assistant shows the natural-language module inventory from actual graph evidence');
+      await page.locator('#evidence-question').fill('Explain how this project works in simple terms.');
+      await page.getByRole('button', {name:'Send question'}).click();
+      const purpose = page.locator('.ask-turn').filter({hasText:'Explain how this project works in simple terms.'});
+      await purpose.locator('.ask-citation').first().waitFor({timeout:15000});
       await page.locator('#evidence-question').fill('How does the FastAPI backend work, and why did we choose FastAPI ?');
       await page.getByRole('button', {name:'Send question'}).click();
       const reply = page.locator('.ask-turn').last();
@@ -983,6 +1125,45 @@ try {
       if (process.env.GRAPHTRACE_DESKTOP_PREVIEW) await page.screenshot({path:join(process.env.GRAPHTRACE_DESKTOP_PREVIEW,'ask-trace.png')});
       await extraCalls.locator('summary').click();
       assert.ok(await extraCalls.locator('.ask-citation').count() > 0);
+      const numbered = trace.locator('.ask-citation');
+      const sourceIds = await numbered.evaluateAll(items => items.map(item => item.dataset.citation));
+      const draftBeforeSwitch = 'Review these graph steps after returning';
+      await page.locator('#evidence-question').fill(draftBeforeSwitch);
+      await go(projectPath + '/ask');
+      await page.locator('.ask-turn').first().waitFor();
+      assert.equal(await page.locator('.ask-workflow').count(),0);
+      assert.notEqual(await page.locator('#evidence-question').inputValue(),draftBeforeSwitch);
+      await go('/projects/' + self.id + '/ask');
+      await extraCalls.waitFor({state:'attached'});
+      assert.ok(await extraCalls.evaluate(panel => panel.open));
+      assert.equal(await page.locator('#evidence-question').inputValue(),draftBeforeSwitch);
+      assert.deepEqual(await numbered.evaluateAll(items => items.map(item => item.dataset.citation)),sourceIds);
+      await page.locator('#evidence-question').fill('');
+      await page.locator('.ask-identity small[title="' + self.id + '"]').waitFor();
+      const benchmarkTurn = text => page.locator('.ask-turn').filter({has:page.locator('.ask-question').filter({hasText:text})});
+      await verifyCitations(page,self.id,purpose,'Q1 project purpose');
+      await verifyCitations(page,self.id,benchmarkTurn('How does the FastAPI backend work'),'Q2 FastAPI');
+      const database = benchmarkTurn('tell same about neo4j');
+      if (await database.locator('.ask-citation').count()) {
+        await verifyCitations(page,self.id,database,'Q3 Neo4j');
+      } else {
+        // The offline provider can leave Q3 with retrieved evidence only.
+        const storageSource = database.locator('.ask-evidence-group').filter({hasText:'Source code evidence'});
+        const evidenceRows = storageSource.locator('article');
+        const count = await evidenceRows.count();
+        assert.ok(count > 0);
+        for (const article of await evidenceRows.all()) {
+          const graph = new URL(await article.locator('a').first().getAttribute('href'),base);
+          assert.equal(graph.pathname,'/projects/' + self.id + '/graph');
+          const details = article.locator('details');
+          if (await details.count() && !(await details.evaluate(el => el.open))) {
+            await details.locator('summary').click();
+          }
+          assert.ok(await verifySource(page,self.id,article,graph.searchParams.get('nodeId')));
+        }
+        console.log('PASS Q3 ' + count + ' retrieved code ranges; no generated citation');
+      }
+      assert.ok(await verifyCitations(page,self.id,trace,'Q4 upload') >= 2);
       await extraCalls.locator('summary').click();
       await page.setViewportSize({width:1440,height:900});
       assert.match(await preview.innerText(), /POST \/projects\/analyze[\s\S]*analyze_project[\s\S]*publish_with_source/);
@@ -1004,6 +1185,7 @@ try {
       await trail.locator('[aria-current=step]').filter({hasText:/^analyze$/}).waitFor({timeout:15000});
       await page.goBack();
       await preview.waitFor({timeout:15000});
+      await checkPath(page,self.id,preview,trail);
       console.log('PASS directed cited steps, graph selection and browser return');
       const workflow = trace.getByRole('heading', {name:'Upload route and static calls', includeHidden:true});
       await workflow.waitFor({state:'attached', timeout:30000});
@@ -1022,6 +1204,7 @@ try {
       assert.doesNotMatch(await impact.innerText(), /POST \/analysis-jobs/);
       assert.match(await review.innerText(), /Review candidate: test_/);
       assert.match(await review.innerText(), /Coverage and execution are unverified/);
+      await verifyCitations(page,self.id,review,'Q5 handler impact');
       await page.locator('#evidence-question').fill('Trace a queued ZIP upload from the API route to storage.');
       await page.getByRole('button', {name:'Send question'}).click();
       const queued = page.locator('.ask-turn').last();
@@ -1035,6 +1218,11 @@ try {
       assert.match(await jobEvidence.textContent(), /self\.store\.save\(graph\)/);
       assert.doesNotMatch(await jobEvidence.innerText(), /start -\[CALLS\].* _run/);
       await queued.getByText(/Callback submission appears in the source/).waitFor();
+      const workerPaths = queued.locator('.ask-call-details');
+      if (await workerPaths.count() && !await workerPaths.evaluate(panel => panel.open))
+        await workerPaths.locator('summary').click();
+      await verifyCitations(page,self.id,queued,'Queued handoff');
+      await checkPath(page,self.id,queued.locator('.ask-workflow'),trail);
       const savedTurns = await page.locator('.ask-turn').count();
       await sourceLink.click();
       await page.locator('.ide-tab.active').getByText('routes.py').waitFor({timeout:30000});

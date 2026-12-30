@@ -395,6 +395,9 @@ def test_first_reading_path_uses_available_sources_only(project, monkeypatch, qu
 
 @pytest.mark.parametrize("question, pairs", [
     ("Who calls verify_password?", [("login", "verify_password")]),
+    ("What does src/auth_service.py::AuthService.login call?", [("login", "verify_password"), ("login", "find_by_username")]),
+    ("What calls verify_password()?", [("login", "verify_password")]),
+    ("2. Please   WHICH functions does `AuthService.login()` call?", [("login", "verify_password"), ("login", "find_by_username")]),
     ("What does AuthService.login call?", [("login", "verify_password"), ("login", "find_by_username")]),
     ("Which functions does AuthService.login call?", [("login", "verify_password"), ("login", "find_by_username")]),
 ])
@@ -618,6 +621,30 @@ def test_cached_generation_reuses_only_identical_context(project, monkeypatch):
                     read_epoch=prior_epoch)
     answer_question(settings, runtime, "Explain", evidence, project_id=project_id, snapshot="new-revision")
     assert len(calls) == 6
+    limited = settings.model_copy(update={"provider_output_tokens": 16})
+    answer_question(limited, runtime, "Explain", evidence, project_id=project_id, snapshot="new-revision")
+    assert len(calls) == 7
+
+
+def test_module_summary_uses_current_symbols_and_never_rewrites_a_missing_path(project, monkeypatch):
+    client, project_id = project
+    def reject(*args, **kwargs):
+        pytest.fail("Module inventory must be local")
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", reject)
+    def ask(path):
+        return client.post(f"/projects/{project_id}/ask", json={
+            "question": f"2. Please summarize the module `{path}`."
+        }).json()
+
+    reply = ask("src/auth_service.py")
+    assert reply["answer"]["model"] == "Static graph"
+    rows = reply["evidence"]["implementations"]
+    assert rows and all(row["path"] == "src/auth_service.py" for row in rows)
+    assert "verify_password" in {row["name"] for row in rows}
+    assert {row["id"] for row in rows + reply["evidence"]["highlights"]} == {
+        key for claim in reply["answer"]["claims"] for key in claim["citations"]}
+    assert ask("old/auth_service.py")["evidence"]["status"] == "no_entity"
 
 
 def test_file_walkthrough_is_local_scoped_and_cited(project, monkeypatch):
@@ -714,6 +741,8 @@ def test_explicit_comparison_never_rewrites_missing_names(project, monkeypatch, 
 
 
 @pytest.mark.parametrize("question", ["Who calls graphtrace_missing_symbol_9f82?",
+                                     "What calls missing.login()?",
+                                     "What does missing.login() call?",
                                      "Which functions does unknown_worker_32 call?"])
 def test_missing_call_subject_never_selects_a_similar_name(project, question, monkeypatch):
     client, project_id = project
@@ -722,3 +751,23 @@ def test_missing_call_subject_never_selects_a_similar_name(project, question, mo
     reply = client.post(f"/projects/{project_id}/ask", json={"question": question}).json()
     assert reply["evidence"]["status"] == "no_entity"
     assert not attempts
+
+
+def test_literal_calls_preserve_symbol_case_and_direction(tmp_path):
+    from backend.app.graph.retrieval import retrieve_evidence
+    from backend.artifact_intelligence.pipeline import parse_project
+
+    (tmp_path / "utility.py").write_text(
+        "def graph(): pass\ndef run(): graph()\ndef Run(): pass\ndef other(): Run()\n",
+        encoding="utf-8",
+    )
+    graph = parse_project(project_id="literal", repository_root=tmp_path, requirements_text=None)
+    for question, focus, neighbor in (
+        ("What does run() call?", "run", "graph"),
+        ("Who calls graph()?", "graph", "run"),
+        ("Who calls Run()?", "Run", "other"),
+    ):
+        result = retrieve_evidence(graph, question)
+        assert result["entity"].name == focus
+        assert [item["name"] for item in result["highlights"]] == [neighbor]
+    assert retrieve_evidence(graph, "Who calls RUN()?")["status"] == "ambiguous"

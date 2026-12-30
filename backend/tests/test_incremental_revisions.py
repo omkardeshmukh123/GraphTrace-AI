@@ -114,6 +114,20 @@ def test_published_draft_matches_cold_parse(tmp_path, request, store):
         root = next(node for node in graph.nodes if node.id == current)
         stats = root.properties["extraction"]
         assert stats["reused_files"] == 5
+        def summary(snapshot):
+            response = client.post(f"/projects/{snapshot}/ask", json={"question": "Summarize module caller.py"})
+            response.raise_for_status()
+            return response.json()
+
+        prior = summary(original)
+        revised = summary(current)
+        assert any("checkout" in claim["text"] and "charge" in claim["text"]
+                   for claim in prior["answer"]["claims"])
+        assert any(row["edge_types"] == ["CALLS"] and row["path"] == "service.py"
+                   for row in prior["evidence"]["highlights"])
+        assert not revised["evidence"]["highlights"]
+        assert "no direct calls" in str(revised["answer"]["claims"]).lower()
+        assert summary(original)["answer"] == prior["answer"]
         assert stats["extracted_files"] == 1
         assert stats["reused"]["pytest"] == 1
         assert stats["reused"]["definitions"] >= 4

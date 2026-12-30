@@ -1869,3 +1869,77 @@ multi-node path against the stored directed relationships.
 
 Stage J is READY_FOR_REVIEW. Human acceptance is deferred until the combined
 review. The automated walkthrough and its limits are in the AI tracker.
+
+## Session 43 - Assistant history and evidence navigation (H and I)
+
+Chrome reproduced two failures before implementation. Reload collapsed an
+expanded source and Back from the editor lost the cited row. Saved chats now
+restore open panels before applying the scroll position. Citation recovery
+uses an existing source control for the saved project and turn. Opening a
+different chat recreates the transcript so reused turn numbers do not carry
+open panels across conversations.
+
+The first range check compared the workflow handoff with a shorter symbol
+excerpt. The archived file confirmed that the handoff begins beyond that
+prefix. The stronger test compares the displayed text with the lines of the
+project file. It exposed a separate failure in Q5. The handler had retained
+source but was missing from the related result groups. The evidence viewer
+now uses the cited entity's own retained source in that case.
+
+- `npm.cmd --prefix frontend test` passed 51 tests. The first restoration
+  test failed on missing expansion state. The source test initially failed
+  on a missing helper. Both passed after implementation.
+- `npm.cmd --prefix frontend run lint`, `npm.cmd --prefix frontend run build`
+  and `git diff --check` passed. Vite reported large chunks.
+- `backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`
+  passed the local Chrome workflow. Earlier iterations looked for a revised
+  chat without its title prefix and expected a jump button at the end. The
+  final run exercised touch emulation, keyboard history, 15 turns, expanded
+  evidence, two projects, editor return, 23 distinct citations counted per
+  answer, 21 retained ranges and two graph-only entries in Q1–Q5. Q3 had no
+  generated answer. All 11 retrieved code ranges were checked separately.
+  A queued upload added two citation checks. The graph opened every step
+  on the direct (four) and queued (three) paths. No live provider was used.
+
+H and I are ready for combined human review. See the AI tracker's
+[regression record](AI_INTELLIGENCE_ENHANCEMENT.md#conversation-and-citation-regression).
+
+Stage C follow-up. Caller and callee questions now share one parser across
+retrieval and static answers. Five failures reproduced before the fix.
+All ten focused cases passed afterward. The wider suite passed 113 tests
+with one disposable Neo4j skip. The offline assistant matrix exited 0.
+See [commands and cases](AI_INTELLIGENCE_ENHANCEMENT.md#c--literal-caller-and-callee-regression).
+
+### A–K local review preparation
+
+The updated [AI tracker](AI_INTELLIGENCE_ENHANCEMENT.md#local-review-packet)
+collects the local results and lists external checks separately. Human review
+remains deferred to the combined session.
+
+- Added anonymous rank diagnostics, archive line checks, repeat measurements
+  and a controlled outage comparison. The pinned replay passed 9/9 cases.
+  The three archives passed 22/22 Ask requests with no provider transport.
+- Fixed stale symbol selection, duplicate passage scoring, explicit file ranges,
+  output-limit isolation and file-qualified follow-ups. Module summaries now
+  cite current directed calls. The revision regression removes a callee and
+  checks the unchanged caller against both snapshots.
+- The initial Chrome timeout exposed a qualified symbol routing error.
+  The API regression failed before the fix and all six direction cases
+  passed afterward. Two suite failures exposed extra citations in file
+  walkthroughs. Cross-file calls now belong to explicit module summaries.
+- The final backend run passed 336 tests and skipped 30. Frontend tests
+  passed 51/51. External store, provider and human checks remain separate.
+  Reproduction commands and benchmark limitations are in the tracker.
+
+### AI development wrap-up
+
+Freeze the current AI feature set and move GraphTrace to combined project
+review. A–K have local evidence available. Final acceptance remains open.
+
+- D — verify live semantic ranking and a second independent ZIP-to-graph workflow.
+- G — compare provider usage and billed cost on equivalent questions.
+- K — run the disposable Neo4j suite and review live answer quality, including
+  the Neo4j question that returned source ranges without a generated answer.
+
+Human review stays deferred to the combined project check. Record approval
+and any exceptions in the [AI tracker](AI_INTELLIGENCE_ENHANCEMENT.md#local-review-packet).

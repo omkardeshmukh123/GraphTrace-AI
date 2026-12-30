@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowDown, Copy, Download, Ellipsis, FileSearch, GitFork, Maximize2, Minimize2, Pencil, RefreshCw, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { lexer, type Token } from 'marked';
@@ -7,7 +7,7 @@ import { api, isDemoMode } from '../api';
 import type { EvidenceCitation, GraphNode } from '../api';
 import './AskAI.css';
 
-import { restoreChats, type Chat, contextualQuestion, type Turn, type Reply, type Feedback } from '../conversation';
+import { restoreChats, type Chat, citedEntity, contextualQuestion, type Turn, type Reply, type Feedback } from '../conversation';
 
 const STARTERS = [
   { label: 'Project overview', question: 'Summarize this project.' },
@@ -20,6 +20,16 @@ export default function AskAI() {
   const initialQuestion = params.get('query') ?? '';
   return projectId ? <EvidenceSearch key={JSON.stringify([projectId, initialQuestion])}
     projectId={projectId} initialQuestion={initialQuestion} /> : null;
+}
+
+const readingPanels = '.ask-source-panel, .ask-excerpt, .ask-call-details';
+
+function readingPosition(pane: HTMLElement | null) {
+  const panels = Array.from(pane?.querySelectorAll<HTMLDetailsElement>(readingPanels) ?? []);
+  const source = pane?.querySelector<HTMLElement>('.ask-drawer[open] [data-selected=true][data-source]');
+  const turn = source?.closest<HTMLElement>('.ask-turn')?.dataset.turn;
+  return { scroll: pane?.scrollTop, expanded: panels.flatMap((panel, index) => panel.open ? [index] : []),
+    citation: turn && source?.dataset.source ? { turn: Number(turn), source: source.dataset.source } : undefined };
 }
 
 function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; initialQuestion: string }) {
@@ -69,7 +79,7 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     stop();
     const current = turns.map(turn => turn.reply || turn.error ? turn : { ...turn, stopped: true });
     const rest = others.filter(item => item !== chat);
-    if ((current.length || input.trim()) && !discard) rest.unshift({ title, turns: current, draft: input, scroll: transcript.current?.scrollTop });
+    if ((current.length || input.trim()) && !discard) rest.unshift({ title, turns: current, draft: input, ...readingPosition(transcript.current) });
     setOthers(rest);
     setTitle(chat?.title);
     setTurns(chat?.turns ?? []);
@@ -78,6 +88,8 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     setStyle('');
     setSearch('');
     restorePosition.current = chat?.scroll;
+    restorePanels.current = chat?.expanded;
+    restoreCitation.current = chat?.citation;
     followLatest.current = chat?.scroll === undefined;
     editor.current?.focus();
   }
@@ -141,6 +153,8 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     }
   }, [mention, active, options]);
   const restorePosition = useRef(initialQuestion ? undefined : saved[0]?.scroll);
+  const restorePanels = useRef(initialQuestion ? undefined : saved[0]?.expanded);
+  const restoreCitation = useRef(initialQuestion ? undefined : saved[0]?.citation);
   const followLatest = useRef(Boolean(initialQuestion) || saved[0]?.scroll === undefined);
   const latest = turns.at(-1);
   const loading = Boolean(latest && !latest.reply && !latest.error && !latest.stopped);
@@ -201,9 +215,31 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
   }
 
   useEffect(() => () => activeRequest.current?.abort(), []);
+  useLayoutEffect(() => {
+    const pane = transcript.current;
+    const expanded = restorePanels.current;
+    if (pane && expanded) {
+      const open = new Set(expanded);
+      pane.querySelectorAll<HTMLDetailsElement>(readingPanels).forEach((panel, i) => { panel.open = open.has(i); });
+      restorePanels.current = undefined;
+    }
+    const citation = restoreCitation.current;
+    if (pane && citation) {
+      // Resolve only an existing source button. Never navigate to a stored URL.
+      const button = Array.from(pane.querySelectorAll<HTMLButtonElement>('button.ask-citation')).find(item =>
+        item.dataset.citation === citation.source && item.closest<HTMLElement>('.ask-turn')?.dataset.turn === String(citation.turn));
+      if (!button) return;
+      const frame = requestAnimationFrame(() => {
+        restoreCitation.current = undefined;
+        button.focus({preventScroll:true});
+        button.click();
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [chatVersion]);
   useEffect(() => {
     try {
-      const chats = [{ title, turns, draft: input, scroll: transcript.current?.scrollTop }, ...others];
+      const chats = [{ title, turns, draft: input, ...readingPosition(transcript.current) }, ...others];
       if (turns.length || others.length || input) sessionStorage.setItem(storageKey, JSON.stringify(chats));
       else sessionStorage.removeItem(storageKey);
     } catch {
@@ -239,16 +275,25 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
     };
   }, [turns]);
 
-  return <section className="ask-workspace" data-focus={focusMode} data-paper={paper} aria-labelledby="ask-title" onClickCapture={event => {
-    if (!(event.target instanceof Element) || !event.target.closest('a[href]')) return;
-    try {
-      const chats = restoreChats(sessionStorage.getItem(storageKey) ?? '[]');
-      if (chats.length) {
-        chats[0].scroll = transcript.current?.scrollTop;
-        sessionStorage.setItem(storageKey, JSON.stringify(chats));
-      }
-    } catch { setStorageError(true); }
-  }}>
+  useLayoutEffect(() => {
+    const pane = transcript.current;
+    function remember() {
+      try {
+        const chats = restoreChats(sessionStorage.getItem(storageKey) ?? '[]');
+        if (chats.length) {
+          Object.assign(chats[0], readingPosition(pane));
+          sessionStorage.setItem(storageKey, JSON.stringify(chats));
+        }
+      } catch { /* The regular draft writer reports storage failures. */ }
+    }
+    window.addEventListener('pagehide', remember);
+    return () => {
+      window.removeEventListener('pagehide', remember);
+      remember();
+    };
+  }, [storageKey]);
+
+  return <section className="ask-workspace" data-focus={focusMode} data-paper={paper} aria-labelledby="ask-title">
     <header className="ask-toolbar">
       <div className="ask-identity">
         <h1 id="ask-title"><GitFork aria-hidden="true" size={17} />GraphTrace Assistant</h1>
@@ -332,8 +377,8 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
             editor.current?.focus();
           }}>{starter.label}<span aria-hidden="true">↗</span></button>)}
         </div>
-      </div> : <ol className="ask-turns" aria-label="Questions and answers">
-        {turns.map((turn, index) => <li className="ask-turn" key={turn.id}>
+      </div> : <ol className="ask-turns" key={chatVersion} aria-label="Questions and answers">
+        {turns.map((turn, index) => <li className="ask-turn" data-turn={turn.id} key={turn.id}>
           <div className="ask-question"><span className="ask-sr-only">You</span>{turn.question}</div>
           {revision?.index === index ? <form className="ask-revision" onSubmit={event => {
             event.preventDefault();
@@ -519,12 +564,17 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
   const drawer = useRef<HTMLDialogElement>(null);
   const graphLink = (id: string) => `/projects/${projectId}/graph?nodeId=${encodeURIComponent(id)}`;
   const overview = result?.status === 'resolved' ? result.overview : undefined;
-  const sources = result?.status === 'resolved' ? [
-    result.entity, ...result.implementations, ...result.tests, ...result.documents, ...(result.highlights ?? []),
-  ] : [];
+  const claims = answer?.status === 'generated' ? answer.claims : [];
+  const sources: (GraphNode | EvidenceCitation)[] = [];
+  if (result?.status === 'resolved') {
+    const related = [...result.implementations, ...result.tests, ...result.documents, ...(result.highlights ?? [])];
+    // Preserve a more specific retained passage (for example a storage handoff).
+    const needsSource = claims.some(claim => claim.citations.includes(result.entity.id)) &&
+      !related.some(item => item.id === result.entity.id);
+    sources.push((needsSource && citedEntity(result.entity)) || result.entity, ...related);
+  }
   const rows = [...new Map(sources.filter((item): item is EvidenceCitation => 'graph_path' in item)
     .map(item => [item.id, item])).values()];
-  const claims = answer?.status === 'generated' ? answer.claims : [];
   const workflow = result?.status === 'resolved' && result.highlight_title === 'Upload route and static calls';
   // Only collapse repeated static call chains. Keep handoff warnings and evidence limits in view.
   const supporting = new Set<number>();
@@ -542,7 +592,7 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
       <AnswerText text={claim.text} />
       {' '}{[...new Set(claim.citations)].map(id => {
         const title = sources.find(item => item.id === id)?.name ?? 'Evidence';
-        return <button key={id} type="button" className="ask-citation" onClick={() => inspectCitation(id)} title={title}
+        return <button key={id} type="button" className="ask-citation" data-citation={id} onClick={() => inspectCitation(id)} title={title}
           aria-label={`Source ${citationNumbers.get(id)} · ${title}`}>[{citationNumbers.get(id)}]</button>;
       })}
     </div>;

@@ -134,13 +134,17 @@ def _source(node):
 
 def validate_snapshot(graph, evidence):
     """Verify selected rows before clipping or enriching retained text."""
-    if evidence["status"] != "resolved":
+    if evidence["status"] != "resolved" and not evidence.get("candidates"):
         return True
     nodes = {node.id: node for node in graph.nodes}
+    if any(nodes.get(candidate.id) != candidate for candidate in evidence.get("candidates", [])):
+        return False
+    if evidence["status"] != "resolved":
+        return True
+    if nodes.get(evidence["entity"].id) != evidence["entity"]:
+        return False
     edges = {(edge.source, edge.type, edge.target) for edge in graph.relationships}
     directions = {(source, target) for source, _, target in edges}
-    if evidence["entity"].id not in nodes:
-        return False
     for group in ("implementations", "tests", "documents", "highlights"):
         for row in evidence.get(group, []):
             node = nodes.get(row["id"])
@@ -324,7 +328,9 @@ def _dependency_highlights(graph, nodes, entity, question):
                             r"(?:change[ds]?|edit(?:ed)?|remove[ds]?|modify|modified)\b", question))
     calls = passive or uses or bool(re.search(r"\b(?:callers?|calls?|calling|invokes?|invoking|called by)\b", question))
     tutor = tutor_request(question)
-    if tutor or debugging_subject(question):
+    if call_lookup(question):
+        upstream, calls, routes = question.startswith(("who calls ", "what calls ")), True, False
+    elif tutor or debugging_subject(question):
         upstream, calls, routes = False, True, False
     elif test_review and entity.type in CODE_TYPES:
         upstream = True
@@ -427,15 +433,24 @@ def _rank_candidates(graph, question, rank, preferred):
     mode = "keyword"
     if rank and candidates:
         try:
-            ranked = rank(candidates, question)
+            best = {}
+            current = {node.id for node in candidates}
+            for node, passage in rank(candidates, question):
+                if node.id not in current:
+                    continue
+                score = passage["ranking_score"]
+                if not 0 <= score <= 1:
+                    raise ValueError("Invalid similarity score")
+                best[node.id] = max(best.get(node.id, 0), score)
         except (ProviderBusy, httpx.HTTPError, ValueError, TypeError, KeyError):
             mode = "keyword_fallback"
         else:
             mode = "hybrid"
-            for node, passage in ranked:
-                # Equal scores must stay tied regardless of insertion order.
-                scores.setdefault(node.id, int(node.type in preferred))
-                scores[node.id] += 2 * passage["ranking_score"]
+            # Count each symbol once, even when multiple passages match.
+            for node in candidates:
+                if node.id in best:
+                    scores.setdefault(node.id, int(node.type in preferred))
+                    scores[node.id] += 2 * best[node.id]
     # Break equal search scores only. Explicit references bypass search.
     if not terms.intersection({"test", "tests", "fixture", "sample", "example", "demo"}):
         for node in graph.nodes:
@@ -483,27 +498,40 @@ def debugging_subject(question):
     return (match[1] or match[2]) if match else None
 
 
+def call_lookup(text):
+    """Return the literal symbol for a direct caller or callee request."""
+    question = _conversation_text(text, preserve_case=True)
+    symbol = r"`?([\w./:@-]+)(?:\(\))?`?"
+    match = re.fullmatch(
+        rf"(?:who|what) calls {symbol}|(?:which functions|what(?: functions)?) does {symbol} call",
+        question, re.I,
+    )
+    return (match[1] or match[2]) if match else None
+
+
 def exact_function_subject(text):
     """Call lookups and debugging must not silently substitute a similar symbol."""
     question = _conversation_text(text)
-    match = re.fullmatch(r"(?:who calls ([\w.]+)|which functions does ([\w.]+) call)", question)
+    lookup = call_lookup(text)
     tutor = tutor_request(question)
-    if match:
-        return match[1] or match[2]
+    if lookup:
+        return lookup.casefold()
     review = REVIEW_CHANGE.fullmatch(question)
     if review:
         return review[1]
     return tutor[1] if tutor else debugging_subject(question)
 
 
-def _conversation_text(text):
+def _conversation_text(text, *, preserve_case=False):
     """Normalize conversational framing without autocorrecting code symbols."""
-    text = " ".join(text.casefold().replace("\u2019", "'").split())
-    text = re.sub(r"^(?:\d{1,3}[.)]|[-*•])\s+", "", text)
-    text = re.sub(r"^(?:hey|hello|hi|ok|okay)[,! ]+", "", text)
-    text = re.sub(r"^(?:(?:can|could|would|will) (?:you|u)(?: guys)? |please |i just joined the team[, ]+)+", "", text)
-    text = re.sub(r"^(tell me|explain|show me) (?:in plain english|in simple terms) ", r"\1 ", text)
-    return re.sub(r"(?: for me| please| btw| in simple terms| in plain english| in detail| real quick)*[.?!]*$", "", text)
+    text = " ".join(text.replace("\u2019", "'").split())
+    if not preserve_case:
+        text = text.casefold()
+    text = re.sub(r"^(?:\d{1,3}[.)]|[-*•])\s+", "", text, flags=re.I)
+    text = re.sub(r"^(?:hey|hello|hi|ok|okay)[,! ]+", "", text, flags=re.I)
+    text = re.sub(r"^(?:(?:can|could|would|will) (?:you|u)(?: guys)? |please |i just joined the team[, ]+)+", "", text, flags=re.I)
+    text = re.sub(r"^(tell me|explain|show me) (?:in plain english|in simple terms) ", r"\1 ", text, flags=re.I)
+    return re.sub(r"(?: for me| please| btw| in simple terms| in plain english| in detail| real quick)*[.?!]*$", "", text, flags=re.I)
 
 
 def _project_intent(text):
@@ -722,7 +750,9 @@ def _route_test_suggestions(graph, nodes, evidence):
 
 
 ROUTE_FOCUS = re.compile(r"\b(GET|PUT|POST|PATCH|DELETE|HEAD|OPTIONS)\s+(/[^?\s\x60,]*)", re.I)
-FILE_TOUR = re.compile(r"(?:walk me through|explain file|show me around) `?([\w./-]+\.(?:py|tsx?|jsx?))`?[?!.]*", re.I)
+FILE_TOUR = re.compile(
+    r"(?:walk me through|show me around|(?:summarize|summarise|explain|give me an overview of)"
+    r"(?: (?:the )?(?:file|module))?) `?([\w./-]+\.(?:py|tsx?|jsx?))`?[?!.]*", re.I)
 FILE_FOCUS = re.compile(r"\b(?:in|from|inside)\s+`?([\w.-]+(?:/[\w.-]+)+\.(?:py|tsx?|jsx?|java|md))\b", re.I)
 SYMBOL_FOCUS = re.compile(r"(?<![\w@])@([\w./-]+(?:::[\w.]+)?)")
 
@@ -902,7 +932,7 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
         matches = [(1, item) for item in graph.nodes if item.type in SEARCH_TYPES and
                    (item.name in symbols or item.properties.get("reference") in symbols)]
         return _resolve_candidates(graph, matches, question, "exact")
-    walkthrough = FILE_TOUR.fullmatch(original.strip())
+    walkthrough = FILE_TOUR.fullmatch(_conversation_text(original, preserve_case=True))
     module = re.fullmatch(r"how does (?:the )?(?:module )?([\w./-]+\.(?:py|tsx?|jsx?)) (?:process|handle) (?:input|data|requests?)[?.!]*",
                           original.strip(), re.I)
     if (walkthrough or module) and not references:
@@ -914,10 +944,19 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
         if not symbols:
             return {"status":"no_entity", "candidates":[]}
         nodes = {node.id: node for node in graph.nodes}
+        calls = []
+        summary = walkthrough and walkthrough[0].lower().startswith(("summarize ", "summarise ", "give me an overview of "))
+        if summary:
+            local = {symbol.id for symbol in symbols}
+            for edge in graph.relationships:
+                if edge.type == "CALLS" and edge.source in local:
+                    calls.append({**_cite(nodes, nodes[edge.target], [edge.source, edge.target]),
+                                  "edge_types": ["CALLS"]})
         return {"status":"resolved", "scope":"project", "entity":nodes[graph.project_id],
                 "overview":{"node_count":len(nodes), "relationship_count":len(graph.relationships),
                             "counts":dict(Counter(node.type for node in graph.nodes))},
-                "highlights":[], "documents":[], "tests":[], "highlight_title":"Module inputs" if module else "File walkthrough",
+                "highlights":calls, "documents":[], "tests":[],
+                "highlight_title":"Module inputs" if module else "Module summary" if summary else "File walkthrough",
                 "implementations":[_cite(nodes, node, [node.id]) for node in symbols],
                 "test_status":None, "documentation_status":None}
     project_kind = _project_intent(question) if not references else None
@@ -956,8 +995,14 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
     subject = exact_function_subject(original)
     if subject and not references:
         eligible = CODE_TYPES if REVIEW_CHANGE.fullmatch(question) else {"METHOD", "FUNCTION"}
-        exact = [(1, node) for node in graph.nodes if node.type in eligible
-                 and subject in {node.name.casefold(), str(node.properties.get("reference", "")).casefold().split("::")[-1]}]
+        literal = call_lookup(original)
+        exact = []
+        for node in graph.nodes:
+            if node.type in eligible:
+                reference = str(node.properties.get("reference") or "")
+                names = {reference} if "::" in subject else {node.name, reference.split("::")[-1]}
+                if any(name.casefold() == subject for name in names):
+                    exact.append((2 if literal in names else 1, node))
         if not exact and tutor_request(question):
             # Topic aliases select candidates only. The graph must still prove every hop.
             aliases = {"authentication": {"login", "authenticate", "sign_in", "signin"},

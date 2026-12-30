@@ -1,15 +1,14 @@
 # GraphTrace AI · AI Intelligence Enhancement
 
-**Milestone status — IN_PROGRESS** · Opened 2026-12-28 · Review owner pending assignment
+**Local implementation — READY_FOR_REVIEW** · Combined human review deferred
 
-**2026-12-29 · A–G acceptance remains open.** Session 37 records local checks.
-Before sign-off, A–D still require diagnostic and UI review, agreed budgets,
-parser and revision coverage, compound question evaluation, an independent
-full repository workflow and live semantic retrieval. E–G still require
-revision-aware summaries and conversation checks, wider claim verification,
-spending limits, cache isolation review and measured savings.
+All eleven stages have a local review packet. See [local evidence and external
+checks](#local-review-packet) before sign-off. The automated results cover
+the local store, offline answers and controlled provider responses. Human
+approval, live model quality, paid cost comparisons and disposable database
+checks have separate gates. Historical checkpoints below describe earlier runs.
 
-**Current checkpoint** · [ZIP trace and handler impact](#upload-workflow-review) are
+**Earlier checkpoint** · [ZIP trace and handler impact](#upload-workflow-review) are
 ready for human review. [Verification results](#upload-workflow-checks) cover the
 local backend, disposable Neo4j and connected Chrome. The original observations
 below remain the comparison baseline. Reanalyze older projects to pick up the
@@ -25,17 +24,17 @@ Each row tracks the **new milestone**. Existing capabilities are starting points
 
 | ID | Deliverable | Suggested lead | Depends on | Status | Evidence / blocker |
 | --- | --- | --- | --- | --- | --- |
-| A | Audit the pipeline and UI, establish quality and cost baselines | M3 + M4 | — | IN_PROGRESS | [Offline baseline](#offline-baseline) |
-| B | Validate graph and source quality | M1 + M2 | A | IN_PROGRESS | [ZIP source audit](#zip-source-audit) |
-| C | Understand, route and plan questions | M3 | A, B | IN_PROGRESS | [Upload intent](#upload-workflow-review) |
-| D | Combine graph traversal, source and hybrid search | M2 + M3 | B, C | IN_PROGRESS | Directed paths and verified local excerpts |
-| E | Manage project knowledge and conversation context | M3 + M4 | C, D | IN_PROGRESS | Handler follow-up verified in Chrome |
-| F | Validate evidence and verify answers | M3 | B, D, E | IN_PROGRESS | Citation membership and explicit HTTP method/path checks |
-| G | Control inference cost, caching and model routing | M3 | A, F | IN_PROGRESS | Local inventory counts, reading guide and ZIP impact |
-| H | Redesign the assistant and conversation experience | M4 | A for prototype | IN_PROGRESS | Session history, branching edits, regeneration and copying |
-| I | Integrate citations, code and graph exploration | M3 + M4 | D, F, H | IN_PROGRESS | Excerpt links, editor and return navigation |
-| J | Add learning, onboarding and developer strategies | M3 + M4 | E–I | IN_PROGRESS | Source-backed reading order awaits contributor review |
-| K | Evaluate quality, cost, usability and performance | All | A–J | IN_PROGRESS | [Offline replay and regression results](#upload-workflow-checks) |
+| A | Audit the pipeline and UI, establish quality and cost baselines | M3 + M4 | — | READY_FOR_REVIEW | [Redacted decision trace and six-theme audit](#local-review-packet) |
+| B | Validate graph and source quality | M1 + M2 | A | READY_FOR_REVIEW | [Snapshot checks and retained source audit](#local-review-packet) |
+| C | Understand, route and plan questions | M3 | A, B | READY_FOR_REVIEW | [Caller direction, compound questions and clarification](#local-review-packet) |
+| D | Combine graph traversal, source and hybrid search | M2 + M3 | B, C | READY_FOR_REVIEW | [Hybrid fallback, ZIP paths and test impact](#local-review-packet) |
+| E | Manage project knowledge and conversation context | M3 + M4 | C, D | READY_FOR_REVIEW | [Module dependencies across revisions and chat recovery](#local-review-packet) |
+| F | Validate evidence and verify answers | M3 | B, D, E | READY_FOR_REVIEW | [Claim-specific file ranges, routes and directed calls](#local-review-packet) |
+| G | Control inference cost, caching and model routing | M3 | A, F | READY_FOR_REVIEW | [Budget isolation and output-sensitive cache keys](#local-review-packet) |
+| H | Redesign the assistant and conversation experience | M4 | A for prototype | READY_FOR_REVIEW | [Chat history, touch, keyboard and reading recovery](#conversation-and-citation-regression) |
+| I | Integrate citations, code and graph exploration | M3 + M4 | D, F, H | READY_FOR_REVIEW | [Snapshot citations, retained files and graph paths](#conversation-and-citation-regression) |
+| J | Add learning, onboarding and developer strategies | M3 + M4 | E–I | READY_FOR_REVIEW | [Six automated contributor strategies](#local-review-packet) |
+| K | Evaluate quality, cost, usability and performance | All | A–J | READY_FOR_REVIEW | [Three archives, source checks and paired timings](#local-review-packet) |
 
 **First reviewable outcome.** Trace one ZIP upload from a registered route to storage, then answer the impact question using the same handler. Show verified callers and tests, plus any unresolved handoffs. Repeat on a second project with different names. Start instrumentation and UI design in A. H can run alongside B–G. Evaluate each slice before K.
 
@@ -870,6 +869,62 @@ tab removes the corresponding history. Delete a single chat through History.
 Editing starts a separate branch and keeps the original. Downloaded exports
 remain under the user's control. Storage failures surface an alert.
 
+#### C · Literal caller and callee regression
+
+Retrieval and static answers share the direct-call grammar. The sample API
+tests check both edge directions without inference, including numbered
+questions and backticks. A parsed Python fixture distinguishes run() and
+Run() and leaves RUN() ambiguous. Missing names bypass model planning.
+
+Using backend/venv/Scripts/python.exe from the project root
+
+- `-m pytest backend/tests/test_retrieval_evaluation.py -k "literal_calls or direct_calls or missing_call" -q --tb=short -p no:cacheprovider` — 5 failures before the fix, then 10 passed.
+- `-m pytest backend/tests/test_retrieval_evaluation.py backend/tests/test_graph_retrieval.py backend/tests/test_assistant_baseline.py backend/tests/test_api_endpoints.py -rs -q --tb=short -p no:cacheprovider` — 113 passed, one disposable Neo4j check skipped because no instance was configured.
+- `-m scripts.assistant_matrix` — exit 0. Human review deferred.
+
+#### Conversation and citation regression
+
+Automated exit rehearsal on the local backend with Chrome and temporary
+storage, using the checked-in sample and GraphTrace at f0cb738. The archive
+comes from Git HEAD. The UI and browser assertions use the working tree.
+Reproduce from the repository root with
+`backend/venv/Scripts/python.exe -m scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`.
+
+**H automated exit — PASS.** Chrome exercised conversation creation, search,
+editing, keyboard return, touch emulation and reload at 390 pixels wide.
+It reopened a 15-turn conversation, restored expanded source and scrolling,
+and returned focus to the composer. The snapshot switch checked a draft and
+a transcript against a second project. The session retains open panel indexes
+and the active turn and citation ID alongside the draft. A missing or stale
+target cannot supply the return link. No additional source copy is needed.
+
+**I automated exit — PASS for citations rendered in the local benchmark.**
+After switching projects and returning, the test opened every distinct
+numbered source per answer. For source links it checked the snapshot,
+node ID, path, line range and displayed text against the stored file.
+Calls near the end of a long function can lie beyond its short graph excerpt.
+The full file verifies those lines. Graph-only sources have no editor link.
+
+| Benchmark topic | Distinct numbered citations | Verified ranges | Graph only |
+| --- | ---: | ---: | ---: |
+| Q1 project purpose | 6 | 5 | 1 |
+| Q2 FastAPI | 3 | 2 | 1 |
+| Q3 Neo4j (retrieved code only) | 0 | 11 | 0 |
+| Q4 ZIP upload | 7 | 7 | 0 |
+| Q5 change review | 7 | 7 | 0 |
+
+Across Q1–Q5 Chrome checked 23 distinct citations counted per answer. It
+verified 21 numbered ranges and two graph-only entries. Q3 retrieved storage
+evidence. Chrome opened all 11 source excerpts and checked their ranges
+separately. The offline provider
+did not generate an answer. Generated Q3 citations are NOT_RUN. The suite uses
+conversational variants and additional clarification turns. It checks navigation,
+not the quality of prose. Each implementation step selected its corresponding
+graph node, four for the direct upload and three for the queued handoff.
+The queued case also checked two additional source citations. Browser Back
+restored the conversation. The sample editor round
+trip also restored the focused source and unsent draft.
+
 **Manual exit check.** Review touch and keyboard interaction, contrast and
 long code in light and dark modes. Visit every benchmark citation after
 switching projects. Check revision, file and lines against the selected
@@ -890,3 +945,77 @@ the complete supporting sequences and their numbered sources.
 Chrome measured a shared answer and composer width of 864 CSS pixels at
 1663 x 928 and 1917 x 962, and 768 at 1440 x 900. The column centers in the
 project workspace. Human comparison with the supplied reference is pending.
+
+## Local review packet
+
+**Decision requested** · Review the local implementation together after K.
+An empty exit box still needs the evidence or decision named beside it.
+Prior observations keep their original dates. The following run uses the
+working tree, the local store and the existing pinned inputs.
+
+| Stage | Evidence for the reviewer | Boundary |
+| --- | --- | --- |
+| A | The redacted replay measures stage time, omissions, best-score ties, selected rank, valid references and provider attempts. Q5 had two top candidates and abstained. | Direct routes can bypass ranking. Missing usage is unknown. |
+| B | Current focus and clarification options must match the stored node, including properties. The replay checked 947 full and 266 partial excerpts with zero stale, missing or mismatched ranges. | 166 names repeat. The source audit covers indexed classes, functions and methods. |
+| C | Natural caller and callee forms, numbering, literal parentheses, mixed case, missing names and file-qualified follow-ups are covered. Chrome reproduced the lost callee direction before the fix. | Review ambiguous choices in context. |
+| D | Hybrid retrieval uses the best passage per current symbol. Unknown IDs are ignored. Failed ranking falls back to keyword retrieval. See the separate two-repository workflow records and the matrix below. | The independent threadpool example ends at a file write. A second direct ZIP-to-graph example and live semantic comparison remain open. |
+| E | Summarize module caller.py on both sides of a published draft. An unchanged caller loses the missing callee in the new graph. Asking again on the original returns the same answer. Chrome checks follow-up, edits, mapping retirement and deletion. | Module answers use the selected graph on demand. No cross-revision prose cache. |
+| F | Reversed paths, altered rows, stale focus, invalid routes and explicit source anchors are checked. File and line bounds must agree within the same cited row. | Free-form meaning and undocumented rationale still need human assessment. |
+| G | Output limits participate in exact answer reuse. Tests cover revision changes, invalidation, concurrency, bounded context, pricing reservations and request ceilings. Deterministic replay blocks transport. | Advanced escalation stays disabled. The owner sets prices and spending limits. |
+| H and I | See the conversation and citation regression below and the connected Chrome checks. | Human keyboard, visual and accessibility review deferred. |
+| J | The six contributor paths have automated coverage. Module summaries include cited direct calls. File walkthroughs stay within the selected path. | A new contributor still needs to perform the human exit task. |
+| K | The replay checks directed calls, matching source lines from pinned ZIPs, abstention, ambiguity, first and repeat timings, and provider outages. | Live model quality and billed savings require a separate run. |
+
+### Reproduction and observations
+
+Use `backend/venv/Scripts/python.exe -m` before each Python command at the repository root.
+
+- `scripts.assistant_baseline --redacted` passed 9/9 retrieval cases. Eight answers
+  included claims. One required clarification. Zero invalid paths, invalid citation
+  IDs or provider calls. Observed local API times ranged from 122.60 to 515.34 ms.
+  The graph audit found zero duplicate IDs, duplicate edges, dangling edges or
+  violations of the checked direction rules. All 5,602 candidate relationships
+  keep their recorded provenance.
+- `scripts.assistant_matrix` passed 22/22 requests across 11 cases with transport
+  blocked. Each positive answer had to match the original archive excerpt, directed
+  CALLS edge, target ID and expected static claim. The two other outcomes require
+  clarification or abstention with zero claims. Logs use case numbers. The summary
+  reports each ZIP digest so a reviewer can compare identical inputs.
+
+| Archive | Distinct cases | First median ms | Repeat median ms | Top ties keyword / controlled hybrid / outage |
+| --- | ---: | ---: | ---: | --- |
+| Sample | 4 | 9.75 | 8.40 | 4 / 1 / 4 |
+| GraphTrace | 4 | 177.10 | 182.75 | 10 / 1 / 10 |
+| Plombery | 3 | 69.80 | 72.50 | 13 / 1 / 13 |
+
+Each ranking probe injects one known result to test score combination. It
+cannot establish real embedding quality. The outage preserved the keyword
+rank and tie count on all three probes. Repeats include two slower medians.
+No general speedup or billing reduction follows from this sample. All 22
+deterministic turns avoided inference. Cost per supported generated response
+and live semantic precision are unknown.
+
+- `pytest backend/tests -q -rs --tb=short -p no:cacheprovider` passed 336 tests,
+  skipped 30 and emitted one deprecation warning. Disposable Neo4j is BLOCKED
+  in this environment. No disposable installation was available under TEMP.
+- `npm.cmd --prefix frontend test` passed 51/51. See the H/I record for build
+  and lint. `git diff --check` passed.
+- `scripts.audit_sample_workflow --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --self-check`
+  exercised FastAPI, the local graph store and Chrome with an offline provider.
+  The first failure on the qualified follow-up was reproduced in the API test.
+  The corrected run covered desktop, mobile, theme changes, keyboard navigation,
+  error recovery, evidence return, file walkthroughs and technology comparisons.
+  The final command exited 0. It verified four direct and three queued path
+  steps, scoped impact, clarification, retirement of context after a mapping
+  change and project deletion. Q3 supplied eleven retained ranges and no
+  generated citation. The generated-answer check for Q3 remains NOT_RUN.
+
+### External checks and human review
+
+Live semantic retrieval and a paired generated-answer replay with provider
+billing data are BLOCKED pending a separately authorized evaluation environment
+and approved test data. Local model evaluation is deferred by owner decision.
+Disposable database regression requires an isolated configured instance.
+The human evaluation covers explanation quality, onboarding, accessibility,
+cost thresholds and acceptance of the recorded limitations. The tracker records
+review readiness for the local changes only. No stage has human acceptance.

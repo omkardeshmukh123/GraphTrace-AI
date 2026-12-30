@@ -1,4 +1,21 @@
-import type { ProjectAnswer, ProjectEvidence } from './api'
+import type { EvidenceCitation, GraphNode, ProjectAnswer, ProjectEvidence } from './api'
+
+// The primary entity may be cited without appearing in any related evidence group.
+export function citedEntity(node: GraphNode): EvidenceCitation | undefined {
+  const source = node.properties?.source_excerpt
+  if (!source || typeof source !== 'object' || !('status' in source) || source.status !== 'available' ||
+      !('path' in source) || typeof source.path !== 'string' || !source.path ||
+      !('text' in source) || typeof source.text !== 'string' || !source.text ||
+      !('line_start' in source) || typeof source.line_start !== 'number' ||
+      !Number.isSafeInteger(source.line_start) || source.line_start < 1) return
+  const lastBreak = source.text.lastIndexOf('\n')
+  const excerpt = 'truncated' in source && source.truncated && lastBreak >= 0
+    ? source.text.slice(0,lastBreak) : source.text
+  if (!excerpt) return
+  return {id:node.id, name:node.name, type:node.type, path:source.path, excerpt,
+    line_start:source.line_start, line_end:source.line_start + excerpt.split('\n').length - 1,
+    graph_path:[{id:node.id,name:node.name}]}
+}
 
 export type Reply = { evidence: ProjectEvidence; answer: ProjectAnswer };
 export type Feedback = { rating: 'helpful' | 'correct'; note: string; category?: string; snapshot?: string };
@@ -151,7 +168,10 @@ export function contextualQuestion(question: string, history: Turn[]) {
   return question;
 }
 
-export type Chat = { title?: string; turns: Turn[]; draft?: string; scroll?: number };
+export type Chat = {
+  title?: string; turns: Turn[]; draft?: string; scroll?: number; expanded?: number[];
+  citation?: { turn: number; source: string };
+};
 
 export function restoreChats(raw: string): Chat[] {
   try {
@@ -165,6 +185,11 @@ export function restoreChats(raw: string): Chat[] {
         title: typeof chat.title === 'string' ? chat.title : undefined,
         draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 2000) : undefined,
         scroll: Number.isFinite(chat.scroll) && chat.scroll! >= 0 ? chat.scroll : undefined,
+        expanded: Array.isArray(chat.expanded)
+          ? [...new Set(chat.expanded.filter(value => Number.isSafeInteger(value) && value >= 0))] : undefined,
+        citation: chat.citation && typeof chat.citation.source === 'string' &&
+          chat.turns.some(turn => !turn.stale && turn.id === chat.citation?.turn)
+          ? { turn: chat.citation.turn, source: chat.citation.source } : undefined,
         turns: chat.turns.map(restoreTurn),
       }));
   } catch {
