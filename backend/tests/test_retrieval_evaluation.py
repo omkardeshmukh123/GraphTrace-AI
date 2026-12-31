@@ -14,6 +14,44 @@ from scripts.hardening_baseline import PARSER, sample_upload
 CASES = json.loads((Path(__file__).parent / "fixtures" / "retrieval_eval_v1.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("offline", [False, True], ids=["disabled", "unavailable"])
+@pytest.mark.parametrize("shape", ["empty", "isolated", "connected"])
+def test_runtime_fallback_terminates(tmp_path, monkeypatch, shape, offline):
+    import httpx
+
+    def unavailable(*args, **kwargs):
+        assert offline
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", unavailable)
+    config = Settings(_env_file=None, store="local", data_dir=tmp_path, ai_provider="openai",
+                      openai_api_key="fixture" if offline else "")
+    nodes = [{"id": "root", "type": "PROJECT", "name": "Shop"}]
+    edges = []
+    if shape != "empty":
+        nodes.append({"id": "shop", "type": "COMPONENT", "name": "Checkout"})
+    if shape == "connected":
+        nodes.extend([{"id": key, "type": "FUNCTION", "name": key} for key in ("submit", "save")])
+        edges = [{"source": "root", "type": "CONTAINS", "target": "shop"},
+                 {"source": "submit", "type": "CALLS", "target": "save"}]
+    with TestClient(create_app(config)) as client:
+        imported = client.post("/projects/import", json={"project_id":"root", "nodes":nodes, "relationships":edges})
+        assert imported.status_code == 201, imported.text
+        for kind, group in (("architecture", "highlights"), ("workflow", "implementations")):
+            response = client.post("/projects/root/ask", json={"question": f"Draw the project {kind} diagram"})
+            assert response.status_code == 200
+            reply = response.json()
+            claims = reply["answer"]["claims"]
+            rows = reply["evidence"][group]
+            if shape == "connected":
+                assert rows[-1]["edge_types"] == ["CONTAINS" if kind == "architecture" else "CALLS"]
+                assert rows[-1]["id"] in claims[-1]["citations"]
+            else:
+                assert not any(row.get("edge_types") for row in rows)
+                assert claims[0]["text"].startswith("No architecture relationships indexed" if kind == "architecture" else "No connected")
+                assert claims[0]["citations"] == ["root"]
+
+
 @pytest.fixture(scope="module")
 def project(tmp_path_factory):
     settings = Settings(_env_file=None, store="local", data_dir=tmp_path_factory.mktemp("evaluation"), parser=PARSER)

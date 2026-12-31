@@ -1964,3 +1964,31 @@ local evidence for these questions.
   self-check passed both prompts and the architecture diagram with graph links.
   An earlier run reported an unhandled Event. Its cause remains unknown.
 - Live OpenAI answer quality remains unverified. Human review stays deferred.
+
+## Session 45 - Final acceptance: empty architecture fallback
+
+On a533920, importing a valid project with no relationships and asking for
+an architecture diagram raised RecursionError at answers.py:469. The runtime
+summary delegated to the local overview, which dispatched back to the same
+summary. Four empty or isolated cases failed before the fix. Both populated
+controls passed.
+
+The static answer now skips highlights without edges and terminates with
+"No architecture relationships indexed in this snapshot." when no claim is
+available. It cites the snapshot's project ID. Workflow keeps its existing
+disconnected-path response. No UI or contract change was needed.
+
+- Focused pytest with -k runtime_fallback passed 6/6 after the fix. Both
+  questions exercised project-only, isolated component and connected snapshots
+  with a missing key and a simulated connection failure.
+- python -m pytest backend/tests -q --tb=short -p no:cacheprovider passed 354,
+  skipped 30 and emitted one Starlette deprecation warning. The 30 skips
+  remain unverified. Live provider calls were NOT_RUN.
+- npm --prefix frontend test passed 52/52. Frontend lint and production build
+  passed. Vite warned about large chunks.
+- Headless Chrome through Playwright, Vite and FastAPI with temporary local
+  storage passed all four empty/populated architecture and workflow checks.
+  Empty answers displayed the status message with zero figures. Populated
+  links opened Checkout and save in the graph. No page errors occurred.
+
+Final bug fix only. Combined human acceptance remains pending.

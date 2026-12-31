@@ -60,3 +60,4 @@ frontend/test-results/
 
 # ─── Misc ──────────────────────────────────────────────────────────
 *.zip
+/A_NOTE_FROM_CODEX.md

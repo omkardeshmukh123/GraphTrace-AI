@@ -464,9 +464,14 @@ def _runtime_summary(evidence):
                            "citations": [evidence["entity"].id]})
     else:
         for row in evidence["highlights"][:5]:
+            if not row.get("edge_types"):
+                continue
             claims.append({"text": "Indexed structure: " + " → ".join(step["name"] for step in row["graph_path"]),
                            "citations": [row["id"]]})
-    return {"status": "generated", "model": "Static graph", "claims": claims} if claims else _local_overview(evidence)
+    if not claims:
+        claims.append({"text": "No architecture relationships indexed in this snapshot.",
+                       "citations": [evidence["entity"].id]})
+    return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
 def _local_overview(evidence):
