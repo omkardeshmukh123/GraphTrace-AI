@@ -84,6 +84,15 @@ export function contextualQuestion(question: string, history: Turn[]) {
   }
   const follow = question.replace(/^(?:and|also|ok|okay|so|then)[, ]+/i, '').trim();
   if (prior.scope === 'project') {
+    if (['Project workflow', 'Project architecture'].includes(prior.highlight_title ?? '')) {
+      if (/^(?:(?:can|could|would) you )?(?:draw|diagram|visuali[sz]e|sketch) (?:it|that|this)(?: for me)?[.!?]*$/i.test(follow)) {
+        return prior.highlight_title === 'Project architecture'
+          ? 'Draw the architecture diagram for this project' : 'Draw the workflow diagram for this project'
+      }
+      if (/^(?:what about|how about|and)?\s*(?:the )?(?:workflow|flowchart|flow diagram)[.!?]*$/i.test(follow)) {
+        return 'Show me the project workflow'
+      }
+    }
     if (['File walkthrough', 'Module inputs'].includes(prior.highlight_title ?? '') &&
         /^how does (?:this|that) (?:module|file) (?:process|handle) (?:input|requests?|data)[.!?]*$/i.test(follow)) {
       const paths = new Set(prior.implementations.map(item => item.path))

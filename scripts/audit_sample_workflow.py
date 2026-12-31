@@ -120,7 +120,7 @@ def main():
                                 with patch("backend.app.git_repository._choose_local_folder", return_value=str(git_fixture)):
                                     subprocess.run([shutil.which("node") or "node", str(command), url,
                                                     str(args.chrome.resolve()), browser_dir],
-                                                   check=True, timeout=210)
+                                                   check=True, timeout=480 if args.self_check else 210)
                                 projects = client.get("projects")
                                 projects.raise_for_status()
                                 [created] = projects.json()

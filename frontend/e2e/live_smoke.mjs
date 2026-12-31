@@ -77,7 +77,10 @@ const browser = await chromium.launch({ headless: true, executablePath: executab
 try {
   const page = await browser.newPage();
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', error => {
+    console.error('Unhandled browser error at', new URL(page.url()).pathname, error.stack || error.message);
+    errors.push(error.message);
+  });
   const wait = async (check) => {
     await page.waitForFunction(check, undefined, { timeout: 25000 });
   };
@@ -1045,6 +1048,19 @@ try {
       await inventoryTitle.waitFor();
       assert.equal(await page.getByText('Multiple matching entities', {exact:true}).count(), 0);
       console.log('PASS GraphTrace itself: AI Assistant shows the natural-language module inventory from actual graph evidence');
+      for (const [prompt, label] of [
+        ['give me project workflow', 'Project workflow'],
+        ['how does this project works', 'Project workflow'],
+        ['Draw an architecture diagram for this project', 'Project architecture'],
+      ]) {
+        await page.locator('#evidence-question').fill(prompt);
+        await page.getByRole('button', {name:'Send question'}).click();
+        const diagram = page.locator('.ask-turn').last().getByRole('figure', {name:label});
+        await diagram.waitFor({timeout:15000});
+        assert.ok(await diagram.locator('a[href*="/graph?nodeId="]').count() >= 2);
+        assert.ok(await diagram.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      }
+      console.log('PASS supported runtime questions render connected diagrams with graph links');
       await page.locator('#evidence-question').fill('Explain how this project works in simple terms.');
       await page.getByRole('button', {name:'Send question'}).click();
       const purpose = page.locator('.ask-turn').filter({hasText:'Explain how this project works in simple terms.'});

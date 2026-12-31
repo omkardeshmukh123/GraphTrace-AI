@@ -443,7 +443,35 @@ def _framework_decision(evidence):
     return {"status": "generated", "model": "Static graph", "claims": claims}
 
 
+RUNTIME_TITLES = {"Project workflow", "Project architecture"}
+
+
+def _runtime_summary(evidence):
+    claims = []
+    for document in evidence["documents"][:2]:
+        lines = [line.strip() for line in document["excerpt"].splitlines()
+                 if line.strip() and not line.lstrip().startswith(("#", "```", "|"))]
+        if lines:
+            claims.append({"text": f"Documented in {document['path']}: " + "\n".join(lines[:18])[:1000],
+                           "citations": [document["id"]]})
+    if evidence["highlight_title"] == "Project workflow":
+        steps = evidence["implementations"]
+        if steps and steps[-1].get("edge_types"):
+            claims.append({"text": "One static path: " + " → ".join(step["name"] for step in steps) + ".",
+                           "citations": [step["id"] for step in steps]})
+        else:
+            claims.append({"text": "No connected entry path was recovered from this snapshot.",
+                           "citations": [evidence["entity"].id]})
+    else:
+        for row in evidence["highlights"][:5]:
+            claims.append({"text": "Indexed structure: " + " → ".join(step["name"] for step in row["graph_path"]),
+                           "citations": [row["id"]]})
+    return {"status": "generated", "model": "Static graph", "claims": claims} if claims else _local_overview(evidence)
+
+
 def _local_overview(evidence):
+    if evidence.get("highlight_title") in RUNTIME_TITLES:
+        return _runtime_summary(evidence)
     overview = evidence["overview"]
     claims = [{"text": f"This snapshot contains {overview['node_count']} entities and "
                        f"{overview['relationship_count']} relationships.",
@@ -732,7 +760,20 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
             {key: item[key] for key in ("id", "name", "type", "path")} for item in evidence["highlights"]
         ]
         context["implementations"] = evidence["implementations"][:6]
-        if evidence.get("inventory"):
+        if evidence.get("highlight_title") in RUNTIME_TITLES:
+            for item, row in zip(context["highlights"], evidence["highlights"]):
+                item["graph_path"] = row["graph_path"]
+                item["edge_types"] = row.get("edge_types", [])
+            instructions += (
+                f" Answer type: {evidence['highlight_title']}."
+                " Explain the running application. Exclude contribution rules, pitches and development roadmaps."
+                " For workflow, follow input, processing, storage and output in order when supported."
+                " For architecture, describe responsibilities and documented interfaces."
+                " Prefer indexed code. Separate static calls from documented behavior and flag gaps."
+                " Treat the supplied example as one path only. Never join disconnected examples."
+            )
+            overview_sources = evidence["documents"][:3]
+        elif evidence.get("inventory"):
             if evidence["inventory"] == "technologies":
                 instructions += (
                     " For a framework explanation, lead with its role here. When a route and its "
@@ -807,6 +848,8 @@ def answer_question(settings: Settings, runtime: ProviderRuntime, question: str,
     except (ValidationError, ValueError, KeyError, TypeError):
         return {"status": "invalid_output", **metadata}
     except httpx.HTTPError:
+        if evidence.get("highlight_title") in RUNTIME_TITLES:
+            return _runtime_summary(evidence)
         return {"status": "provider_unavailable", **metadata}
 
     if not answer.claims:

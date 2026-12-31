@@ -1943,3 +1943,24 @@ review. A–K have local evidence available. Final acceptance remains open.
 
 Human review stays deferred to the combined project check. Record approval
 and any exceptions in the [AI tracker](AI_INTELLIGENCE_ENHANCEMENT.md#local-review-packet).
+
+## Session 44 - Project intent and interactive diagrams
+## 31-12-2026
+
+"Give me project workflow" retrieved agent instructions. "How does this
+project works" returned a presentation pitch. Both now route to application
+behavior. A fresh GraphTrace import surfaced the README architecture section
+first after we adjusted the documentation ranking.
+
+Ask AI draws one static call path for workflow questions and stored component
+relationships for architecture questions. Diagram nodes open the knowledge
+graph. Disconnected functions stay separate. "Can you draw it?" uses the
+active diagram subject. Provider connection failures now fall back to cited
+local evidence for these questions.
+
+- Backend regression passed 347 tests with 30 skips. The final retrieval
+  suite passed 86 tests. Frontend tests passed 52/52. Build and lint passed.
+- Chrome exposed a missing offline citation. After the fix, the isolated
+  self-check passed both prompts and the architecture diagram with graph links.
+  An earlier run reported an unhandled Event. Its cause remains unknown.
+- Live OpenAI answer quality remains unverified. Human review stays deferred.

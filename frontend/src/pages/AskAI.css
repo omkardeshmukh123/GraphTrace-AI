@@ -633,3 +633,20 @@
     transition:none !important; animation:none !important; scroll-behavior:auto !important;
   }
 }
+.ask-diagram { min-width:0; overflow-wrap:anywhere; }
+.ask-diagram figcaption {
+  display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap;
+  gap:.4rem; font-weight:600; color:var(--text-primary);
+}
+.ask-diagram figcaption span { color:var(--text-secondary); font-size:.78rem; font-weight:400; }
+.ask-diagram .ask-relation { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); margin:.65rem 0 0; }
+.ask-diagram .ask-relation li:first-child { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+.ask-diagram .ask-relation li:last-child { align-items:center; }
+.ask-diagram .ask-connector { display:flex; align-items:center; gap:.4rem; }
+.ask-diagram .ask-relation .ask-connector { padding-inline:.65rem; }
+.ask-diagram .ask-relation .ask-connector::after { content:"→"; }
+.ask-diagram .ask-sequence .ask-connector::before { content:"↓"; }
+@media (max-width:600px) {
+  .ask-diagram .ask-relation, .ask-diagram .ask-relation li:first-child { grid-template-columns:minmax(0,1fr); }
+  .ask-diagram .ask-relation .ask-connector::after { content:"↓"; }
+}

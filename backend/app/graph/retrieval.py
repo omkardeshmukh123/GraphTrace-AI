@@ -250,7 +250,7 @@ def _framework_example(graph, nodes, technology):
     return [{**_cite(nodes, route, [route.id]), "type": route.type}, source]
 
 
-def _project_overview(graph, inventory=None, *, technology=None):
+def _project_overview(graph, inventory=None, *, technology=None, intent=None):
     nodes = {node.id: node for node in graph.nodes}
     root = nodes[graph.project_id]
     _, parents, _ = traverse(root.id, adjacency(graph.relationships, {"CONTAINS"}), 6)
@@ -275,8 +275,36 @@ def _project_overview(graph, inventory=None, *, technology=None):
         inventory_terms.update({"module", "modules", "member", "architecture", "component", "components", "service"})
     if inventory == "technologies":
         inventory_terms.update({"architecture", "stack", "dependencies", "technology"})
-    documents = sorted((node for node in graph.nodes if node.type == "SECTION"),
+    def relevant_section(node):
+        if not intent:
+            return True
+        path = str(node.properties.get("path") or "").casefold()
+        if re.search(r"\b(?:mandatory workflow|development workflow|contributor workflow|git workflow|"
+                     r"replaying|replay|workflow (?:review|checks?|acceptance)|project pitch|pitch deck)\b", node.name, re.I):
+            return False
+        if path.endswith((".py", ".tsx", ".js", ".jsx", ".ts", ".java")):
+            return False
+        return not re.search(r"(?:^|/)(?:agents\.md|claude\.md|contributing\.md|dev_diary\.md|"
+                             r"(?:presentations?|slides?|\.github|sample_project|fixtures?|tests?)/|"
+                             r"[^/]*(?:protocol|acceptance|hardening_plan|codex|master_guide)[^/]*\.md$)", path)
+
+    def runtime_rank(node):
+        title = node.name.casefold()
+        path = str(node.properties.get("path") or "").casefold()
+        if re.search(r"\b(?:development|contributor|mandatory|agent|git|ci|pitch|presentation|evaluation)\b", title):
+            return 5
+        architecture = re.search(r"\b(?:architecture|components?|subsystems?)\b", title)
+        workflow = re.search(r"\b(?:workflow|data flow|request flow|pipeline|how .* works?|processing steps)\b", title)
+        if architecture or workflow:
+            # Prefer first-party system descriptions over a matching subfeature heading.
+            root = path in {"readme.md", "architecture.md", "docs/architecture.md", "docs/workflow.md"}
+            preferred = architecture if intent == "architecture" else workflow
+            return (0 if root else 2) + int(not preferred)
+        return 3 if re.search(r"\b(?:overview|purpose|introduction)\b", title) else 4
+
+    documents = sorted((node for node in graph.nodes if node.type == "SECTION" and relevant_section(node)),
                        key=lambda node: (
+                           runtime_rank(node) if intent else 0,
                            bool(technology and technology not in (node.name + " " + str(node.properties.get("text", ""))).casefold()),
                            str(node.properties.get("path", "")).casefold() != "architecture.md" if inventory_terms else False,
                            "/" in str(node.properties.get("path", "")),
@@ -536,6 +564,17 @@ def _conversation_text(text, *, preserve_case=False):
 
 def _project_intent(text):
     """Recognize project-level questions without swallowing a named feature."""
+    subject = r"(?:(?:the|this|our|my) )?(?:project|repository|repo|codebase|system|application|app)"
+    request = (r"(?:(?:give|show|tell|draw|make|create|generate) (?:me )?|explain |describe |"
+               r"walk me through |what(?:'s| is) )?(?:(?:a|an|the) )?")
+    flow = r"(?:end[- ]to[- ]end )?(?:workflow|work flow|flow ?chart|flow|pipeline)"
+    if re.fullmatch(rf"{request}how (?:does )?{subject} (?:actually )?works?", text) or re.fullmatch(
+            rf"{request}(?:{subject}(?:'s)? )?(?:{flow}(?: diagram)?|diagram)"
+            rf"(?: (?:of|for|in) {subject})?", text):
+        return "workflow"
+    if re.fullmatch(rf"{request}(?:{subject}(?:'s)? )?(?:system |software )?architecture(?: diagram)?"
+                    rf"(?: (?:of|for|in) {subject})?", text):
+        return "architecture"
     if re.fullmatch(r"(?:give me |what's )?(?:the )?(?:big picture|high level overview)", text):
         return "overview"
     if re.fullmatch(r"(?:what(?:'s| is)|which|tell me|show me|list) (?:the |our |this project's )?"
@@ -853,6 +892,76 @@ def _upload_evidence(graph, question, endpoints, symbols):
             "truncated": limited}
 
 
+def _runtime_evidence(graph, intent):
+    """Prefer an indexed entry point, and never invent a connection between modules."""
+    evidence = _project_overview(graph, "components" if intent == "architecture" else None, intent=intent)
+    evidence["highlight_title"] = "Project " + intent
+    nodes = {node.id: node for node in graph.nodes}
+    def example_node(node):
+        path = node.properties.get("source_file") or node.properties.get("path") or ""
+        return re.search(r"(?:^|/)(?:tests?/|test_|fixtures?/|examples?/|sample[-_][^/]+/)", str(path), re.I)
+
+    if intent == "architecture":
+        # Prefer component relationships. Fall back to the indexed module tree.
+        structure = {"SYSTEM", "COMPONENT", "SERVICE", "MODULE", "PACKAGE"}
+        links = [edge for edge in graph.relationships if edge.type in {"COMMUNICATES_WITH", "USES", "CONTAINS", "EXPOSES"}
+                 and nodes[edge.source].type in structure | {"PROJECT"}
+                 and nodes[edge.target].type in structure | {"TECHNOLOGY", "API_ENDPOINT"}]
+        if not links:
+            links = [edge for edge in graph.relationships if edge.type in {"CONTAINS", "IMPORTS"}
+                     and nodes[edge.target].type == "FILE"]
+        # A bundled demo may define its own system. Never mix that graph into the host.
+        links = [edge for edge in links if not example_node(nodes[edge.source]) and not example_node(nodes[edge.target])]
+        order = ["COMMUNICATES_WITH", "USES", "EXPOSES", "CONTAINS", "IMPORTS"]
+        links.sort(key=lambda edge: (order.index(edge.type), nodes[edge.source].name,
+                                     nodes[edge.target].name, edge.target))
+        rows = []
+        seen = set()
+        for edge in links:
+            if edge.target in seen or edge.source == edge.target:
+                continue
+            seen.add(edge.target)
+            target = nodes[edge.target]
+            row = _cite(nodes, target, [edge.source, edge.target])
+            rows.append({**row, "type": target.type, "edge_types": [edge.type],
+                         "excerpt": row["excerpt"] or str(target.properties.get("description") or "")})
+        if rows:
+            evidence["highlights"] = rows
+        return evidence
+
+    calls = adjacency(graph.relationships, {"CALLS"})
+    routes = {edge.source: edge.target for edge in graph.relationships
+              if edge.type == "DEPENDS_ON" and nodes[edge.source].type == "API_ENDPOINT"
+              and nodes[edge.target].type in {"FUNCTION", "METHOD"}}
+    starts = [*routes, *(node.id for node in graph.nodes if node.id in calls and not example_node(node))]
+
+    def priority(key):
+        node = nodes[key]
+        name = node.name.casefold()
+        return (key not in routes, not name.startswith(("post ", "put ", "main", "run", "start")),
+                not bool(re.search(r"upload|analy[sz]e|process|submit|checkout", name)),
+                name, str(node.properties.get("path") or ""), key)
+
+    for key in sorted(starts, key=priority)[:32]:
+        first = routes.get(key, key)
+        path = [key, first] if key in routes else [key]
+        types = ["DEPENDS_ON"] if key in routes else []
+        for _ in range(4):
+            choices = [target for target, _ in calls.get(path[-1], []) if target not in path
+                       and not nodes[target].name.startswith("__") and not example_node(nodes[target])]
+            if not choices:
+                break
+            path.append(min(choices, key=priority))
+            types.append("CALLS")
+        if not types or example_node(nodes[first]):
+            continue
+        evidence["implementations"] = [
+            {**_cite(nodes, nodes[item], path[:index + 1]), "edge_types": types[:index]}
+            for index, item in enumerate(path)]
+        break
+    return evidence
+
+
 def _project_lesson_evidence(graph):
     evidence = _project_overview(graph)
     evidence["highlight_title"] = "Project lesson"
@@ -898,6 +1007,10 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
         return _resolve_candidates(graph, matches, "debug " + name.casefold(), "exact")
     if question.startswith("traceback (most recent call last):"):
         return {"status": "no_entity", "candidates": []}
+    if not endpoints and not symbols and not REQUIREMENT_REFERENCE.search(original):
+        kind = _project_intent(question)
+        if kind in {"workflow", "architecture"}:
+            return _runtime_evidence(graph, kind)
     if re.fullmatch(r"(?:teach me|explain|show me) how (?:this|the|our) (?:project|repo|repository|codebase) works"
                     r"(?: for (?:a )?(?:beginner|intermediate|advanced)(?: developer)?)?", question):
         return _project_lesson_evidence(graph)
@@ -977,7 +1090,7 @@ def retrieve_evidence(graph: ArtifactGraph, question: str, *, rank=None):
             evidence[group] = [row for part in parts for row in part[group][:1]]
         return evidence
     if not references and ARCHITECTURE_REQUEST.fullmatch(question):
-        return _project_overview(graph, "components")
+        return _runtime_evidence(graph, "architecture")
     if not references and inventory:
         return _project_overview(graph, inventory.group("kind"))
     if not references and OVERVIEW_QUESTION.fullmatch(question):

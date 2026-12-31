@@ -519,6 +519,38 @@ function EvidenceSearch({ projectId, initialQuestion }: { projectId: string; ini
   </section>;
 }
 
+const relationshipLabels: Record<string, string> = {
+  CALLS: 'calls', DEPENDS_ON: 'handled by', CONTAINS: 'contains',
+  IMPORTS: 'imports', USES: 'uses', EXPOSES: 'exposes', COMMUNICATES_WITH: 'communicates with',
+}
+
+function ProjectDiagram({ projectId, title, rows }: {
+  projectId: string; title: string; rows: EvidenceCitation[]
+}) {
+  const layout = title === 'Project architecture';
+  const paths = rows.filter(row => row.edge_types?.length &&
+    row.graph_path.length === row.edge_types.length + 1);
+  const lines = layout ? paths : paths.slice(-1);
+  if (!lines.length) return <p role="status">No connected path was indexed for this diagram.</p>;
+  return <figure className="ask-workflow ask-diagram" aria-label={title}>
+    <figcaption>{layout ? 'Architecture' : 'Example workflow'}
+      <span>{layout ? 'Indexed relationships' : 'Static call path'}</span>
+    </figcaption>
+    {lines.map(row => <ol className={layout ? 'ask-relation' : 'ask-sequence'} key={row.id}>
+      {row.graph_path.map((node, index) => {
+        const kind = row.edge_types?.[index];
+        const source = rows.find(item => item.id === node.id);
+        return <li key={node.id}>
+          <Link state={{project:projectId, nodes:row.graph_path, types:row.edge_types}}
+            to={'/projects/' + projectId + '/graph?nodeId=' + encodeURIComponent(node.id)}>{node.name}</Link>
+          {!layout && source?.path && <small>{source.path}{source.line_start ? ':' + source.line_start : ''}</small>}
+          {kind && <small className="ask-connector">{relationshipLabels[kind] ?? kind}</small>}
+        </li>;
+      })}
+    </ol>)}
+  </figure>;
+}
+
 function ImplementationPath({ projectId, rows }: { projectId: string; rows: EvidenceCitation[] }) {
   const byId = new Map(rows.map(row => [row.id, row]));
   const paths = rows.filter(row => row.edge_types?.[0] === 'DEPENDS_ON'
@@ -752,6 +784,9 @@ function EvidenceReply({ children, projectId, submitted, evidence: result, answe
       {answer?.status === 'invalid_citations' && <p role="status">The answer cited evidence outside these results. Open Sources and graph details to review the retrieved evidence.</p>}
       {answer?.status === 'insufficient_evidence' && <p role="status">The retrieved evidence was insufficient to answer this question.</p>}
       {workflow && <ImplementationPath projectId={projectId} rows={result.highlights ?? []} />}
+      {(result.highlight_title === 'Project workflow' || result.highlight_title === 'Project architecture') &&
+        <ProjectDiagram projectId={projectId} title={result.highlight_title}
+          rows={result.highlight_title === 'Project workflow' ? result.implementations : result.highlights ?? []} />}
       {supporting.size > 0 && <details className="ask-call-details">
         <summary>View {supporting.size} cited {supporting.size === 1 ? 'call' : 'calls'}</summary>
         <div className="ask-answer">

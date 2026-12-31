@@ -214,6 +214,17 @@ continue after the connection closes.
 
 ## Ask AI and model settings
 
+Ask **Give me project workflow** to see one example call path, or **Draw an
+architecture diagram for this project** to see indexed relationships. Select
+a diagram node to open it in the knowledge graph. The workflow follows static
+links and may stop at a queue, framework boundary or unresolved call. Missing
+links leave a gap. Ask about a particular feature, such as **Trace a ZIP upload
+from the API route to graph storage**, to narrow the example.
+
+For project behavior, the assistant prioritizes architecture and workflow
+sections in project documentation. Questions about development instructions
+can still target contributor documents explicitly.
+
 Ask **Who calls verify_password?** on the sample snapshot. Expand the source
 panel to check the stored call direction, original file and line. Qualify
 ambiguous symbols, for example **Which functions does AuthService.login call?**

@@ -20,6 +20,16 @@ const first = { question: 'How does FastAPI work and why did we choose it?', rep
   status: 'resolved', scope: 'project', inventory: 'technologies', inventory_total: 1, highlights: [{name:'FastAPI'}]
 } } } as unknown as Parameters<typeof contextualQuestion>[1][number]
 
+test('diagram follow-ups use the active project subject and never rewrite a named feature', () => {
+  const focused = { ...first, reply:{ evidence: {
+    status:'resolved', scope:'project', highlight_title:'Project architecture',
+  } } } as unknown as typeof first
+  assert.equal(contextualQuestion('Can you draw it?', [focused]), 'Draw the architecture diagram for this project')
+  assert.equal(contextualQuestion('what about the workflow?', [focused]), 'Show me the project workflow')
+  assert.equal(contextualQuestion('draw the login workflow', [focused]), 'draw the login workflow')
+  assert.equal(contextualQuestion('draw it', [{ ...focused, stale:true }]), 'draw it')
+})
+
 test('technology follow-up preserves both parts across cancellation', () => {
   assert.equal(contextualQuestion('tell me the same about Neo4j', [first, {id:2, question:'wait', stopped:true}]),
     'How does Neo4j work in this project, and why did we choose Neo4j?')

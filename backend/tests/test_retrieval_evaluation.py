@@ -34,6 +34,109 @@ def test_deterministic_retrieval_cases(project, case):
         assert {row["path"] for row in evidence["implementations"]} == {case["implementation"]}
 
 
+@pytest.mark.parametrize("prompt", [
+    "give me project workflow", "how does this project works", "How does this project work?",
+    "2. Can you walk me through the workflow of this repo?", "Show me the project's workflow",
+])
+def test_runtime_intent_prefers_application_behavior_to_agent_rules(tmp_path, prompt):
+    from backend.artifact_intelligence.pipeline import parse_project
+    from backend.app.graph.retrieval import retrieve_evidence, bound_evidence
+    from backend.app.graph.answers import answer_question
+
+    (tmp_path / "AGENTS.md").write_text("# Mandatory workflow\nRead git status before editing.\n")
+    (tmp_path / "docs/presentation").mkdir(parents=True)
+    (tmp_path / "docs/presentation/guide.md").write_text("# Project workflow\nPitch a visual map.\n")
+    (tmp_path / "docs/notes.md").write_text("# Upload workflow review\nOnly the trial archive passed.\n")
+    (tmp_path / "docs/demo.md").write_text("# Replaying a workflow on another project\nRun the evaluation.\n")
+    (tmp_path / "README.md").write_text("# Project structure\n|File|Role|\n## Architecture\n"
+                                      "The basket sends requests to the payment service.\n")
+    first = parse_project(project_id="store", repository_root=tmp_path, requirements_text=None)
+    retrieved = retrieve_evidence(first, prompt)
+    assert retrieved["documents"][0]["path"] == "README.md"
+    assert retrieved["documents"][0]["name"] == "Architecture"
+    assert "docs/demo.md" not in {section["path"] for section in retrieved["documents"][:2]}
+    (tmp_path / "README.md").write_text("# Introduction\nA store.\n## Order workflow\n"
+                                      "The checkout form submits orders to the payment service.\n")
+    (tmp_path / "app.py").write_text("def checkout(order): return save(order)\ndef save(order): return order\n")
+    graph = parse_project(project_id="shop", repository_root=tmp_path, requirements_text=None)
+    evidence = retrieve_evidence(graph, prompt, rank=lambda *_: pytest.fail("Unexpected semantic search"))
+    assert evidence.get("scope") == "project"
+    bounded = bound_evidence(evidence, 1, 400)
+    assert [item["name"] for item in bounded["documents"]] == ["Order workflow"]
+    answer = answer_question(Settings(_env_file=None, ai_provider="openai", openai_api_key=""), None, prompt, bounded)
+    assert any("checkout form" in claim["text"] and bounded["documents"][0]["id"] in claim["citations"]
+               for claim in answer["claims"])
+
+
+@pytest.mark.parametrize("question,title", [
+    ("Draw a flowchart for this project", "Project workflow"),
+    ("Make a workflow diagram", "Project workflow"),
+    ("Show me the architecture diagram of the project", "Project architecture"),
+    ("Explain the architecture", "Project architecture"),
+])
+def test_diagram_paths_come_from_stored_relationships(project, question, title):
+    from backend.app.graph.retrieval import retrieve_evidence, validate_snapshot
+    client, project_id = project
+    graph = client.app.state.store.get(project_id)
+    evidence = retrieve_evidence(graph, question)
+    assert evidence.get("highlight_title") == title
+    assert validate_snapshot(graph, evidence)
+    rows = evidence["implementations"] if title == "Project workflow" else evidence["highlights"]
+    assert any(row.get("edge_types") for row in rows)
+    assert all(len(row["graph_path"]) == len(row["edge_types"]) + 1 for row in rows)
+    assert all(row.get("path") != "AGENTS.md" for row in evidence["documents"])
+
+
+def test_runtime_explanation_keeps_evidence_when_generation_is_offline(project, monkeypatch):
+    import httpx
+    client, project_id = project
+
+    def disconnected(*args, **kwargs):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", disconnected)
+    response = client.post(f"/projects/{project_id}/ask", json={"question": "How does this project work?"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["answer"]["model"] == "Static graph"
+    assert data["answer"]["claims"]
+    assert all(claim["citations"] for claim in data["answer"]["claims"])
+
+
+def test_disconnected_project_does_not_turn_unrelated_functions_into_a_sequence(project):
+    from backend.app.graph.retrieval import retrieve_evidence
+    from backend.app.graph.answers import answer_question
+    client, project_id = project
+    graph = client.app.state.store.get(project_id)
+    detached = graph.model_copy(update={"relationships": []})
+    question = "Give me a project workflow diagram."
+    evidence = retrieve_evidence(detached, question)
+    assert not any(item.get("edge_types") for item in evidence["implementations"])
+    offline = Settings(_env_file=None, ai_provider="openai", openai_api_key="")
+    answer = answer_question(offline, None, question, evidence)
+    assert any("no connected" in item["text"].lower() for item in answer["claims"])
+
+
+def test_architecture_generation_receives_the_same_directed_edges_as_the_diagram(project, monkeypatch):
+    import httpx
+
+    client, project_id = project
+
+    def answer(_runtime, url, *, stage, **request):
+        assert stage == "generation"
+        messages = request["json"]["messages"]
+        assert "architecture" in messages[0]["content"].lower()
+        context = json.loads(messages[1]["content"])["evidence"]
+        link = context["highlights"][0]
+        assert len(link["graph_path"]) == 2 and len(link["edge_types"]) == 1
+        content = json.dumps({"claims": [{"text": "Indexed relationship.", "citations": [link["id"]]}]})
+        return httpx.Response(200, json={"message": {"content": content}}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("backend.app.provider.ProviderRuntime.post", answer)
+    result = client.post(f"/projects/{project_id}/ask", json={"question": "Show the project architecture."}).json()
+    assert result["answer"]["status"] == "generated"
+
+
 def test_project_overview_uses_graph_facts_even_when_provider_fails(project, monkeypatch):
     import httpx
 
